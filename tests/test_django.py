@@ -1,3 +1,4 @@
+import re
 import unittest
 from datetime import UTC, datetime
 
@@ -11,6 +12,7 @@ from factory.django import DjangoModelFactory
 from support.django_app.models import Author, Book, Note
 
 from factory_bot import (
+    FactoryError,
     after_create,
     association,
     build,
@@ -131,3 +133,22 @@ def test_a_declared_attribute_django_rejects_names_its_line_and_field():
     assert excinfo.value.__notes__[-1].endswith(
         ", and Author doesn't take it. Did you mean 'name'?"
     )
+
+
+@pytest.mark.parametrize(
+    ("model", "fix"),
+    [
+        ("django_app.Author", "from support.django_app.models import Author"),
+        ("events.Author", "from events.models import Author"),  # not installed
+    ],
+)
+def test_a_string_model_names_the_module_django_registered(model, fix):
+    message = (
+        "Factory 'writer': factory_bot takes the model class, not a string:"
+        f" {fix}, then @factory(Author)"
+    )
+    with pytest.raises(FactoryError, match=f"^{re.escape(message)}$"):
+
+        @factory(model)
+        def writer():
+            pass

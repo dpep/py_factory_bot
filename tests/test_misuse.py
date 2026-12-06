@@ -1,6 +1,7 @@
 """Mistakes developers make, and the message that gets them back on track."""
 
 import re
+import sys
 from dataclasses import dataclass
 
 import pytest
@@ -19,6 +20,26 @@ from factory_bot import (
     f,
     factory,
 )
+
+
+@pytest.mark.parametrize(
+    ("model", "fix"),
+    [
+        ("events.EventInterest", "from events.models import EventInterest, then "),
+        ("EventInterest", "import EventInterest, then "),
+    ],
+)
+def test_a_string_model_says_to_import_the_class(model, fix, monkeypatch):
+    monkeypatch.delitem(sys.modules, "django.apps", raising=False)
+    message = (
+        "Factory 'interest': factory_bot takes the model class, not a string:"
+        f" {fix}@factory(EventInterest)"
+    )
+    with pytest.raises(FactoryError, match=f"^{re.escape(message)}$"):
+
+        @factory(model)
+        def interest():
+            pass
 
 
 def test_an_empty_registry_says_to_import_the_factories():

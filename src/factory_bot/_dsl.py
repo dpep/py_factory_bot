@@ -5,6 +5,7 @@ import inspect
 import linecache
 import os
 import reprlib
+import sys
 import types
 import warnings
 from collections.abc import Callable
@@ -82,6 +83,8 @@ def _define(body, model, parent):
             f" or @factory(parent=user) above def {name}."
             f" If {name} is the model, it must take the attributes as keyword arguments."
         )
+    if isinstance(model, str):
+        raise FactoryError(_string_model_hint(model), factory=name)
     if model is not None and not callable(model):
         raise FactoryError(f"model {model!r} is not callable", factory=name)
     definition = _Definition(name, model, body, parent=parent)
@@ -96,6 +99,26 @@ def _define(body, model, parent):
             " is defined again each time it runs."
         ) from None
     return Factory(name)
+
+
+def _string_model_hint(model):
+    """Say how to import the class a Django-style "app_label.Model" string names."""
+    app_label, _, class_name = model.rpartition(".")
+    module = f"{app_label}.models" if app_label else None
+    # Never import Django just to word an error.
+    django_apps = sys.modules.get("django.apps")
+    if django_apps and django_apps.apps.ready:
+        try:
+            cls = django_apps.apps.get_model(model)
+        except (LookupError, ValueError):
+            pass
+        else:
+            module, class_name = cls.__module__, cls.__name__
+    where = f"from {module} import {class_name}" if module else f"import {class_name}"
+    return (
+        "factory_bot takes the model class, not a string:"
+        f" {where}, then @factory({class_name})"
+    )
 
 
 def trait(body: Body) -> Body:
