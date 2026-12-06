@@ -843,6 +843,10 @@ def _one_typo_apart(a, b):
 
 def _takes_any_keyword(model):
     """Whether model's signature is **kwargs alone, so it can't reject a misspelt keyword."""
+    if hasattr(
+        model, "__mapper__"
+    ):  # SQLAlchemy's constructor rejects unknown keywords
+        return False
     try:
         params = list(_signature(model).parameters.values())
     except (TypeError, ValueError):

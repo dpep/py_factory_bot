@@ -202,10 +202,20 @@ def test_a_declared_attribute_sqlalchemy_rejects_names_its_line_and_column():
     )
 
 
-def test_a_near_miss_override_on_sqlalchemy_is_refused_before_it_reaches_the_model():
+def test_sqlalchemy_checks_its_own_keywords():
     @factory(SaAuthor)
     def writer():
-        f.name = "Ann"
+        pass
 
-    with pytest.raises(FactoryError, match="Did you mean 'name'"):
+    assert (
+        build(writer, name="Ann").name == "Ann"
+    )  # a column one typo from nothing declared
+    with pytest.raises(TypeError, match="nmae"):
         build(writer, nmae="Bea")
+
+    @factory(SaAuthor)
+    def namer():
+        f.nam = "Ann"  # name is a real column, one typo from nam
+
+    with pytest.raises(TypeError, match="'nam'"):  # SQLAlchemy's own error, not ours
+        build(namer, name="Bea")

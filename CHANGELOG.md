@@ -4,26 +4,16 @@
 
 ### What you must do
 
-- Write factory_bot's form of a factory_boy declaration: `f.name = fake.name` for `factory.Faker("name")`, `association(F)` for `SubFactory(F)`, `@after_create` for `post_generation`, and so on. Applies if a body, an override or an `association()` to a factory_bot factory holds a factory_boy declaration: it was stored as the value, and is now an error naming the replacement.
-- Fix the typo, or declare the attribute to pass it anyway. Applies if you pass an override one typo from a declared attribute or transient (`frist_name` for `first_name`) to `attributes_for`, or to a factory whose model takes only `**kwargs`: it reached the result silently, and is now an error suggesting the name you meant.
-- Drop the default from a parameter named after an attribute: `lambda first_name: ...`. Applies if a def or lambda gives such a parameter a default: the default was always used, never the attribute, and it is now an error.
-- Put a sequence's counter first: `sequence(lambda n, title: ...)`. Applies if a sequence's first parameter is named after another attribute: it got the number, and is now an error.
-- Pass `persist_with` a function that saves, `persist_with(lambda obj: ...)`. Applies if you passed it a class or an `async def`: `create()` saved nothing, and that is now an error.
-
-### Fixed
-
-- A `TypedDict` model takes its own keys as overrides, `NotRequired` ones included.
-- `association(AuthorFactory, name=lambda: ...)` in a body calls the function, as it does for a factory_bot factory, instead of handing factory_boy the function. One that takes parameters is an error: there are no factory_boy attributes to fill them from.
-- Errors say what to write instead: an unknown factory lists the registered ones, says when none are (import the factories module), or names the `clear_factories()` call that removed it; an association to an unregistered factory asks whether its module is imported; `build_list(user, "admin", 3)` says the count comes first; a rejected `count=` suggests `build_list`; `user.build()` and `factory_bot.create_batch` name factory_bot's function; `build(User)` names the model's factory; a parameter declared only in another trait, or named like factory_boy's `o` or `create`, says why it isn't filled; a model rejecting a declared attribute names its `f.x =` line; a Django many-to-many in a body points at the recipe; a failed save names the `persist_with` call.
-- A deep override, `author__name=`, of an association declared only in a trait you didn't apply names the override to write, instead of reaching the model.
-
-### What you must do
-
 - Declare the key in the factory, or add it to the result: `{**build(payload), "extra": 1}`. Applies if you pass an override the factory doesn't declare to a factory whose model is `dict`, or a subclass such as a `TypedDict`: it went into the dict silently, typos included, and is now an error suggesting the attribute you probably meant.
 - `factory_bot.seed(x)` becomes `fake.seed(x)`. It seeds `fake`, clears `fake.unique`, and seeds every `fake["ja_JP"]` with it, since they share one stream; so does `fake["ja_JP"].seed(x)`. `Faker.seed()`, on the class, still seeds only Faker's shared generator.
 - Translate or remove a `class Meta`, `class Params`, `_create` or undecorated def left in a factory or trait body: the model goes in `@factory(Model)`, saving in `persist_with(...)`, `Params` values become `f.x = transient(default)` and `@trait`s, and a `post_generation` hook becomes `@after_create`. Applies if a body defines a class or def that nothing uses: factory_bot dropped it silently, and it's now an error naming it and its line. A helper the body calls, or a lambda uses, is fine.
 - Remove the `return` from a factory or trait body, and declare with `f.name = value`. Applies if a body returns something other than `None`: the value was dropped silently, and is now an error.
 - Call `fake.seed()` in the test, or in a function-scoped fixture, if the test's own data should follow it. Applies if a module- or session-scoped fixture calls `fake.seed()`: the seed now covers that fixture only, so the test that happens to set it up gets the same data alone and in the suite.
+- Write factory_bot's form of a factory_boy declaration: `f.name = fake.name` for `factory.Faker("name")`, `association(F)` for `SubFactory(F)`, `@after_create` for `post_generation`, and so on. Applies if a body, an override or an `association()` to a factory_bot factory holds a factory_boy declaration: it was stored as the value, and is now an error naming the replacement.
+- Fix the typo, or declare the attribute to pass it anyway. Applies if you pass an override one typo from a declared attribute or transient (`frist_name` for `first_name`) to `attributes_for`, or to a factory whose model takes only `**kwargs` (Django, SQLAlchemy and dataclass models check their own): it reached the result silently, and is now an error suggesting the name you meant.
+- Drop the default from a parameter named after an attribute: `lambda first_name: ...`. Applies if a def or lambda gives such a parameter a default: the default was always used, never the attribute, and it is now an error.
+- Put a sequence's counter first: `sequence(lambda n, title: ...)`. Applies if a sequence's first parameter is named after another attribute: it got the number, and is now an error.
+- Pass `persist_with` a function that saves, `persist_with(lambda obj: ...)`. Applies if you passed it a class or an `async def`: `create()` saved nothing, and that is now an error.
 
 ### Added
 
@@ -38,6 +28,10 @@
 - `Faker.seed()` never seeds `fake`, even before the first `fake.seed()`.
 - A Faker method passed at build time is called, as in a body: `build(author, name=fake.name)` gives a name, and so do `fake["ja_JP"].name`, `fake.unique.name`, a provider you added, or another `Faker()`'s method, in `build()`'s overrides and in those of an `association()` called during a build. Any other function you pass is still stored.
 - A factory_boy-style deep override, `author__name="Bea"` where `author` is an association, is an error suggesting `author=association("author", name=...)`, whatever the model, instead of reaching it. A model's `TypeError` about some other keyword no longer gains that hint.
+- A deep override, `author__name=`, of an association declared only in a trait you didn't apply names the override to write, instead of reaching the model.
+- A `TypedDict` model takes its own keys as overrides, `NotRequired` ones included.
+- `association(AuthorFactory, name=lambda: ...)` in a body calls the function, as it does for a factory_bot factory, instead of handing factory_boy the function. One that takes parameters is an error: there are no factory_boy attributes to fill them from.
+- Errors say what to write instead: an unknown factory lists the registered ones, says when none are (import the factories module), or names the `clear_factories()` call that removed it; an association to an unregistered factory asks whether its module is imported; `build_list(user, "admin", 3)` says the count comes first; a rejected `count=` suggests `build_list`; `user.build()` and `factory_bot.create_batch` name factory_bot's function; `build(User)` names the model's factory; a parameter declared only in another trait, or named like factory_boy's `o` or `create`, says why it isn't filled; a model rejecting a declared attribute names its `f.x =` line; a Django many-to-many in a body points at the recipe; a failed save names the `persist_with` call.
 
 ## 0.1.0 - 2026-10-19
 
