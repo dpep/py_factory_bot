@@ -54,6 +54,8 @@ def _defining_factory() -> str | None:
 class FactoryError(Exception):
     """factory_bot's error. `factory` names the factory it happened in, and prefixes the message."""
 
+    __module__ = "factory_bot"  # as tracebacks name it
+
     def __init__(self, message: str = "", *, factory: str | None = None):
         super().__init__(message)
         self.factory = factory
@@ -999,7 +1001,9 @@ def _note_unknown_keywords(e, evaluator, attributes):
         elif name == "count" and isinstance(count := attributes[name], int):
             function = "create_list" if evaluator.strategy == "create" else "build_list"
             e.add_note(f"To make {count}, use {function}({plan.factory}, {count}).")
-        elif hint := _suggest(name, plan.declared):
+        elif "Did you mean" in str(e):  # Python 3.13+ suggests a field itself
+            continue
+        elif hint := _suggest(name, [*plan.declared, *fields]):
             e.add_note(
                 f"{name!r} is not an attribute of factory {plan.factory!r}.{hint}"
             )

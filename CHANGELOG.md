@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- A misspelt override that is close to a model field now suggests it on every Python version, e.g. `build(user, emial="x")` says "Did you mean 'email'?".
+- Tracebacks name `factory_bot.FactoryError`, the class to catch, rather than a private module path.
+
 ## 0.2.0 - 2026-12-06
 
 ### What you must do
@@ -29,6 +36,7 @@
 - `fake["ja_JP"]`, or any other locale Faker knows, is a Faker for that locale. It draws from `fake`'s seeded stream and shares `fake.unique`'s values, so `fake.seed()` and the pytest plugin make its data reproducible, and calling it in a body is the same error as calling `fake`. It's kept, so a provider added to it stays.
 
 ### Changed
+
 
 - A Faker method passed at build time is called, as in a body: `build(author, name=fake.name)` gives a name, and so do `fake["ja_JP"].name`, `fake.unique.name`, a provider you added, or another `Faker()`'s method, in `build()`'s overrides and in those of an `association()` called during a build. Any other function you pass is still stored.
 - `persist_with(Mock())` calls the mock. A callable object counts as a session only if its class defines `add` and `flush`, as `scoped_session` does.
@@ -61,6 +69,7 @@
 - A pytest plugin, on by default. It seeds `fake` before collection, so fake values in `parametrize` give stable test ids, reseeds it before each test from the test's id, and for each fixture from its name, where it's defined, its param and the test, module or session it belongs to, so every test and fixture gets the same fake data alone, in the suite, in any order or under pytest-xdist; with pytest-randomly, `--randomly-seed` drives it. A fixture that calls `seed()` keeps that seed. It ends a `persist_with` with the test or fixture that set it. `factory_bot_reset_sequences = true` restarts sequences per test. The report header shows the seed and whether sequences reset: `factory_bot: seed=0, reset_sequences=off`. Disable it with `-p no:factory_bot`.
 
 ### Changed
+
 
 - Every list, dict, set and tuple written in a body, their subclasses included (`defaultdict`, `Counter`, `OrderedDict`, a namedtuple), plus deques and bytearrays, nested ones too, is copied per build with its type, `default_factory` and order kept, so `f.settings = {"roles": []}` no longer leaks between tests. A cyclic value is copied with its cycle. Anything you pass at build time is used exactly as given.
 - A `sequence` passed as an override is evaluated, not passed to the model as a raw object; so are the new `association` and `transient`. A `sequence` inside a container, or returned from a lambda, is an error naming the attribute, instead of reaching the model unevaluated.

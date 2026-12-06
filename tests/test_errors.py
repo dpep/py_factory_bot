@@ -62,6 +62,23 @@ def test_an_unknown_keyword_suggests_an_attribute_of_the_factory():
     ]
 
 
+def test_an_unknown_keyword_suggests_a_field_of_the_model_once():
+    @dataclass
+    class Account:
+        name: str
+        email: str = ""
+
+    @factory(Account)
+    def account():
+        f.name = "Ann"
+
+    # Python 3.13+ suggests in the message itself; earlier versions get the note.
+    with pytest.raises(TypeError) as excinfo:
+        build(account, emial="x")
+    text = "\n".join([str(excinfo.value), *notes(excinfo)])
+    assert text.count("Did you mean 'email'?") == 1
+
+
 @pytest.mark.parametrize("strategy", [build, attributes_for])
 def test_an_undeclared_key_on_a_dict_model_is_an_error_naming_the_fix(strategy):
     @factory(dict)

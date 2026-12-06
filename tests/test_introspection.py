@@ -13,6 +13,8 @@ def test_reading_f_is_an_attribute_error_that_keeps_the_hint():
         f.name  # noqa: B018
     assert isinstance(info.value, FactoryError)
     assert "can't read f.name: f only declares attributes" in str(info.value)
+    # The traceback names the public class to catch.
+    assert info.exconly().startswith("factory_bot.FactoryError: can't read f.name")
 
 
 def test_f_honors_hasattr_and_unwrap():
