@@ -375,7 +375,7 @@ assert build(customer) == first
 
 ## Gotchas
 
-- **A body runs once.** `f.at = datetime.now()` is frozen at import; `f.at = datetime.now` is called per build. Calling `fake.x()`, `build()` or `create()` in a body is an error for this reason.
+- **A body runs once.** `f.at = datetime.now()` is frozen at import; `f.at = datetime.now` is called per build. Calling `fake.x()`, `build()` or `create()` in a body is an error for this reason, and storing a clock or random call's result, as in `f.at = datetime.now()` or `f.id = uuid4()`, warns with `FactoryWarning`. For one fixed value on purpose, compute it outside the body: `AT = datetime.now()`, then `f.at = AT`.
 - **A body only declares.** Each `def` or `class` in it must be decorated (`@trait`, `@after_build`, `@after_create`), assigned (`f.email = email`), or used by the body or a lambda; anything else is an error naming it and its line, since it would be dropped. So is a body that returns a value.
 - **`f` is write-only.** To use another attribute, take it as a parameter: `f.email = lambda first_name: ...`, not `f.first_name + ...`.
 - **Objects are shared.** Only containers written in a body are copied. A model instance in a body is the same object in every build; build it in a lambda for a fresh one.
@@ -732,6 +732,7 @@ Some point at a section here:
 | `'tags' is a many-to-many field: declare it transient(()) and set it in @after_create` | [Django many-to-many](#django-many-to-many) |
 | A Django `created_at` holds the save time, not the value you passed | [Django auto_now_add and auto_now](#django-auto_now_add-and-auto_now) |
 | `def helper (...) is never used inside def user`, or `def user returned ...` | [Gotchas](#gotchas): a body only declares |
+| `f.created = datetime.now() runs once, when the factory is defined` | [Gotchas](#gotchas): a body runs once |
 | `'frist_name' is not an attribute of this factory. Did you mean 'first_name'?` | [Unknown overrides](#unknown-overrides) |
 | `... is a factory_boy declaration, which factory_bot would store as the value` | [Migrating from factory_boy](https://github.com/dpep/py_factory_bot/blob/main/docs/migrating-from-factory-boy.md#when-factory_boy-habits-error) |
 
