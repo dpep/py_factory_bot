@@ -296,16 +296,19 @@ def launch():
 persist_with(saved.append)
 create(launch)
 assert saved[-1] == {"announced": "launch"}
-```
-
-Inside a `persist_with` function, `save(obj)` saves the way `create` would without that function: with the `persist_with` called before it, or `obj.save()` if there's none. So a function can wrap saving, like `super()`:
-
-```python
-persist_with(lambda obj: (obj.update(stamped=True), save(obj)))
-assert create(event) == {"name": "launch", "stamped": True}
-assert saved[-1] == {"name": "launch", "stamped": True}
 persist_with(None)
 ```
+
+Inside a `persist_with` function, `save(obj)` saves with the `persist_with` of the next test or fixture out, else `obj.save()`. So a test or fixture can wrap the saving it inherits, like `super()`:
+
+<!-- skip-doctest -->
+```python
+@pytest.fixture
+def stamped(session):  # session's fixture calls persist_with(session)
+    persist_with(lambda obj: (stamp(obj), save(obj)))
+```
+
+Within one test or fixture, a later `persist_with` replaces the earlier one, so write a wrapper there as one function.
 
 
 ## Faker
@@ -657,7 +660,7 @@ Every `FactoryError` names the factory it happened in, and most say how to fix i
 | `build_list`, `create_list` `(factory, n, *traits, **overrides)` | A list of `n`. |
 | `as_factory_boy(factory)` | A factory_boy class that builds and creates through `factory`, for a factory_boy `SubFactory` or pytest-factoryboy's `register()` while you migrate. |
 | `persist_with(fn \| session \| None)` | How `create` saves. |
-| `save(obj)` | Save `obj` the way `create` would; inside a `persist_with` function, with the one called before it. |
+| `save(obj)` | Save `obj` the way `create` would; inside a `persist_with` function, with the next test's or fixture's. |
 | `lint(*factories, strategy="build")` | Build every factory and trait, and return the calls made; raise a `LintError` whose `failures` lists every failing one. |
 | `fake`, `fake.seed(value)` | The shared `Faker`, and its seed. |
 | `reset_sequences()`, `clear_factories()` | Restart every sequence; forget every factory. |

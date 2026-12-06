@@ -60,15 +60,8 @@ def test_save_from_after_create_saves_a_related_object_the_way_create_does():
     assert saved == [{"name": "Ann"}, {"author": "Ann"}]
 
 
-def test_save_inside_persist_with_falls_through_to_the_one_before_it(row):
+def test_a_later_persist_with_in_the_same_test_replaces_the_earlier_one(row):
     persist_with(lambda obj: (obj.log.append("a"), save(obj)))
-    persist_with(lambda obj: (obj.log.append("b"), save(obj)))
-    assert create(row).log == ["b", "a", "obj.save"]
-
-
-def test_persist_with_none_ends_the_chain_at_obj_save(row):
-    persist_with(lambda obj: obj.log.append("a"))
-    persist_with(None)
     persist_with(lambda obj: (obj.log.append("b"), save(obj)))
     assert create(row).log == ["b", "obj.save"]
 
@@ -91,13 +84,28 @@ def test_save_from_after_create_starts_at_the_top_again(row):
 
 
 @pytest.fixture
-def stamping():
-    persist_with(lambda obj: (obj.log.append("fixture"), save(obj)))
+def outer():
+    persist_with(lambda obj: (obj.log.append("outer"), save(obj)))
 
 
-def test_a_tests_persist_with_wraps_its_fixtures(stamping, row):
+@pytest.fixture
+def inner(outer):
+    persist_with(lambda obj: (obj.log.append("inner"), save(obj)))
+
+
+def test_save_falls_through_each_enclosing_fixture(inner, row):
     persist_with(lambda obj: (obj.log.append("test"), save(obj)))
-    assert create(row).log == ["test", "fixture", "obj.save"]
+    assert create(row).log == ["test", "inner", "outer", "obj.save"]
+
+
+@pytest.fixture
+def plain_saves():
+    persist_with(None)
+
+
+def test_a_fixtures_persist_with_none_ends_the_chain(outer, plain_saves, row):
+    persist_with(lambda obj: (obj.log.append("test"), save(obj)))
+    assert create(row).log == ["test", "obj.save"]
 
 
 def test_save_without_a_save_method_says_how_to_fix_it():
@@ -112,8 +120,8 @@ def test_save_inside_persist_with_reaches_the_bottom_without_a_save_method():
     persist_with(lambda obj: save(obj))
     with pytest.raises(
         FactoryError,
-        match=r"^can't save a dict: it has no save\(\)\. Inside a persist_with function, save\(\) hands"
-        r" obj to the persist_with set before it, and there is none here\.",
+        match=r"^can't save a dict: it has no save\(\)\. Inside a persist_with function, .*"
+        r" A later persist_with in the same test or fixture replaces the earlier one",
     ):
         save({})
 

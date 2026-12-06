@@ -753,26 +753,22 @@ _ASYNC_FIX = (
 
 # Each persist_with call belongs to its owner, the test or fixture the pytest plugin says is
 # running, else the permanent base owner. The most recent call of a live owner decides, and
-# save() inside it falls through to the calls before it, until a None.
+# save() inside it falls through to the owners before it. An owner's later call replaces its
+# earlier one, so a setUp loop with no plugin holds one hook, not every one it ever set.
 _BASE = object()
 _owners: list[object] = []  # innermost last
 _Saver = Callable[[Any], object] | None
-_hooks: list[tuple[object, _Saver]] = []  # (owner, hook), most recent last
+_hooks: dict[object, _Saver] = {}  # by owner, most recent last
 
 
 def _set_persist_hook(fn):
     owner = _owners[-1] if _owners else _BASE
-    if fn is None:  # the owner's earlier calls are out of reach until it ends with them
-        _drop_hooks(owner)
-    _hooks.append((owner, fn))
-
-
-def _drop_hooks(owner):
-    _hooks[:] = [(o, fn) for o, fn in _hooks if o is not owner]
+    _hooks.pop(owner, None)
+    _hooks[owner] = fn
 
 
 def _savers():
-    return tuple(fn for _, fn in _hooks)
+    return tuple(_hooks.values())
 
 
 def _enter_owner(owner):
@@ -786,7 +782,7 @@ def _leave_owner(owner):
 
 def _end_owner(owner):
     _leave_owner(owner)
-    _drop_hooks(owner)
+    _hooks.pop(owner, None)
 
 
 def _is_session(obj):
@@ -805,14 +801,15 @@ _below: ContextVar[tuple[_Saver, ...] | None] = ContextVar(
 
 
 def save(obj: object, /) -> None:
-    """Save obj the way create() would. Inside a persist_with function, save it the way create()
-    would without that function: with the persist_with set before it, else obj.save()."""
+    """Save obj the way create() would. Inside a persist_with function, save it with the
+    persist_with of the next test or fixture out, else obj.save()."""
     below = _below.get()
     if below is not None and _at_bottom(below) and not hasattr(obj, "save"):
         raise FactoryError(
             f"can't save a {type(obj).__name__}: it has no save(). Inside a persist_with function,"
-            " save() hands obj to the persist_with set before it, and there is none here."
-            " Save it there directly, e.g. session.add(obj)."
+            " save() hands obj to the persist_with of the next test or fixture out, and there is none."
+            " A later persist_with in the same test or fixture replaces the earlier one,"
+            " so save it in this function directly, e.g. session.add(obj)."
         )
     _save(obj, _savers() if below is None else below)
 
