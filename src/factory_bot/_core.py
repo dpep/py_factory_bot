@@ -764,7 +764,7 @@ def _run(strategy, factory, traits, overrides, via=None, declarations=None):
     if isinstance(plan.model, type) and issubclass(plan.model, dict):
         _reject_undeclared(strategy, definition, passed)
     elif strategy == "attributes_for" or definition.takes_any_keyword:
-        _reject_near_misses(definition, passed)
+        _reject_near_misses(strategy, definition, passed)
     evaluator = _Evaluator(strategy, plan, via)
     token = _building.set((*_building.get(), evaluator))
     try:
@@ -824,14 +824,20 @@ def _reject_undeclared(strategy, definition, passed):
             )
 
 
-def _reject_near_misses(definition, passed):
-    # Where nothing downstream checks keywords, a name one typo from a declared one is a typo.
+def _reject_near_misses(strategy, definition, passed):
+    # Where nothing downstream checks keywords, a name one typo from a declared one is a typo,
+    # unless the model itself takes it.
     keys = definition.keys()
     for name in passed:
-        if name not in keys and (near := [k for k in keys if _one_typo_apart(name, k)]):
+        if name in keys:
+            continue
+        near = [k for k in keys if _one_typo_apart(name, k)]
+        if near and name not in _fields(definition.resolved_model()):
+            fix = f" To pass it anyway, declare it in the factory: f.{name} = ..."
+            if strategy == "attributes_for":
+                fix += f', or add it to the result: {{**attributes_for({definition.name}), "{name}": ...}}'
             raise FactoryError(
-                f"{name!r} is not an attribute of this factory.{_suggest(name, near, cutoff=0)}"
-                f" To pass it anyway, declare it in the factory: f.{name} = ...",
+                f"{name!r} is not an attribute of this factory.{_suggest(name, near, cutoff=0)}{fix}",
                 factory=definition.name,
             )
 
