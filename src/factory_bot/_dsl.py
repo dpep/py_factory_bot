@@ -9,6 +9,7 @@ from ._core import (
     FactoryError,
     _defining_factory,
     _Definition,
+    _is_factory_boy,
     _lookup,
     _name_of,
     _register,
@@ -108,6 +109,11 @@ class _F:
             raise FactoryError(
                 f"f.{name} = {value.name} stores the factory itself, not an object it makes."
                 f" Did you mean f.{name} = association({value.name})?"
+            )
+        if _is_factory_boy(value):
+            raise FactoryError(
+                f"f.{name} = {value.__name__} stores the factory_boy class itself, not an object it makes."
+                f" Did you mean f.{name} = association({value.__name__})?"
             )
         owner.attributes[name] = value
 

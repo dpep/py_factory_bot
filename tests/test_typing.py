@@ -5,6 +5,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, TypedDict, assert_type
 
+from factory.base import Factory as FactoryBoyFactory
 from faker import Faker
 
 from factory_bot import (
@@ -181,3 +182,20 @@ class _Session:
 
     def flush(self) -> None:
         pass
+
+
+class BookFactory(FactoryBoyFactory[Book]):
+    class Meta:  # pyright: ignore[reportIncompatibleVariableOverride]
+        model = Book
+
+
+class UntypedBookFactory(FactoryBoyFactory):
+    class Meta:  # pyright: ignore[reportIncompatibleVariableOverride]
+        model = Book
+
+
+def test_a_factory_boy_class_is_typed_by_its_model():
+    assert_type(build(BookFactory), Book)
+    assert_type(create_list(BookFactory, 1), list[Book])
+    assert_type(build(UntypedBookFactory), Any)
+    assert_type(association(BookFactory), Any)

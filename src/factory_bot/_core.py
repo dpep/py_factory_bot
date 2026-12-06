@@ -12,7 +12,7 @@ import weakref
 from collections.abc import Callable
 from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Any, Generic, Literal, Protocol, TypeVar, overload
+from typing import Any, Generic, Literal, Protocol, TypeGuard, TypeVar, overload
 
 from faker.providers import BaseProvider
 
@@ -64,10 +64,21 @@ class Factory(Generic[T_co]):
         return f"<Factory {self.name!r}>"
 
 
+class _FactoryBoy(Protocol[T_co]):
+    """A factory_boy factory class, typed by its model when it's written Factory[Author]."""
+
+    @classmethod
+    def build(cls, **kwargs: Any) -> T_co: ...
+    @classmethod
+    def create(cls, **kwargs: Any) -> T_co: ...
+
+
 @overload
 def build(factory: str, /, *traits: str, **overrides: Any) -> Any: ...
 @overload
 def build(factory: Factory[T], /, *traits: str, **overrides: Any) -> T: ...
+@overload
+def build(factory: type[_FactoryBoy[T]], /, *traits: str, **overrides: Any) -> T: ...
 def build(factory: Any, /, *traits: str, **overrides: Any) -> Any:
     return _run("build", factory, traits, overrides)
 
@@ -76,6 +87,8 @@ def build(factory: Any, /, *traits: str, **overrides: Any) -> Any:
 def create(factory: str, /, *traits: str, **overrides: Any) -> Any: ...
 @overload
 def create(factory: Factory[T], /, *traits: str, **overrides: Any) -> T: ...
+@overload
+def create(factory: type[_FactoryBoy[T]], /, *traits: str, **overrides: Any) -> T: ...
 def create(factory: Any, /, *traits: str, **overrides: Any) -> Any:
     return _run("create", factory, traits, overrides)
 
@@ -94,6 +107,10 @@ def build_list(
 def build_list(
     factory: Factory[T], count: int, /, *traits: str, **overrides: Any
 ) -> list[T]: ...
+@overload
+def build_list(
+    factory: type[_FactoryBoy[T]], count: int, /, *traits: str, **overrides: Any
+) -> list[T]: ...
 def build_list(factory: Any, count: int, /, *traits: str, **overrides: Any) -> Any:
     return [build(factory, *traits, **overrides) for _ in range(count)]
 
@@ -105,6 +122,10 @@ def create_list(
 @overload
 def create_list(
     factory: Factory[T], count: int, /, *traits: str, **overrides: Any
+) -> list[T]: ...
+@overload
+def create_list(
+    factory: type[_FactoryBoy[T]], count: int, /, *traits: str, **overrides: Any
 ) -> list[T]: ...
 def create_list(factory: Any, count: int, /, *traits: str, **overrides: Any) -> Any:
     return [create(factory, *traits, **overrides) for _ in range(count)]
@@ -164,12 +185,17 @@ def sequence(fn: Callable[..., Any], /) -> object:
     return _Sequence(fn)
 
 
-def association(factory: str | Factory[Any], /, *traits: str, **overrides: Any) -> Any:
+def association(
+    factory: str | Factory[Any] | type[_FactoryBoy[Any]],
+    /,
+    *traits: str,
+    **overrides: Any,
+) -> Any:
     """Another factory's object, built or created along with this one.
 
     Called while a build is running (from a lazy attribute or callback), it builds now.
     """
-    marker = _Association(_name_of(factory), traits, overrides)
+    marker = _Association(_target(factory), traits, overrides)
     if building := _building.get():
         return building[-1].associate(marker)
     return marker
@@ -240,9 +266,14 @@ class _Definition:
         for key in passed:
             head, _, rest = key.partition("__")
             if rest and isinstance(target := _unwrap(layered.get(head)), _Association):
+                shown = (
+                    f'"{target.factory}"'
+                    if isinstance(target.factory, str)
+                    else target.factory.__name__
+                )
                 raise FactoryError(
                     f"{key!r}: deep overrides aren't supported."
-                    f' Override the association instead: {head}=association("{target.name}", {rest}=...)',
+                    f" Override the association instead: {head}=association({shown}, {rest}=...)",
                     factory=self.name,
                 )
         return _Plan(
@@ -330,11 +361,12 @@ class _Sequence(_Marker):
 
 
 class _Association(_Marker):
-    def __init__(self, name, traits, overrides):
-        self.name, self.traits, self.overrides = name, traits, overrides
+    def __init__(self, factory, traits, overrides):
+        # A factory_bot factory's name, or a factory_boy class.
+        self.factory, self.traits, self.overrides = factory, traits, overrides
 
     def __repr__(self):
-        return f"<association {self.name!r}>"
+        return f"<association {_shown(self.factory)}>"
 
 
 class _Transient(_Marker):
@@ -463,18 +495,22 @@ class _Evaluator:
 
     def associate(self, assoc, name=None, given=True):
         name = name or (self.resolving[-1] if self.resolving else None)
-        if assoc.name not in _registry:
-            what = f"{name!r} is an association" if name else "an association"
-            raise self.error(
-                f"{what} to {assoc.name!r}, which is not a factory."
-                f"{_suggest(assoc.name, _registry)}"
-            )
         # attributes_for omits associations, but a dependent attribute may still need the object.
         strategy = "create" if self.strategy == "create" else "build"
+        if not isinstance(assoc.factory, str):
+            return _run_factory_boy(
+                strategy, assoc.factory, assoc.traits, assoc.overrides
+            )
+        if assoc.factory not in _registry:
+            what = f"{name!r} is an association" if name else "an association"
+            raise self.error(
+                f"{what} to {assoc.factory!r}, which is not a factory."
+                f"{_suggest(assoc.factory, _registry)}"
+            )
         # The same association with the same overrides, inside itself, never ends. The
         # key is the marker's own overrides: a per-build copy would never repeat.
         key = (
-            assoc.name,
+            assoc.factory,
             assoc.traits,
             [(k, id(v)) for k, v in assoc.overrides.items()],
         )
@@ -490,19 +526,22 @@ class _Evaluator:
             (assoc.overrides, None) if given else ({}, assoc.overrides)
         )
         return _run(
-            strategy, assoc.name, assoc.traits, overrides, (label, key), declarations
+            strategy, assoc.factory, assoc.traits, overrides, (label, key), declarations
         )
 
 
 def _run(strategy, factory, traits, overrides, via=None, declarations=None):
-    name = _name_of(factory)
+    target = _target(factory)
     if _defining_factory() is not None:
+        shown = _shown(target)
         raise FactoryError(
-            f"{strategy}({name!r}) ran while a factory was being defined, so it would run once, at import."
-            f" Use association({name!r}), which builds or creates to match the parent, or make it lazy: lambda: {strategy}({name!r})"
+            f"{strategy}({shown}) ran while a factory was being defined, so it would run once, at import."
+            f" Use association({shown}), which builds or creates to match the parent, or make it lazy: lambda: {strategy}({shown})"
         )
+    if not isinstance(target, str):
+        return _run_factory_boy(strategy, target, traits, overrides)
     # Outside the frame below: an unknown factory, trait or key is the caller's mistake.
-    definition = _lookup(name)
+    definition = _lookup(target)
     plan = definition.resolve(traits, overrides, declarations)
     if isinstance(plan.model, type) and issubclass(plan.model, dict):
         _reject_undeclared(strategy, definition, {**(declarations or {}), **overrides})
@@ -515,6 +554,40 @@ def _run(strategy, factory, traits, overrides, via=None, declarations=None):
         raise
     finally:
         _building.reset(token)
+
+
+def _run_factory_boy(strategy, cls, traits, overrides):
+    """factory_boy makes the object its own way, so its SubFactories, get_or_create and
+    post_generation follow the strategy, and persist_with doesn't apply."""
+    if strategy == "attributes_for":
+        raise FactoryError(
+            f"attributes_for() takes a factory_bot factory, not factory_boy's {cls.__name__}."
+            f" Use factory.build(dict, FACTORY_CLASS={cls.__name__}) until it moves to factory_bot."
+        )
+    trait_type = sys.modules["factory"].Trait
+    known = [n for n, p in cls._meta.parameters.items() if isinstance(p, trait_type)]
+    for name in traits:
+        if name not in known:
+            raise FactoryError(
+                f"{cls.__name__} has no trait {name!r}.{_suggest(name, known)}"
+                f" Traits: {', '.join(known) or '(none)'}"
+            )
+    given = {n: _for_factory_boy(strategy, v) for n, v in overrides.items()}
+    # A trait is a Params flag: build(F, "admin") is F.build(admin=True).
+    return getattr(cls, strategy)(**{**dict.fromkeys(traits, True), **given})
+
+
+def _for_factory_boy(strategy, value):
+    """An override as factory_bot reads one: a Faker method is called, an association made."""
+    if _is_faker_method(value):
+        return value()
+    if isinstance(value, _Association):
+        return _run(strategy, value.factory, value.traits, value.overrides)
+    if isinstance(value, _Marker):
+        raise FactoryError(
+            f"{value!r} only works in a factory_bot factory: factory_boy would store the marker itself."
+        )
+    return value
 
 
 def _reject_undeclared(strategy, definition, passed):
@@ -755,7 +828,7 @@ def _never_evaluated(name, marker, value):
     if isinstance(marker, _Association):
         fix = (
             "build the container in a function, where association() builds right away:"
-            f" lambda: [association({marker.name!r})]"
+            f" lambda: [association({_shown(marker.factory)})]"
         )
     else:
         fix = (
@@ -843,11 +916,32 @@ def _read_dependencies(fn, skip):
     )
 
 
+def _is_factory_boy(obj: object) -> TypeGuard[type]:
+    """A factory_boy factory class. Until factory_boy is imported, nothing can be one."""
+    base = getattr(sys.modules.get("factory.base"), "BaseFactory", None)
+    return base is not None and isinstance(obj, type) and issubclass(obj, base)
+
+
+def _target(factory):
+    """What a build runs: a factory_bot factory's name, or a factory_boy class."""
+    return factory if _is_factory_boy(factory) else _name_of(factory)
+
+
+def _shown(target):
+    """A target as a call would name it: 'user', or UserFactory."""
+    return repr(target) if isinstance(target, str) else target.__name__
+
+
 def _name_of(factory):
     if isinstance(factory, Factory):
         return factory.name
     if isinstance(factory, str):
         return factory
+    if _is_factory_boy(factory):
+        raise FactoryError(
+            f"factory_boy's {factory.__name__} works with association(), build(), create(),"
+            " build_list() and create_list(); here, pass a factory_bot factory."
+        )
     raise FactoryError(
         f"Expected a factory or a factory's name, not {factory!r}."
         " If a fixture or variable shadows the factory, use its name or its module: factories.user"

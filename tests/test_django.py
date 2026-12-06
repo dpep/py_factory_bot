@@ -7,6 +7,7 @@ from support.django_setup import setup
 setup()
 
 from django.test import TestCase
+from factory.django import DjangoModelFactory
 from support.django_app.models import Author, Book, Note
 
 from factory_bot import (
@@ -75,6 +76,25 @@ class CreateTests(TestCase):
     def test_create_list_saves_each(self):
         create_list("book", 3)
         assert Book.objects.count() == Author.objects.count() == 3
+
+
+class AuthorFactory(DjangoModelFactory):
+    class Meta:
+        model = Author
+        django_get_or_create = ("name",)
+
+    name = "Ann"
+
+
+class FactoryBoyTests(TestCase):
+    def test_a_factory_boy_association_keeps_django_get_or_create(self):
+        @factory(Book)
+        def book():
+            f.title = "Dune"
+            f.author = association(AuthorFactory)
+
+        create_list(book, 2)
+        assert Author.objects.count() == 1 and Book.objects.count() == 2
 
 
 def test_a_django_test_case_rolls_its_rows_back():
