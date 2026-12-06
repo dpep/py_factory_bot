@@ -343,8 +343,7 @@ def test_a_string_association_to_a_factory_not_defined_yet_is_an_error():
     with pytest.raises(
         FactoryError,
         match=r"^as_factory_boy\('post'\): author = association\('writer'\) names a factory"
-        r" not defined yet\. Define or import 'writer' before as_factory_boy\('post'\),"
-        r" so it can be wired\.$",
+        r" not defined yet\. Define or import 'writer' before as_factory_boy\('post'\)\.$",
     ):
         as_factory_boy(post)
 

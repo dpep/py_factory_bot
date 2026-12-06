@@ -120,3 +120,25 @@ def test_elapsed_time_in_whole_microseconds_then_tenths_of_a_millisecond(
     monkeypatch.setattr(_core, "perf_counter", lambda: next(clock))
     build("account")
     assert lines() == [f"build account {shown}"]
+
+
+def test_a_failed_nested_build_the_caller_catches_logs_nothing(user, lines):
+    @factory(dict)
+    def flaky():
+        f.account = association("account")
+        f.value = lambda account: 1 / 0
+
+    def maybe_flaky():
+        try:
+            return build(flaky)
+        except ZeroDivisionError:
+            return None
+
+    @factory(dict)
+    def outer():
+        f.child = lambda: maybe_flaky()
+
+    build(outer)
+    assert [re.sub(r" \d+µs| [\d.]+ms", " T", line) for line in lines()] == [
+        "build outer T"
+    ]

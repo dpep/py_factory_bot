@@ -107,9 +107,9 @@ def _define(body, model, parent):
 
 
 def _string_model_hint(model):
-    """Say how to import the class a Django-style "app_label.Model" string names."""
-    app_label, _, class_name = model.rpartition(".")
-    module = f"{app_label}.models" if app_label else None
+    """Say how to import the class a string names: a module path, or Django's "app_label.Model"."""
+    path, _, class_name = model.rpartition(".")
+    module = path if "." in path else f"{path}.models" if path else None
     # Never import Django just to word an error.
     django_apps = sys.modules.get("django.apps")
     if django_apps and django_apps.apps.ready:
@@ -119,11 +119,12 @@ def _string_model_hint(model):
             pass
         else:
             module, class_name = cls.__module__, cls.__name__
-    where = f"from {module} import {class_name}" if module else f"import {class_name}"
-    return (
-        "factory_bot takes the model class, not a string:"
-        f" {where}, then @factory({class_name})"
+    where = (
+        f"from {module} import {class_name}, then"
+        if module
+        else f"import the {class_name} class and pass it:"
     )
+    return f"factory_bot takes the model class, not a string: {where} @factory({class_name})"
 
 
 def trait(body: Body) -> Body:

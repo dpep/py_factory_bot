@@ -174,7 +174,7 @@ def _wired_model(definition, name, association):
             raise FactoryError(
                 f"as_factory_boy({definition.name!r}): {name} = association({target!r}) names"
                 f" a factory not defined yet. Define or import {target!r} before"
-                f" as_factory_boy({definition.name!r}), so it can be wired."
+                f" as_factory_boy({definition.name!r})."
             )
         model = _registry[target].resolved_model()
         if target != _fixture_name(model):
