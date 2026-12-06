@@ -202,3 +202,17 @@ def test_lint_after_clear_factories_says_where_they_were_removed():
         f" (test_lint.py:{line_of('# cleared here')}) removed them."
         " Define factories at module level, so every test sees them."
     )
+
+
+def test_lint_of_a_model_names_every_factory_for_it():
+    @factory(User)
+    def user():
+        f.name = "Ann"
+
+    @factory(User)
+    def admin():
+        f.name = "Root"
+
+    with pytest.raises(FactoryError) as excinfo:
+        lint(User)  # type: ignore[arg-type]
+    assert str(excinfo.value) == "User is a model, not a factory: lint(user, admin)."

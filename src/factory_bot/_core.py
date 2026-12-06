@@ -239,7 +239,7 @@ def lint(
             "lint() found no factories to check: none are registered."
             " Import the module that defines them, e.g. `import factories` in tests/conftest.py."
         )
-    definitions = [_lookup(_name_of(fac)) for fac in factories] or list(
+    definitions = [_lookup(_name_of(fac, call="lint")) for fac in factories] or list(
         _registry.values()
     )
     calls = {
@@ -1471,7 +1471,7 @@ def _shown(target):
     return repr(target) if isinstance(target, str) else target.__name__
 
 
-def _name_of(factory):
+def _name_of(factory, *, call="build"):
     if isinstance(factory, Factory):
         return factory.name
     if isinstance(factory, str):
@@ -1483,10 +1483,13 @@ def _name_of(factory):
         )
     if isinstance(factory, type):
         made_by = [d.name for d in _registry.values() if d.resolved_model() is factory]
-        example = f", e.g. build({made_by[0]})" if made_by else ""
-        raise FactoryError(
-            f"{factory.__name__} is a model, not a factory: pass its factory{example}."
-        )
+        if not made_by:
+            fix = "pass its factory"
+        elif call == "lint":  # lint takes them all at once
+            fix = f"lint({', '.join(made_by)})"
+        else:
+            fix = f"pass its factory, e.g. {call}({made_by[0]})"
+        raise FactoryError(f"{factory.__name__} is a model, not a factory: {fix}.")
     raise FactoryError(
         f"Expected a factory or a factory's name, not {factory!r}."
         " If a fixture or variable shadows the factory, use its name or its module: factories.user"
