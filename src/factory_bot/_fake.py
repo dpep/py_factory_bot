@@ -70,16 +70,20 @@ class _Fake(Faker):
         except AttributeError:
             if attr.startswith("_"):  # copy, pickle and friends probe for dunders
                 raise
-            names = {n for n in [*dir(self), *dir(self.factories[0])] if n[0] != "_"}
-            like = difflib.get_close_matches(attr, [*names, "seed"], n=1)
-            raise _FakeError(
-                f"{self._name} has no attribute {attr!r}."
-                + _did_you_mean([f"{self._name}.{each}" for each in like]),
-                factory=_defining_factory(),
-            ) from None
+            raise self._no_attribute(attr, self._name) from None
         if callable(value) and attr not in _HELPERS and _defining_factory():
             return _guard(f"{self._name}.{attr}", value)
         return value
+
+    def _no_attribute(self, attr, written):
+        """The error for a missing attr, suggesting the near name on the object written: fake.unique."""
+        names = {n for n in [*dir(self), *dir(self.factories[0])] if n[0] != "_"}
+        like = difflib.get_close_matches(attr, [*names, "seed"], n=1)
+        return _FakeError(
+            f"{written} has no attribute {attr!r}."
+            + _did_you_mean([f"{written}.{each}" for each in like]),
+            factory=_defining_factory(),
+        )
 
     # Faker's proxies call back into fake: guard them too, so the error names the call written.
     # Faker's stub doesn't declare them, hence the ignores.
@@ -124,6 +128,13 @@ def _locales_like(locale):
 
 
 class _Unique(UniqueProxy):
+    def __getattr__(self, name):
+        try:
+            return super().__getattr__(name)
+        except _FakeError:
+            fake = self._proxy
+            raise fake._no_attribute(name, f"{fake._name}.unique") from None
+
     def clear(self):
         self._seen.clear()  # in place: other locales' fake.unique shares it
 

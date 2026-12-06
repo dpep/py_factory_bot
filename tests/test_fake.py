@@ -364,6 +364,12 @@ def test_a_typo_on_fake_suggests_the_provider_meant(typo, suggestion):
     assert not hasattr(fake, typo)
 
 
+def test_a_typo_on_fake_unique_suggests_the_unique_method():
+    message = r"^fake\.unique has no attribute 'frist_name'\. Did you mean fake\.unique\.first_name\?$"
+    with pytest.raises(AttributeError, match=message):
+        _ = fake.unique.frist_name
+
+
 def test_a_typo_in_a_body_names_the_factory_and_the_locale():
     message = (
         r"^Factory 'user': fake\[\"ja_JP\"\] has no attribute 'nmae'\. Did you mean"

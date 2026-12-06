@@ -208,6 +208,10 @@ def _check_count(function, factory, count):
         shown = (
             factory.name if isinstance(factory, Factory) else _shown(_target(factory))
         )
+        if count.isdigit():
+            raise FactoryError(
+                f"{function}() takes the count as a number: {function}({shown}, {count}), not {count!r}"
+            )
         raise FactoryError(
             f'{function}() takes the count before any traits: {function}({shown}, 3, "{count}"),'
             f" not {count!r}"
