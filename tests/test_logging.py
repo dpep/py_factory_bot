@@ -67,11 +67,11 @@ def lines(caplog):
 
 def test_one_line_per_object_with_associations_indented_under_their_parent(user, lines):
     build_list(user, 2)
-    assert [re.sub(r" [\d.]+ms", " Tms", line) for line in lines()] == [
-        "build user sequences=[email=1] Tms",
-        "  build account Tms",
-        "build user sequences=[email=2] Tms",
-        "  build account Tms",
+    assert [re.sub(r" \d+µs| [\d.]+ms", " T", line) for line in lines()] == [
+        "build user sequences=[email=1] T",
+        "  build account T",
+        "build user sequences=[email=2] T",
+        "  build account T",
     ]
 
 
@@ -107,3 +107,16 @@ def test_disabled_does_no_timing_work(user, caplog, monkeypatch):
 
     monkeypatch.setattr(_core, "perf_counter", clock)
     build(user)
+
+
+@pytest.mark.parametrize(
+    ("seconds", "shown"),
+    [(0.0000094, "9µs"), (0.0009996, "1.0ms"), (0.00123, "1.2ms"), (0.01, "10.0ms")],
+)
+def test_elapsed_time_in_whole_microseconds_then_tenths_of_a_millisecond(
+    user, lines, monkeypatch, seconds, shown
+):
+    clock = iter([0.0, seconds])
+    monkeypatch.setattr(_core, "perf_counter", lambda: next(clock))
+    build("account")
+    assert lines() == [f"build account {shown}"]

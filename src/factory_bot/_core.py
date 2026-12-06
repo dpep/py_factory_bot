@@ -824,12 +824,16 @@ def _describe(evaluator, traits, passed, seconds):
     if evaluator.numbers:
         numbers = ", ".join(f"{n}={i}" for n, i in evaluator.numbers.items())
         parts.append(f"sequences=[{numbers}]")
-    ms = seconds * 1000
-    # One perf_counter interval is good to about a microsecond: two significant figures.
-    parts.append(f"{ms:.2g}ms" if ms < 10 else f"{ms:.0f}ms")
+    parts.append(_elapsed(seconds))
     if evaluator.strategy == "create":
         parts.append(f"saved by {_saved_by()}")
     return " ".join(parts)
+
+
+def _elapsed(seconds):
+    # One timed build is good to about a microsecond, so no finer than that.
+    us = round(seconds * 1_000_000)
+    return f"{us}µs" if us < 1000 else f"{round(us / 1000, 1)}ms"
 
 
 def _run_factory_boy(strategy, cls, traits, overrides):
