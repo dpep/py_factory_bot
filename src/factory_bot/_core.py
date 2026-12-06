@@ -232,11 +232,17 @@ class _Definition:
         layers = [*lineage, *self._find_traits(trait_names)]
         declarations = declarations or {}
         values = [*(layer.attributes for layer in layers), declarations, overrides]
-        given = {n: _Given(v) for n, v in overrides.items()}
-        definitions = {
-            n: v for layer in [*values[:-1], given] for n, v in layer.items()
-        }
+        layered = {n: v for layer in values[:-1] for n, v in layer.items()}
+        definitions = {**layered, **{n: _Given(v) for n, v in overrides.items()}}
         passed = {**declarations, **overrides}
+        for key in passed:
+            head, _, rest = key.partition("__")
+            if rest and isinstance(target := _unwrap(layered.get(head)), _Association):
+                raise FactoryError(
+                    f"{key!r}: deep overrides aren't supported."
+                    f' Override the association instead: {head}=association("{target.name}", {rest}=...)',
+                    factory=self.name,
+                )
         return _Plan(
             factory=self.name,
             definitions=definitions,
@@ -560,15 +566,6 @@ def _note_unknown_keywords(e, evaluator, attributes):
         ):
             e.add_note(
                 f"{name!r} is not an attribute of factory {evaluator.plan.factory!r}.{hint}"
-            )
-    for name in attributes:
-        if "__" in name:
-            head, _, rest = name.partition("__")
-            target = evaluator.plan.definitions.get(head)
-            target = target.name if isinstance(target, _Association) else head
-            e.add_note(
-                f"{name!r}: deep overrides aren't supported."
-                f' Override the association instead: {head}=association("{target}", {rest}=...)'
             )
 
 

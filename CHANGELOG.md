@@ -13,6 +13,7 @@
 ### Changed
 
 - `Faker.seed()` never seeds `fake`, even before the first `seed()`. Use `factory_bot.seed(...)`.
+- A factory_boy-style deep override, `author__name="Bea"` where `author` is an association, is an error suggesting `author=association("author", name=...)`, whatever the model, instead of reaching it. A model's `TypeError` about some other keyword no longer gains that hint.
 
 ## 0.1.0 - 2026-10-19
 
