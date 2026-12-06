@@ -2,6 +2,8 @@
 
 The [README](https://github.com/dpep/py_factory_bot/blob/main/README.md) gets you to a first green test. This is the manual. Its samples build on each other, so imports and models from earlier ones aren't repeated.
 
+Coming from factory_boy? See [Migrating from factory_boy](https://github.com/dpep/py_factory_bot/blob/main/docs/migrating-from-factory-boy.md).
+
 - [How a factory works](#how-a-factory-works)
 - [The value rule](#the-value-rule)
 - [Declaring attributes](#declaring-attributes)

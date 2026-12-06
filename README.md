@@ -132,6 +132,7 @@ The [guide](https://github.com/dpep/py_factory_bot/blob/main/docs/guide.md) has 
 - [Organizing factories](https://github.com/dpep/py_factory_bot/blob/main/docs/guide.md#organizing-factories) and [test isolation](https://github.com/dpep/py_factory_bot/blob/main/docs/guide.md#test-isolation)
 - Recipes for [Django](https://github.com/dpep/py_factory_bot/blob/main/docs/guide.md#django-many-to-many), [SQLAlchemy](https://github.com/dpep/py_factory_bot/blob/main/docs/guide.md#sqlalchemy-fixtures) and [checking every factory](https://github.com/dpep/py_factory_bot/blob/main/docs/guide.md#checking-every-factory)
 - [Error messages](https://github.com/dpep/py_factory_bot/blob/main/docs/guide.md#error-messages)
+- Coming from factory_boy? [Migrating from factory_boy](https://github.com/dpep/py_factory_bot/blob/main/docs/migrating-from-factory-boy.md)
 
 Inspired by thoughtbot's [factory_bot](https://github.com/thoughtbot/factory_bot) for Ruby.
 
