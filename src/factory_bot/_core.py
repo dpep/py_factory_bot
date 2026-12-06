@@ -1073,7 +1073,10 @@ def _end_owner(owner):
 
 
 def _is_session(obj):
-    return hasattr(obj, "add") and hasattr(obj, "flush")
+    # A callable instance, like a Mock(), is a session only if its class defines add and flush,
+    # as scoped_session's does: else it's a saving function that happens to have them.
+    where = type(obj) if callable(obj) and not isinstance(obj, type) else obj
+    return hasattr(where, "add") and hasattr(where, "flush")
 
 
 def _add_and_flush(session, obj):
