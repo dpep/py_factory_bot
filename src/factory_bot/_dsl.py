@@ -304,7 +304,7 @@ def _is_frozen(fn):
     ]
     if timezone := sys.modules.get("django.utils.timezone"):
         known.append(timezone.now)
-    return not isinstance(fn, type) and any(fn is k for k in known)
+    return not issubclass(type(fn), type) and any(fn is k for k in known)
 
 
 def _resolve(chain, globals_):
@@ -312,7 +312,8 @@ def _resolve(chain, globals_):
     None when an object along the way is neither a module nor a class."""
     obj = globals_.get(chain[0])
     for name in chain[1:]:
-        if not isinstance(obj, types.ModuleType | type):
+        # type(), not isinstance(): a lazy proxy evaluates itself when __class__ is read
+        if not issubclass(type(obj), (types.ModuleType, type)):
             return None
         obj = inspect.getattr_static(obj, name, None)
     return obj
@@ -392,9 +393,11 @@ def _callee(instructions, call_index, globals_):
             chain.append(op.argval)
         elif op.opname not in _CALL_NOISE:
             break
-    if _is_frozen(_resolve(chain, globals_)):
-        return chain, call.arg
-    return None
+    try:
+        frozen = _is_frozen(_resolve(chain, globals_))
+    except Exception:  # noqa: BLE001 - a check that can't tell stays quiet
+        return None
+    return (chain, call.arg) if frozen else None
 
 
 _ATTRS = ("LOAD_ATTR", "LOAD_METHOD")

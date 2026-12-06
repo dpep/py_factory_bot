@@ -165,3 +165,28 @@ def test_values_that_are_not_frozen_calls_pass_quietly():
         f.at = datetime.now()  # a local, not the datetime class
 
     assert build(event)["created"] == NOW
+
+
+class LazyProxy:
+    """Evaluates itself when anything reads its __class__, as Django's settings do."""
+
+    @property
+    def __class__(self):
+        raise RuntimeError("proxy evaluated at definition")
+
+    def __call__(self):
+        return "called"
+
+    def __eq__(self, other):
+        raise RuntimeError("proxy compared at definition")
+
+    __hash__ = None  # type: ignore[assignment]
+
+    def label(self):
+        return "label"
+
+
+@pytest.mark.filterwarnings("error")
+@pytest.mark.parametrize("call", ["proxy.label()", "proxy()"])
+def test_a_lazy_proxy_is_never_evaluated_by_the_check(call):
+    assert define(call, proxy=LazyProxy())
