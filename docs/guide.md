@@ -626,6 +626,7 @@ Every `FactoryError` names the factory it happened in, and most say how to fix i
 | `@after_build`, `@after_create` | Callbacks: `fn(obj, **dependencies)`. |
 | `build`, `create`, `attributes_for` `(factory, *traits, **overrides)` | One object, one saved object, or one dict. `factory` is a `Factory` or its name; while you migrate, `build` and `create` also take a factory_boy class. |
 | `build_list`, `create_list` `(factory, n, *traits, **overrides)` | A list of `n`. |
+| `as_factory_boy(factory)` | A factory_boy class that builds and creates through `factory`, for a factory_boy `SubFactory` or pytest-factoryboy's `register()` while you migrate. |
 | `persist_with(fn \| session \| None)` | How `create` saves. |
 | `lint(*factories, strategy="build")` | Build every factory and trait; report every failure. |
 | `fake`, `fake.seed(value)` | The shared `Faker`, and its seed. |
