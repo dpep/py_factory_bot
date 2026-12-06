@@ -54,7 +54,7 @@ def test_an_object_without_save_names_both_fixes():
 
     with pytest.raises(
         FactoryError,
-        match=r"^Factory 'point': can't create a dict: it has no save\(\)\. "
+        match=r"^Factory 'point': can't create this dict: it has no save\(\)\. "
         r"Give it a save\(\) method, or call persist_with\(\) with a function or a SQLAlchemy session"
         r" \(in a test with a database, the fixture that calls it didn't run\)\.$",
     ):
@@ -130,19 +130,19 @@ class AsyncSessionmaker:
 
 
 ASYNC_FIX = (
-    r" Pass the sync session behind the test's AsyncSession, persist_with\(session\.sync_session\),"
+    r" pass the sync session behind the test's AsyncSession, persist_with\(session\.sync_session\),"
     r" and call create\(\) inside await session\.run_sync\(\.\.\.\)\.$"
 )
 
 
 def test_an_async_session_is_rejected_with_the_fix():
-    message = r"^persist_with\(\) can't await an AsyncSession's flush\(\)\." + ASYNC_FIX
+    message = r"^persist_with\(\) can't await an AsyncSession's flush\(\):" + ASYNC_FIX
     with pytest.raises(FactoryError, match=message):
         persist_with(AsyncSession())
 
 
 def test_an_async_sessionmaker_is_rejected_with_the_fix():
-    message = r"^persist_with\(\) takes a session, not a sessionmaker\." + ASYNC_FIX
+    message = r"^persist_with\(\) takes a session, not a sessionmaker:" + ASYNC_FIX
     with pytest.raises(FactoryError, match=message):
         persist_with(AsyncSessionmaker())
 
@@ -226,7 +226,7 @@ def test_persist_with_an_async_def_is_an_error():
 
     with pytest.raises(
         FactoryError,
-        match=r"^persist_with\(\) can't await save_async, an async def\. Save with a plain def\. For an AsyncSession: Pass the sync",
+        match=r"^persist_with\(\) can't await save_async, an async def\. Save with a plain def, or for an AsyncSession, pass the sync",
     ):
         persist_with(save_async)
 

@@ -129,7 +129,7 @@ def test_a_failed_save_names_the_persist_with_that_raised(broken, row):
 def test_save_without_a_save_method_says_how_to_fix_it():
     with pytest.raises(
         FactoryError,
-        match=r"^can't save a dict: it has no save\(\)\. Give it a save\(\) method, or call persist_with\(\)",
+        match=r"^can't save this dict: it has no save\(\)\. Give it a save\(\) method, or call persist_with\(\)",
     ):
         save({})
 
@@ -138,7 +138,7 @@ def test_save_inside_persist_with_reaches_the_bottom_without_a_save_method():
     persist_with(lambda obj: save(obj))
     with pytest.raises(
         FactoryError,
-        match=r"^can't save a dict: it has no save\(\)\. Inside a persist_with function, .*"
+        match=r"^can't save this dict: it has no save\(\)\. Inside a persist_with function, .*"
         r" A later persist_with in the same test or fixture replaces the earlier one",
     ):
         save({})

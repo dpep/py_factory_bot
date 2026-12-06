@@ -127,9 +127,11 @@ def test_a_factory_boy_method_on_a_factory_points_at_the_function():
         pass
 
     with pytest.raises(
-        FactoryError, match=r"^Call create\(user\), not user\.create\(\)"
-    ):
+        AttributeError, match=r"^Call create\(user\), not user\.create\(\)"
+    ) as excinfo:
         user.create()  # type: ignore[attr-defined]
+    assert type(excinfo.value) is AttributeError
+    assert not hasattr(user, "create")
     with pytest.raises(AttributeError):
         user.nonsense  # type: ignore[attr-defined]  # noqa: B018
 
@@ -144,8 +146,10 @@ def test_a_factory_boy_method_on_a_factory_points_at_the_function():
     ],
 )
 def test_a_factory_boy_name_on_the_module_names_factory_bot_s(name, fix):
-    with pytest.raises(AttributeError, match=re.escape(f"Use {fix}")):
+    with pytest.raises(AttributeError, match=re.escape(f"Use {fix}")) as excinfo:
         getattr(factory_bot, name)
+    assert type(excinfo.value) is AttributeError
+    assert not hasattr(factory_bot, name)
     with pytest.raises(AttributeError, match="has no attribute 'nope'"):
         factory_bot.nope  # type: ignore[attr-defined]  # noqa: B018
 

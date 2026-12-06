@@ -78,10 +78,6 @@ class LintError(FactoryError):
         self.failures = failures
 
 
-class _MissingName(FactoryError, AttributeError):
-    """An AttributeError too, so hasattr() and getattr(obj, name, default) still work."""
-
-
 # factory_boy's and factory_bot's (Ruby) names, as the method or module name someone reaches for.
 _STRATEGY_METHODS = {
     "build": "build",
@@ -104,7 +100,7 @@ def _missing_module_name(name: str) -> AttributeError:
     """What `factory_bot.<name>` raises for a name it doesn't have."""
     message = f"module 'factory_bot' has no attribute {name!r}"
     if fix := _MOVED.get(name):
-        return _MissingName(f"{message}. Use {fix}")
+        return AttributeError(f"{message}. Use {fix}")
     return AttributeError(message)
 
 
@@ -129,7 +125,7 @@ class Factory(Generic[T_co]):
             function = _STRATEGY_METHODS.get(name)
             if function is None:
                 raise AttributeError(f"'Factory' object has no attribute {name!r}")
-            raise _MissingName(
+            raise AttributeError(
                 f"Call {function}({self.name}), not {self.name}.{name}(): factory_bot's functions take the factory."
             )
 
@@ -998,16 +994,16 @@ def persist_with(hook, /):
     if _is_session(hook):
         if _is_async(hook.flush):
             raise FactoryError(
-                f"persist_with() can't await an AsyncSession's flush(). {_ASYNC_FIX}"
+                f"persist_with() can't await an AsyncSession's flush(): {_ASYNC_FIX}"
             )
         _set_persist_hook(lambda obj: _add_and_flush(hook, obj), site)
     elif _is_session(maker):  # callable, so it would pass as a hook
         fix = (
             _ASYNC_FIX
             if _is_async(getattr(maker, "flush", None))
-            else "Pass the test's session, e.g. persist_with(session)."
+            else "pass the test's session, e.g. persist_with(session)."
         )
-        raise FactoryError(f"persist_with() takes a session, not a sessionmaker. {fix}")
+        raise FactoryError(f"persist_with() takes a session, not a sessionmaker: {fix}")
     elif isinstance(hook, type):
         raise FactoryError(
             f"persist_with() takes a function that saves obj, not the class {hook.__name__}:"
@@ -1015,7 +1011,7 @@ def persist_with(hook, /):
         )
     elif _is_async(hook):
         raise FactoryError(
-            f"persist_with() can't await {getattr(hook, '__name__', repr(hook))}, an async def. Save with a plain def. For an AsyncSession: {_ASYNC_FIX}"
+            f"persist_with() can't await {getattr(hook, '__name__', repr(hook))}, an async def. Save with a plain def, or for an AsyncSession, {_ASYNC_FIX}"
         )
     elif hook is None or callable(hook):
         _set_persist_hook(hook, site)
@@ -1029,7 +1025,7 @@ def persist_with(hook, /):
 
 # Its sync session alone fails outside run_sync: the async driver needs SQLAlchemy's greenlet.
 _ASYNC_FIX = (
-    "Pass the sync session behind the test's AsyncSession, persist_with(session.sync_session),"
+    "pass the sync session behind the test's AsyncSession, persist_with(session.sync_session),"
     " and call create() inside await session.run_sync(...)."
 )
 
@@ -1106,7 +1102,7 @@ def save(obj: object, /) -> None:
     below = _below.get()
     if below is not None and _at_bottom(below) and not hasattr(obj, "save"):
         raise FactoryError(
-            f"can't save a {type(obj).__name__}: it has no save(). Inside a persist_with function,"
+            f"can't save this {type(obj).__name__}: it has no save(). Inside a persist_with function,"
             " save() hands obj to the persist_with of the next test or fixture out, and there is none."
             " A later persist_with in the same test or fixture replaces the earlier one,"
             " so save it in this function directly, e.g. session.add(obj)."
@@ -1149,7 +1145,7 @@ def _persist(evaluator, obj):
 
 def _no_save(verb, obj):
     return (
-        f"can't {verb} a {type(obj).__name__}: it has no save()."
+        f"can't {verb} this {type(obj).__name__}: it has no save()."
         " Give it a save() method, or call persist_with() with a function or a SQLAlchemy session"
     )
 
