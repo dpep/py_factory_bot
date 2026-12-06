@@ -106,6 +106,7 @@ FactoryError: Factory 'user': 'email' depends on 'usrname', which is not defined
 | factory_boy | factory_bot |
 |---|---|
 | `class UserFactory(Factory)` with `Meta.model = User` | `@factory(User)` on `def user():` |
+| `Meta.model = "events.EventInterest"`, a string | `@factory(EventInterest)`: import the model, since factory_bot takes the class itself |
 | `DjangoModelFactory` | `@factory(Model)`: `create` calls `save()` |
 | `SQLAlchemyModelFactory`, `sqlalchemy_session` | `persist_with(...)` in a fixture, or in a `TestCase`'s `setUp`, matching the persistence below |
 | `sqlalchemy_session_persistence = None`, the default | `persist_with(session.add)` |
@@ -140,7 +141,8 @@ FactoryError: Factory 'user': 'email' depends on 'usrname', which is not defined
 | `generate(strategy)`, `simple_generate(creating)` | call `build` or `create`: `(create if creating else build)(user)` |
 | `reset_sequence()` | `reset_sequences()`, which restarts them all |
 | `factory.random.reseed_random(n)` | `fake.seed(n)`; under pytest, the plugin seeds for you |
-| `django_get_or_create`, `mute_signals`, pytest-factoryboy | [Recipes](#recipes) |
+| `django_get_or_create` | [get_or_create](#get_or_create) |
+| `mute_signals`, pytest-factoryboy | [Recipes](#recipes) |
 
 
 ## A factory, translated
@@ -266,10 +268,46 @@ assert isinstance(build(user, first_name=fake.first_name).first_name, str)
 | Trap | What happens | Fix |
 |---|---|---|
 | `user = create(user)` in a function | `UnboundLocalError`: the local hides the factory in the whole function. | Call through the module, `from tests import factories` and `create(factories.user)`, or by name, `create("user")`. |
+| `author = SubFactory(as_factory_boy(author))` in a function | `UnboundLocalError`, for the same reason. In a class body the line works: it reads the module's `author`. | `as_factory_boy("author")`, or `factories.author`. |
+| A local or parameter named `build` or `create` | It hides factory_bot's function. | `import factory_bot`, then `factory_bot.create(...)`. |
+| A model named like a DSL function, as `Build` | `def build():` names the factory `build`, which hides factory_bot's `build`. | The factory takes the function's name, so pick another: `@factory(Build)` on `def ci_build():`. |
 | A pytest fixture named like a factory | The fixture hides the factory in its module. | The same. In a class body, `as_factory_boy("post")`. |
 | `post_generation`'s `create` parameter | It hides factory_bot's `create`. | Rename it: `def groups(obj, creating, extracted, **kwargs)`, then `(create if creating else build)(...)`. |
 | `import factory as factory_boy`, then `import factory.fuzzy` | The second import binds `factory` to factory_boy again. | `from factory import fuzzy`, or alias factory_bot instead: `import factory_bot as fb`. |
 | A module-level `fake = Faker()` | It hides factory_bot's `fake`. | Delete it: factory_bot's is seeded per test. |
+
+```python
+import factory as factory_boy
+
+import factory_bot
+from factory_bot import as_factory_boy
+
+
+@dataclass
+class Build(Model):
+    status: str
+
+
+@factory(Build)
+def ci_build():
+    f.status = "queued"
+
+
+class BlurbFactory(factory_boy.Factory):
+    class Meta:
+        model = Book
+
+    title = "Dune"
+    author = factory_boy.SubFactory(as_factory_boy(author))  # the module's author
+
+
+def latest(build=None):  # this build hides factory_bot's
+    return factory_bot.build(ci_build)
+
+
+assert latest().status == "queued"
+assert BlurbFactory.build().author.name
+```
 
 
 ## When factory_boy habits error
@@ -294,6 +332,22 @@ The first two errors are factory_boy's own, raised when it meets a factory_bot f
 
 Make the input a transient, and read it in a callback. Instead of checking `create`, pick the callback: `@after_build` runs on both strategies, `@after_create` only after a save. Each `**kwargs` key (`groups__admin=True`) becomes its own transient. [A factory, translated](#a-factory-translated) has the full pattern.
 
+When the keys are open-ended, one transient takes them as a dict: `AuthorFactory(tags__genre="sf")` becomes `create(tagged_author, tag_kwargs={"genre": "sf"})`.
+
+```python
+@factory(parent=author)
+def tagged_author():
+    f.tag_kwargs = transient({})
+
+    @after_create
+    def add_tags(tagged_author, tag_kwargs):
+        tagged_author.tags.extend(f"{k}={v}" for k, v in tag_kwargs.items())
+
+
+assert create(tagged_author, tag_kwargs={"genre": "sf"}).tags == ["genre=sf"]
+assert create(tagged_author).tags == []
+```
+
 ### RelatedFactory and RelatedFactoryList
 
 The parent is saved first, then creates its children in `after_create`. A transient sets how many:
@@ -314,6 +368,34 @@ def novelist():
 saved.clear()
 create(novelist, book_count=2)
 assert [type(o).__name__ for o in saved] == ["Author", "Book", "Book"]
+```
+
+To turn a related object off per call, as `AuthorFactory(bio=None)` did, make a flag transient and create the object only when it's truthy. The call site keeps `bio=None`:
+
+```python
+from factory_bot import save
+
+
+@dataclass
+class Bio(Model):
+    author: Author
+
+
+@factory(parent=author)
+def profiled_author():
+    f.bio = transient(True)
+
+    @after_create
+    def add_bio(profiled_author, bio):
+        if bio:
+            save(Bio(author=profiled_author))
+
+
+saved.clear()
+create(profiled_author, bio=None)
+assert [type(o).__name__ for o in saved] == ["Author"]
+create(profiled_author)
+assert type(saved[-1]).__name__ == "Bio"
 ```
 
 A related row with no factory of its own is `save(Profile(user=novelist))` in the same callback: it saves the way `create` does. `after_create` doesn't run on `build`. When the parent holds the list instead, call `association()` in a lambda, as `shelf` does in [What you get](#what-you-get).
@@ -467,7 +549,7 @@ Both libraries run in one suite, and `association()`, `build()`, `create()`, `bu
 3. Move a factory. Each switched use then changes only its name: `create(UserFactory)` becomes `create(user)`. Run `lint()` as you go.
 4. Once the last factory_boy factory is gone, replace `mute_signals` and uninstall factory_boy.
 
-factory_boy still makes the object its own way: `create` calls `UserFactory.create()`, so its `SubFactory`s, `django_get_or_create`, session and `post_generation` behave as before, and `persist_with` doesn't apply. A trait name turns on that `Params` trait: `"admin"` passes `admin=True`. Overrides pass through, `author__name=` included, but a factory_bot factory refuses a deep override, so `author=association(author, name="Bea")` is the form that survives the move; a Faker method or `association()` passed in is resolved first. `attributes_for()` takes only factory_bot factories. A class written `Factory[User]` gives `User`-typed results; import it with `from factory.base import Factory`, since type checkers don't see `factory.Factory` as exported.
+factory_boy still makes the object its own way: `create` calls `UserFactory.create()`, so its `SubFactory`s, `django_get_or_create` ([get_or_create](#get_or_create)), session and `post_generation` behave as before, and `persist_with` doesn't apply. A trait name turns on that `Params` trait: `"admin"` passes `admin=True`. Overrides pass through, `author__name=` included, but a factory_bot factory refuses a deep override, so `author=association(author, name="Bea")` is the form that survives the move; a Faker method or `association()` passed in is resolved first. `attributes_for()` takes only factory_bot factories. A class written `Factory[User]` gives `User`-typed results; import it with `from factory.base import Factory`, since type checkers don't see `factory.Factory` as exported.
 
 In a module that uses both, alias one import: factory_bot's `factory` and factory_boy's package share a name. Mind `import factory.fuzzy` ([Names that collide](#names-that-collide)).
 
