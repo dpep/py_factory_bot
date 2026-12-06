@@ -15,6 +15,7 @@
 - Fix the typo, or declare the attribute to pass it anyway, or add it to `attributes_for`'s result: `{**attributes_for(signup), "password2": ...}`. Applies if you pass an override one typo from a declared attribute or transient (`frist_name` for `first_name`), and not a field of the model, to `attributes_for`, or to a factory whose model takes only `**kwargs` (Django, SQLAlchemy and dataclass models check their own): it reached the result silently, and is now an error suggesting the name you meant.
 - Override the association itself: `author=association("author", name="Bea")`. Applies if you pass a factory_boy-style deep override, `author__name="Bea"` where `author` is an association, to a factory whose model takes `**kwargs`: it reached the model as a keyword, and is now an error suggesting this form.
 - Pass `persist_with` a function that saves, `persist_with(lambda obj: ...)`. Applies if you passed it a class or an `async def`: `create()` saved nothing, and that is now an error.
+- Import the module that defines your factories before `lint()` runs, e.g. `import factories` in tests/conftest.py. Applies if a test calls `lint()` with no factories registered: it checked nothing and passed, and it is now an error saying so.
 
 ### Added
 

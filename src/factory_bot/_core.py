@@ -224,13 +224,19 @@ def lint(
 ) -> list[str]:
     """Build every factory (or those given) once, then once with each trait; return the calls made.
 
-    On any failure, raise one LintError listing every failing call. Its builds are real ones:
+    On any failure, raise one LintError listing every failing call, and with no factories
+    registered, raise FactoryError rather than check nothing. Its builds are real ones:
     they use up sequence numbers and fake.unique values, and strategy="create" saves rows, so
     run it inside a test, whose transaction cleans up.
     """
     if strategy not in ("build", "create"):
         raise FactoryError(
             f"lint() takes strategy='build' or 'create', not {strategy!r}"
+        )
+    if not factories and not _registry:
+        raise FactoryError(
+            "lint() found no factories to check: none are registered."
+            " Import the module that defines them, e.g. `import factories` in tests/conftest.py."
         )
     definitions = [_lookup(_name_of(fac)) for fac in factories] or list(
         _registry.values()

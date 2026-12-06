@@ -650,7 +650,7 @@ LintError: lint: 3 of 5 builds failed:
 
 A script can act on its `failures` instead of the text. Each has the `call`, its `factory` and `traits`, the `error`, and the `location`: the `file:line` of the attribute or callback that failed, or `None` when the model rejected the call.
 
-A typo in a lambda or callback surfaces only when something runs it: one in a trait nobody applies never does, and one in an `after_create` callback waits for the first `create`. `lint()` runs them all, so keep it in a test.
+A typo in a lambda or callback surfaces only when something runs it: one in a trait nobody applies never does, and one in an `after_create` callback waits for the first `create`. `lint()` runs them all, so keep it in a test. With no factories registered, it raises rather than check nothing.
 
 Its builds are real: they use up sequence numbers, and `strategy="create"` saves rows. Run it inside your rollback:
 
