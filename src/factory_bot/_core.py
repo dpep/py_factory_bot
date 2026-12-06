@@ -48,6 +48,24 @@ class FactoryError(Exception):
         return f"Factory {self.factory!r}: {message}" if self.factory else message
 
 
+class LintError(FactoryError):
+    """What lint() raises: its message lists every failing call, and `failures` holds them as data."""
+
+    @dataclass(frozen=True)
+    class Failure:
+        """One failing call. `location` is the file:line of the attribute or callback that failed."""
+
+        call: str
+        factory: str
+        traits: tuple[str, ...]
+        error: Exception
+        location: str | None
+
+    def __init__(self, message: str, failures: "list[LintError.Failure]"):
+        super().__init__(message)
+        self.failures = failures
+
+
 T = TypeVar("T")
 T_co = TypeVar("T_co", covariant=True)
 
@@ -134,11 +152,12 @@ def create_list(factory: Any, count: int, /, *traits: str, **overrides: Any) -> 
 def lint(
     *factories: str | Factory[Any],
     strategy: Literal["build", "create"] = "build",
-) -> None:
-    """Build every factory (or those given) once, then once with each trait; raise one error listing every failure.
+) -> list[str]:
+    """Build every factory (or those given) once, then once with each trait; return the calls made.
 
-    Its builds are real ones: they use up sequence numbers and fake.unique values, and
-    strategy="create" saves rows, so run it inside a test, whose transaction cleans up.
+    On any failure, raise one LintError listing every failing call. Its builds are real ones:
+    they use up sequence numbers and fake.unique values, and strategy="create" saves rows, so
+    run it inside a test, whose transaction cleans up.
     """
     if strategy not in ("build", "create"):
         raise FactoryError(
@@ -147,24 +166,27 @@ def lint(
     definitions = [_lookup(_name_of(fac)) for fac in factories] or list(
         _registry.values()
     )
-    calls = [
-        (d.name, case)
+    calls = {
+        f"{strategy}({', '.join(map(repr, (d.name, *case)))})": (d.name, case)
         for d in definitions
         for case in [(), *((t,) for t in d.visible_traits())]
-    ]
+    }
     failures = []
-    for name, case in calls:
+    for call, (name, case) in calls.items():
         try:
             _run(strategy, name, case, {})
         except Exception as e:  # noqa: BLE001  # reporting every failure is the point
-            call = f"{strategy}({', '.join(map(repr, (name, *case)))})"
             e.add_note(f"factory_bot.lint: {call}")
-            failures.append((call, e))
+            location = getattr(e, _LOCATION, None)
+            failures.append(LintError.Failure(call, name, case, e, location))
     if failures:
-        lines = "".join(f"\n  {call}: {type(e).__name__}: {e}" for call, e in failures)
-        raise FactoryError(
-            f"lint: {len(failures)} of {len(calls)} builds failed:{lines}"
-        ) from ExceptionGroup("lint failures", [e for _, e in failures])
+        lines = "".join(
+            f"\n  {x.call}: {type(x.error).__name__}: {x.error}" for x in failures
+        )
+        raise LintError(
+            f"lint: {len(failures)} of {len(calls)} builds failed:{lines}", failures
+        ) from ExceptionGroup("lint failures", [x.error for x in failures])
+    return list(calls)
 
 
 # Markers are typed `object`: opaque, good only for handing back to factory_bot.
@@ -447,9 +469,9 @@ class _Evaluator:
                 raise FactoryError(_never_evaluated(name, marker, value))
             self.values[name] = value
         except Exception as e:
-            self.note(
-                e, f", attribute {name!r}{_where(_source(self.plan.definitions[name]))}"
-            )
+            source = _source(self.plan.definitions[name])
+            _locate(e, source)
+            self.note(e, f", attribute {name!r}{_where(source)}")
             raise
         finally:
             self.resolving.pop()
@@ -653,6 +675,7 @@ def _run_callbacks(evaluator, callbacks, obj):
         try:
             evaluator.call(name, callback, obj)
         except Exception as e:
+            _locate(e, callback)
             evaluator.note(e, f", callback {name!r}{_where(callback)}")
             raise
 
@@ -1000,8 +1023,23 @@ def _suggest(name, options):
 
 
 def _where(fn, full=False):
+    location = _location(fn, full)
+    return f" ({location})" if location else ""
+
+
+def _location(fn, full=True):
     code = getattr(fn, "__code__", None)
     if not isinstance(code, types.CodeType):  # a Mock(spec=func) has a fake one
-        return ""
+        return None
     path = code.co_filename if full else os.path.basename(code.co_filename)
-    return f" ({path}:{code.co_firstlineno})"
+    return f"{path}:{code.co_firstlineno}"
+
+
+# Exceptions can't be weakly referenced, so the failing function's line rides on the exception.
+_LOCATION = "_factory_bot_location"
+
+
+def _locate(e, fn):
+    """Remember where e happened, for lint: the innermost attribute or callback that failed."""
+    if not hasattr(e, _LOCATION) and (location := _location(fn)):
+        setattr(e, _LOCATION, location)

@@ -1,6 +1,7 @@
 from ._core import (
     Factory,
     FactoryError,
+    LintError,
     as_factory_boy,
     association,
     attributes_for,
@@ -24,6 +25,7 @@ __version__ = "0.1.0"
 __all__ = [
     "Factory",
     "FactoryError",
+    "LintError",
     "after_build",
     "after_create",
     "as_factory_boy",

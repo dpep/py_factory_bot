@@ -582,14 +582,16 @@ With `MappedAsDataclass` models, a field declared `init=False` isn't a construct
 
 ### Checking every factory
 
-`lint()` builds every factory once, then once with each of its traits, and raises one error listing every call that failed:
+`lint()` builds every factory once, then once with each of its traits, and returns the calls it made: `["build('user')", "build('user', 'admin')", ...]`. If any fail, it raises one `LintError` listing them:
 
 ```
-FactoryError: lint: 3 of 5 builds failed:
+LintError: lint: 3 of 5 builds failed:
   build('guest', 'vip'): ZeroDivisionError: division by zero
   build('ghost'): FactoryError: Factory 'ghost': 'name' depends on 'nmae', which is not defined. Did you mean 'name'? (factories.py:20)
   build('ghost', 'vip'): FactoryError: Factory 'ghost': 'name' depends on 'nmae', which is not defined. Did you mean 'name'? (factories.py:20)
 ```
+
+A script can act on its `failures` instead of the text. Each has the `call`, its `factory` and `traits`, the `error`, and the `location`: the `file:line` of the attribute or callback that failed, or `None` when the model rejected the call.
 
 Its builds are real: they use up sequence numbers, and `strategy="create"` saves rows. Run it in a test, inside your rollback:
 
@@ -628,6 +630,6 @@ Every `FactoryError` names the factory it happened in, and most say how to fix i
 | `build_list`, `create_list` `(factory, n, *traits, **overrides)` | A list of `n`. |
 | `as_factory_boy(factory)` | A factory_boy class that builds and creates through `factory`, for a factory_boy `SubFactory` or pytest-factoryboy's `register()` while you migrate. |
 | `persist_with(fn \| session \| None)` | How `create` saves. |
-| `lint(*factories, strategy="build")` | Build every factory and trait; report every failure. |
+| `lint(*factories, strategy="build")` | Build every factory and trait, and return the calls made; raise a `LintError` whose `failures` lists every failing one. |
 | `fake`, `fake.seed(value)` | The shared `Faker`, and its seed. |
 | `reset_sequences()`, `clear_factories()` | Restart every sequence; forget every factory. |
