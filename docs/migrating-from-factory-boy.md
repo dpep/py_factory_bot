@@ -1,0 +1,467 @@
+# Migrating from factory_boy
+
+factory_bot covers the ground factory_boy does: factories, sequences, traits, associations and callbacks. This page shows what you gain, how each factory_boy idea maps across, and how to move one factory at a time while both libraries run in the same suite.
+
+Its samples build on each other, like the [guide](https://github.com/dpep/py_factory_bot/blob/main/docs/guide.md)'s. The factory_boy samples are for comparison and aren't run.
+
+- [What you get](#what-you-get)
+- [Concept map](#concept-map)
+- [A factory, translated](#a-factory-translated)
+- [Call sites](#call-sites)
+- [Recipes](#recipes)
+- [Migrating gradually](#migrating-gradually)
+- [Not supported yet](#not-supported-yet)
+
+
+## What you get
+
+```python
+from dataclasses import dataclass, field
+
+from factory_bot import association, build, create, f, factory, fake, lint, transient
+
+saved = []
+
+
+class Model:
+    id = None
+
+    def save(self):  # stands in for your ORM
+        saved.append(self)
+        self.id = len(saved)
+
+
+@dataclass
+class Author(Model):
+    name: str
+    email: str
+    tags: list
+
+
+@dataclass
+class Book(Model):
+    title: str
+    author: Author | None = None
+    author_id: int | None = None
+
+
+@dataclass
+class Shelf(Model):
+    books: list
+
+
+@factory(Author)
+def author():
+    f.name = fake.name  # a function: called on every build
+    f.email = lambda name: f"{name.split()[-1].lower()}@example.com"  # reads name
+    f.tags = []  # a container: copied per build
+
+
+@factory(Book)
+def book():
+    f.title = fake.catch_phrase
+    f.author = association(author)
+
+
+@factory(Shelf)
+def shelf():
+    f.size = transient(2)
+    f.books = lambda size: [association(book) for _ in range(size)]
+
+
+ann = create(author, name="Ann Lee")  # typed as Author
+assert ann.email == "lee@example.com" and ann.id
+
+assert build(book).author.id is None  # build builds the association
+assert create(book).author.id  # create saves it first
+assert build(book, author_id=7).author is None  # author_id= skips it
+assert all(b.author.id for b in create(shelf, size=3).books)
+
+lint()
+```
+
+- **Typed results.** `@factory(Author)` returns a `Factory[Author]`, so `build(author)`, `create(author)` and `build_list(author, 3)` are typed for your editor and type checker.
+- **One value rule instead of declaration classes.** A function is called on every build, with its parameters filled from the attributes of the same name; a container is copied. That one rule covers what `LazyAttribute`, `LazyFunction`, `SelfAttribute`, `Faker`, `Dict` and `List` do.
+- **Callbacks read transients by name.** `def add_groups(user, groups)` gets the `groups` transient directly. See [A factory, translated](#a-factory-translated).
+- **Associations follow the strategy everywhere.** `create` creates an `association()` first, whether it's an attribute's value or called from a lambda, a list comprehension or a callback.
+- **`author_id=7` skips the association.** The model gets `author_id=7`, and no author is made.
+- **The same fake data alone or in the suite.** The pytest plugin reseeds `fake` for every test and fixture, prints the seed in the header (`factory_bot: seed=0, reset_sequences=off`), and follows [pytest-randomly](https://github.com/pytest-dev/pytest-randomly)'s seed, so `--randomly-seed=N` replays a run's data.
+- **SQLAlchemy ids right away.** `persist_with(session)` adds and flushes each object, so ids and foreign keys are set, and never commits. Set in a fixture, it lasts until that fixture ends.
+- **`lint()`** builds every factory once, then once with each trait, and lists every failure.
+- **Errors that point at the fix.** They name the factory, the attribute and its line, and suggest the name you meant:
+
+```
+FactoryError: Factory 'user': 'email' depends on 'usrname', which is not defined. Did you mean 'username'? (factories.py:24)
+```
+
+
+## Concept map
+
+| factory_boy | factory_bot |
+|---|---|
+| `class UserFactory(Factory)` with `Meta.model = User` | `@factory(User)` on `def user():` |
+| `DjangoModelFactory` | `@factory(Model)`: `create` calls `save()` |
+| `SQLAlchemyModelFactory`, `sqlalchemy_session` | `persist_with(session)` in a fixture |
+| `sqlalchemy_session_factory` | `persist_with(fn)`, where `fn` looks up the session and saves |
+| `sqlalchemy_session_persistence = "commit"` | `persist_with(lambda o: (session.add(o), session.commit()))` |
+| `_create` override | `persist_with(fn)`, shared by every factory |
+| `_build` override, custom constructor | the model is any callable: `@factory(make_user)` |
+| `_adjust_kwargs` | a lambda per attribute |
+| subclass | `@factory(parent=user)`, or `@factory(Admin, parent=user)` |
+| `Meta.abstract = True` | a parent factory with `dict` as its model |
+| `Sequence(lambda n: ...)` | `sequence(lambda n: ...)`, counting from 1 |
+| `LazyAttributeSequence(lambda o, n: ...)` | `sequence(lambda n, username: ...)` |
+| `LazyAttribute(lambda o: o.username)`, `@lazy_attribute` | `lambda username: ...`, or a `def` assigned to `f` |
+| `LazyFunction(datetime.now)` | `datetime.now` |
+| `SelfAttribute("author.name")` | `lambda author: author.name` |
+| `SelfAttribute("..language")` inside a `SubFactory` | the parent passes it: `f.author = lambda language: association(author, country=language)` |
+| `Faker("name")` | `fake.name` |
+| `Faker("email", domain="corp.example")` | `lambda: fake.email(domain="corp.example")` |
+| `fuzzy.FuzzyChoice(xs)`, `fuzzy.FuzzyInteger(1, 9)` | `lambda: fake.random_element(xs)`, `lambda: fake.random_int(1, 9)` |
+| `Dict({...})`, `List([...])` | a plain dict or list |
+| `class Params` values, `Meta.exclude` | `transient(value)` |
+| `Params` with `Trait(...)` | `@trait` |
+| `Meta.rename = {"from_": "from"}` | `setattr(f, "from", ...)` |
+| `SubFactory(AuthorFactory, name="Ann")` | `association(author, name="Ann")` |
+| `post_generation`, `RelatedFactory`, `RelatedFactoryList`, `Iterator`, `Maybe` | [Recipes](#recipes) |
+| `UserFactory()`, `UserFactory.create()` | `create(user)` |
+| `UserFactory.build()` | `build(user)` |
+| `UserFactory.stub()`, `factory.build(dict, FACTORY_CLASS=UserFactory)` | `attributes_for(user)` |
+| `build_batch`, `create_batch` | `build_list`, `create_list` |
+| `generate(strategy)` | call `build` or `create` |
+| `reset_sequence()` | `reset_sequences()`, which restarts them all |
+| `factory.random.reseed_random(n)` | `seed(n)`; under pytest, the plugin seeds for you |
+| `django_get_or_create`, `mute_signals`, pytest-factoryboy | [Recipes](#recipes) |
+
+
+## A factory, translated
+
+A typical factory_boy factory:
+
+<!-- skip-doctest -->
+```python
+import factory
+
+
+class AccountFactory(factory.Factory):
+    class Meta:
+        model = Account
+
+    plan = "free"
+
+
+class UserFactory(factory.Factory):
+    class Meta:
+        model = User
+
+    class Params:
+        domain = "example.com"
+        admin = factory.Trait(is_staff=True, is_superuser=True)
+
+    username = factory.Sequence(lambda n: f"user{n}")
+    first_name = factory.Faker("first_name")
+    email = factory.LazyAttribute(lambda o: f"{o.username}@{o.domain}")
+    joined_at = factory.LazyFunction(datetime.now)
+    account = factory.SubFactory(AccountFactory)
+
+    @factory.post_generation
+    def groups(self, create, extracted, **kwargs):
+        if create and extracted:
+            self.groups.extend(extracted)
+
+
+UserFactory(admin=True, domain="corp.example", groups=["editors"])
+```
+
+The same in factory_bot:
+
+```python
+from datetime import datetime
+
+from factory_bot import after_create, sequence, trait
+
+
+@dataclass
+class Account(Model):
+    plan: str
+
+
+@dataclass
+class User(Model):
+    username: str
+    first_name: str
+    email: str
+    joined_at: datetime
+    account: Account
+    is_staff: bool = False
+    is_superuser: bool = False
+    groups: list = field(default_factory=list)
+
+
+@factory(Account)
+def account():
+    f.plan = "free"
+
+
+@factory(User)
+def user():
+    f.domain = transient("example.com")
+    f.username = sequence(lambda n: f"user{n}")
+    f.first_name = fake.first_name
+    f.email = lambda username, domain: f"{username}@{domain}"
+    f.joined_at = datetime.now
+    f.account = association(account)
+    f.groups = transient(())
+
+    @trait
+    def admin():
+        f.is_staff = True
+        f.is_superuser = True
+
+    @after_create
+    def add_groups(user, groups):
+        user.groups.extend(groups)
+
+
+u = create(user, "admin", domain="corp.example", groups=["editors"])
+assert u.email == "user1@corp.example" and u.is_superuser
+assert u.groups == ["editors"] and u.account.id
+```
+
+`Params` values become transients, the trait is called by name, and `post_generation` becomes an `after_create` callback that takes the transient. A transient can share a field's name: the model never sees it, and the callback sets the field.
+
+
+## Call sites
+
+Most of a migration is call sites. These change meaning, not just spelling:
+
+| factory_boy | factory_bot | Why |
+|---|---|---|
+| `UserFactory()` | `create(user)` | Calling a factory_boy class creates. A factory_bot factory isn't callable. |
+| `UserFactory(admin=True)` | `create(user, "admin")` | Traits are positional names. `admin=True` is an override, passed to the model. |
+| `BookFactory(author__name="Bea")` | `create(book, author=association(author, name="Bea"))` | No deep overrides. On a model that rejects the keyword, the error suggests this. |
+| `user0`, `user1`, ... | `user1`, `user2`, ... | Sequences count from 1, and an override doesn't use up a number. |
+| `UserFactory(first_name=factory.Faker("first_name"))` | `create(user, first_name=fake.first_name())` | Overrides are used as given, never called. `fake.first_name` would store the method. The same holds for an `association()` called in a lambda. |
+| `factory.build(dict, FACTORY_CLASS=BookFactory)` | `attributes_for(book)` | Associations are left out unless you pass one. |
+| `DjangoModelFactory` saves again after `post_generation` | `create` saves once, before `after_create` | Call `save()` in the callback if it changes saved fields. |
+| `SQLAlchemyModelFactory` only adds by default | `persist_with(session)` flushes | Ids, and constraint errors, appear at `create()`. |
+
+```python
+assert create(user, "admin").is_staff
+assert build(book, author=association(author, name="Bea")).author.name == "Bea"
+assert isinstance(build(user, first_name=fake.first_name()).first_name, str)
+```
+
+
+## Recipes
+
+### post_generation
+
+Make the input a transient, and read it in a callback. Instead of checking `create`, pick the callback: `@after_build` runs on both strategies, `@after_create` only after a save. Each `**kwargs` key (`groups__admin=True`) becomes its own transient. [A factory, translated](#a-factory-translated) has the full pattern.
+
+### RelatedFactory and RelatedFactoryList
+
+The parent is saved first, then creates its children in `after_create`. A transient sets how many:
+
+```python
+from factory_bot import create_list
+
+
+@factory(parent=author)
+def novelist():
+    f.book_count = transient(3)
+
+    @after_create
+    def add_books(novelist, book_count):
+        create_list(book, book_count, author=novelist)
+
+
+saved.clear()
+create(novelist, book_count=2)
+assert [type(o).__name__ for o in saved] == ["Author", "Book", "Book"]
+```
+
+`after_create` doesn't run on `build`. When the parent holds the list instead, call `association()` in a lambda, as `shelf` does in [What you get](#what-you-get).
+
+### Iterator
+
+A sequence cycles through a list. For a random pick, use `fake.random_element`, which the plugin seeds. For rows from the database, `lambda: fake.random_element(list(Country.objects.all()))` reads them fresh on every build.
+
+```python
+from factory_bot import build_list
+
+colors = ["red", "green", "blue"]
+
+
+@factory(dict)
+def widget():
+    f.color = sequence(lambda n: colors[(n - 1) % len(colors)])
+    f.size = lambda: fake.random_element(["S", "M", "L"])
+
+
+assert [w["color"] for w in build_list(widget, 4)] == ["red", "green", "blue", "red"]
+sizes = ["S", "M", "L"]
+in_order = build_list(widget, 3, size=sequence(lambda n: sizes[n - 1]))
+assert [w["size"] for w in in_order] == sizes
+```
+
+### Maybe
+
+A transient flag and a lambda. An `association()` in the lambda still follows the strategy:
+
+```python
+@factory(Book)
+def maybe_anonymous():
+    f.title = "Dune"
+    f.anonymous = transient(False)
+    f.author = lambda anonymous: None if anonymous else association(author)
+
+
+assert build(maybe_anonymous, anonymous=True).author is None
+assert create(maybe_anonymous).author.id
+```
+
+### get_or_create
+
+Create the shared row once, in a fixture or at the top of the test, and pass it in: `create(user, account=acme)`. Where a factory must reuse a row, make the model a function that looks it up first. It queries on `build` too:
+
+<!-- skip-doctest -->
+```python
+from django.contrib.auth.models import Group
+
+
+def group_or_existing(**kwargs):
+    return Group.objects.filter(name=kwargs["name"]).first() or Group(**kwargs)
+
+
+@factory(group_or_existing)
+def group():
+    f.name = "editors"
+```
+
+### mute_signals
+
+`factory.django.mute_signals` works around factory_bot calls, so keep it while factory_boy is installed. Afterwards, a fixture disconnects the receiver:
+
+<!-- skip-doctest -->
+```python
+import pytest
+from django.db.models.signals import post_save
+
+from myapp.models import User
+from myapp.signals import send_welcome_email
+
+
+@pytest.fixture
+def no_welcome_email():
+    post_save.disconnect(send_welcome_email, sender=User)
+    yield
+    post_save.connect(send_welcome_email, sender=User)
+```
+
+### Bulk create
+
+Build the objects, then insert them your ORM's way. Pass a saved parent, since built associations aren't saved, and remember `after_create` doesn't run:
+
+<!-- skip-doctest -->
+```python
+Book.objects.bulk_create(build_list(book, 1000, author=create(author)))  # Django
+
+session.add_all(build_list(book, 1000, author=create(author)))  # SQLAlchemy
+session.flush()
+```
+
+### pytest-factoryboy fixtures
+
+Write the fixtures `register()` generated. Parametrize a value fixture and pass it as an override:
+
+```python
+import pytest
+
+
+@pytest.fixture
+def author_name():
+    return "Ann"
+
+
+@pytest.fixture
+def author(author_name):
+    return create("author", name=author_name)
+
+
+@pytest.fixture
+def book(author):
+    return create("book", author=author)
+
+
+@pytest.mark.parametrize("author_name", ["Bea"])
+def test_by_bea(book):
+    assert book.author.name == "Bea"
+```
+
+A fixture named `author` shadows the `author` factory in the same module, so these use names. In a conftest, `import factories` and write `create(factories.author, ...)` to keep the types.
+
+
+## Migrating gradually
+
+Both libraries run in one suite, so move a factory at a time:
+
+1. Move leaves first: the factories that others point at, like `AuthorFactory` before `BookFactory`.
+2. Have factory_boy parents reach a moved factory through a shim. `SubFactory(shim)` follows the strategy, and `author__name=` passes through.
+3. Move a parent once its children have moved. Run `lint()` as you go.
+4. Once the last factory_boy factory is gone, replace `mute_signals` and uninstall factory_boy.
+
+<!-- skip-doctest -->
+```python
+import factory
+
+from factory_bot import build, create
+
+
+def shim(bot_factory, *traits):
+    """A factory_boy factory that delegates to a factory_bot one, keeping the strategy."""
+
+    class Shim(factory.Factory):
+        class Meta:
+            model = object  # unused: _build and _create don't call it
+
+        @classmethod
+        def _build(cls, model_class, *args, **kwargs):
+            return build(bot_factory, *traits, **kwargs)
+
+        @classmethod
+        def _create(cls, model_class, *args, **kwargs):
+            return create(bot_factory, *traits, **kwargs)
+
+    return Shim
+
+
+class BookFactory(factory.django.DjangoModelFactory):
+    class Meta:
+        model = Book
+
+    author = factory.SubFactory(shim(author))
+```
+
+The shim also lets pytest-factoryboy register a moved factory: `register(shim(author), "author")`.
+
+Don't go the other way. A factory_bot factory wrapping a factory_boy one bypasses factory_boy's create path: `django_get_or_create`, the session, and its own `SubFactory`s' saves.
+
+The two libraries seed separately: the factory_bot plugin doesn't reseed factory_boy's Faker, and `reseed_random` doesn't reach `fake`. Whatever seeds factory_boy today keeps doing so until its last factory goes.
+
+
+## Not supported yet
+
+| factory_boy | Workaround |
+|---|---|
+| `django_get_or_create`, `sqlalchemy_get_or_create` | Pass a shared row in, or look it up in a model function: [get_or_create](#get_or_create). |
+| Deep overrides, `author__name=` | `author=association(author, name=...)`; nest for deeper levels. |
+| A child reading its parent, `SelfAttribute("..x")` | The parent passes the value in a lambda. That association no longer skips on `author_id=`. |
+| `reset_sequence(100)`, per factory | `reset_sequences()` restarts them all; write the offset in: `sequence(lambda n: n + 99)`. |
+| A subclass turning a trait on by default | The child factory sets the trait's attributes itself. |
+| `Transformer`, `django.Password` applied to overrides | A transient plus a lambda: pass `raw_password=`, not `password=`. |
+| A create-only constructor, like `_create` calling `create_user` | The model function runs on `build` too; finish in `persist_with(fn)` or `after_create`. |
+| Session persistence that only adds, per-factory sessions | One `persist_with(fn)`, which can pick the session per object. |
+| `stub()` | `attributes_for`, or a child factory with `SimpleNamespace` as its model. |
+| `FileField` and `ImageField` helpers | `f.avatar = lambda: SimpleUploadedFile("a.jpg", b"...")` |
+| pytest-factoryboy's `register()`, `LazyFixture` | Hand-written fixtures: [pytest-factoryboy fixtures](#pytest-factoryboy-fixtures). |
