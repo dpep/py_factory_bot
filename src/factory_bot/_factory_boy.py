@@ -12,7 +12,6 @@ from ._core import (
     _Association,
     _building,
     _Definition,
-    _fixture_builds,
     _lookup,
     _registry,
     _run,
@@ -118,12 +117,9 @@ def _make_class(definition):
                 (*_entered.get(), (definition, flat, len(_building.get())))
             )
             try:
-                built = _run(strategy, definition.name, traits, overrides)
+                return _run(strategy, definition.name, traits, overrides)
             finally:
                 _entered.reset(token)
-            if (fixture_builds := _fixture_builds.get()) is not None:
-                fixture_builds.append((definition, built))
-            return built
 
         return classmethod(run)
 
