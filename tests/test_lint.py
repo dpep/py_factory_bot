@@ -8,6 +8,7 @@ from factory_bot import (
     LintError,
     after_create,
     build,
+    clear_factories,
     f,
     factory,
     lint,
@@ -177,9 +178,25 @@ def test_lint_uses_up_sequence_numbers_like_any_build():
 
 
 def test_lint_with_nothing_registered_says_to_import_the_factories():
+    clear_factories()  # on an empty registry: it removes nothing
     with pytest.raises(FactoryError) as excinfo:
         lint()
     assert str(excinfo.value) == (
         "lint() found no factories to check: none are registered."
         " Import the module that defines them, e.g. `import factories` in tests/conftest.py."
+    )
+
+
+def test_lint_after_clear_factories_says_where_they_were_removed():
+    @factory(dict)
+    def post():
+        pass
+
+    clear_factories()  # cleared here
+    with pytest.raises(FactoryError) as excinfo:
+        lint()
+    assert str(excinfo.value) == (
+        "lint() found no factories to check: clear_factories()"
+        f" (test_lint.py:{line_of('# cleared here')}) removed them."
+        " Define factories at module level, so every test sees them."
     )

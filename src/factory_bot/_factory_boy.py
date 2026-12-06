@@ -1,5 +1,6 @@
 """The factory_boy class as_factory_boy() returns. Importing this module imports factory_boy."""
 
+import re
 import weakref
 from contextvars import ContextVar
 
@@ -57,38 +58,86 @@ class _Context:
 class _Default(BaseDeclaration):
     """A plain attribute, declared so pytest-factoryboy makes its `<model>__<name>` fixture.
 
-    It evaluates to _UNSET, which the class drops: factory_bot computes the value. The
+    It evaluates to an _Unset, which the class drops: factory_bot computes the value. The
     fixture's value is this declaration itself, so a test that uses it gets an error saying so.
     """
 
-    def __init__(self, factory, name):
+    def __init__(self, definition, name):
         super().__init__()
+        self.factory, self.name = definition.name, name
+        prefix = _fixture_name(definition.resolved_model())
         self.hint = (
-            f"{factory}__{name}: as_factory_boy() computes this in factory_bot;"
-            f" read {factory}.{name}, or parametrize {factory}__{name} to set it"
+            f"{prefix}__{name}: as_factory_boy({self.factory!r}) computes this in factory_bot;"
+            f" read {prefix}.{name}, or parametrize {prefix}__{name} to set it,"
+            f" with {prefix} replaced by the _name given to register(), if any"
         )
 
     def evaluate(self, instance, step, extra):
-        return _UNSET
+        if extra:
+            keys = ", ".join(f"{self.name}__{key}" for key in extra)
+            raise FactoryError(
+                f"{keys}: {self.name} is a plain attribute in factory_bot's {self.factory!r}"
+                " factory, not an association, so it takes no deep keys"
+            )
+        return _Unset(self.factory, self.name)
 
     def __repr__(self):
         return f"<{self.hint}>"
 
-    def __bool__(self):
+    def _refuse(self, *args):
         raise FactoryError(self.hint)
 
     # Comparisons stay: pytest-factoryboy compares fixture values while generating fixtures.
+    __bool__ = __str__ = __format__ = _refuse
+
     def __getattr__(self, name):
         if name.startswith("__"):  # copy and pickle probe for optional hooks
             raise AttributeError(name)
         raise FactoryError(self.hint)
 
 
-_UNSET = object()
+class _Unset:
+    """A value factory_bot computes: the class drops it, and any other use of it raises.
+
+    Only a factory_boy subclass's declaration, or stub(), can read one.
+    """
+
+    def __init__(self, factory, name):
+        self.name = name
+        self.message = (
+            f"factory_bot computes {factory}.{name}, so factory_boy can't read it:"
+            f" set {name} on the factory_boy subclass, or move the declaration that reads it"
+            " into the factory_bot factory"
+        )
+
+    def __repr__(self):
+        return f"<{self.message}>"
+
+    def _refuse(self, *args):
+        raise FactoryError(self.message)
+
+    __bool__ = __str__ = __format__ = __eq__ = __iter__ = __len__ = _refuse
+    __hash__ = object.__hash__
+
+    def __getattr__(self, name):
+        if name.startswith("__"):
+            raise AttributeError(name)
+        raise FactoryError(self.message)
+
+
+def _computed_dropped(kwargs):
+    """The keywords less the values factory_bot computes, which can't be used for another."""
+    kept = {}
+    for key, value in kwargs.items():
+        if not isinstance(value, _Unset):
+            kept[key] = value
+        elif value.name != key:
+            raise FactoryError(value.message)
+    return kept
 
 
 class _Deep(BaseDeclaration):
-    """A trait's association: declared so factory_boy hands it its deep keys, and not wired."""
+    """An association declared so factory_boy hands it its deep keys, and not wired."""
 
     def evaluate(self, instance, step, extra):
         return _Context(extra)
@@ -102,19 +151,13 @@ class _Wired(SubFactory):
     keys on, as factory_boy writes them; factory_bot makes the object.
     """
 
-    def __init__(self, association):
+    def __init__(self, model):
         super().__init__(Factory)
-        self.association = association
+        self.model = model
 
     def get_factory(self):
-        target = self.association.factory
-        model = (
-            _lookup(target).resolved_model()
-            if isinstance(target, str)
-            else target._meta.model
-        )
-        meta = type("Meta", (), {"model": model})
-        return type(f"{model.__name__}StandIn", (Factory,), {"Meta": meta})
+        meta = type("Meta", (), {"model": self.model})
+        return type(f"{self.model.__name__}StandIn", (Factory,), {"Meta": meta})
 
     def evaluate(self, instance, step, extra):
         return _Context(extra)
@@ -147,7 +190,7 @@ def _make_class(definition):
             # factory.build(dict, FACTORY_CLASS=...) swaps the model to ask for attributes.
             if model_class is dict and model is not dict:
                 strategy = "attributes_for"
-            flat = _flatten({k: v for k, v in kwargs.items() if v is not _UNSET})
+            flat = _flatten(_computed_dropped(kwargs))
             _refuse_cycle(definition, flat)
             traits, overrides = _translate(definition, flat)
             token = _entered.set(
@@ -185,7 +228,8 @@ def _declarations(definition, attributes):
     declarations = {}
     for name, value in attributes.items():
         if isinstance(own.get(name), _Association):
-            declarations[name] = _Wired(own[name])
+            model = _wired_model(definition, own[name])
+            declarations[name] = _Deep() if model is None else _Wired(model)
         elif isinstance(value, _Association):
             declarations[name] = _Deep()
         elif (
@@ -193,8 +237,37 @@ def _declarations(definition, attributes):
             and name not in ("Meta", "Params")
             and not hasattr(Factory, name)
         ):
-            declarations[name] = _Default(definition.name, name)
+            declarations[name] = _Default(definition, name)
     return declarations
+
+
+def _wired_model(definition, association):
+    """The model whose fixture builds what this association would, or None to leave it unwired.
+
+    That fixture builds its model's factory plain, so only a bare association to the factory
+    named after that fixture qualifies, and never one on this factory's own model, whose
+    fixture is this factory's. A string naming a factory not defined yet can't be checked.
+    """
+    if association.traits or association.overrides:
+        return None
+    target = association.factory
+    if isinstance(target, str):
+        if target not in _registry:
+            return None
+        model = _registry[target].resolved_model()
+        if target != _fixture_name(model):
+            return None
+    else:
+        model = target._meta.model
+    if _fixture_name(model) == _fixture_name(definition.resolved_model()):
+        return None
+    return model
+
+
+def _fixture_name(model):
+    """The model fixture name register() derives: inflection.underscore(model.__name__)."""
+    words = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1_\2", model.__name__)
+    return re.sub(r"([a-z\d])([A-Z])", r"\1_\2", words).replace("-", "_").lower()
 
 
 def _attributes(definition):
