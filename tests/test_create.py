@@ -225,3 +225,40 @@ def test_create_in_a_lazy_attribute_runs_at_build_time():
         f.author = lambda: create("user")
 
     assert create("post").author.saved
+
+
+def test_persist_with_a_class_is_an_error():
+    with pytest.raises(
+        FactoryError,
+        match=r"^persist_with\(\) takes a function that saves obj, not the class User:"
+        r" calling it would make a User and save nothing\. Write persist_with\(lambda obj: \.\.\.\)",
+    ):
+        persist_with(User)
+
+
+def test_persist_with_an_async_def_is_an_error():
+    async def save_async(obj):
+        pass
+
+    with pytest.raises(
+        FactoryError,
+        match=r"^persist_with\(\) can't await save_async, an async def\. Save with a plain def\. For an AsyncSession: Pass the sync",
+    ):
+        persist_with(save_async)
+
+
+def test_a_failing_persist_with_names_where_it_was_set():
+    def broken(obj):
+        raise RuntimeError("database is down")
+
+    @factory(dict)
+    def thing():
+        pass
+
+    persist_with(broken)
+    with pytest.raises(RuntimeError) as excinfo:
+        create(thing)
+    persist_with(None)
+    assert excinfo.value.__notes__[-1].startswith(
+        "while saving factory 'thing' with persist_with(broken) (test_create.py:"
+    )

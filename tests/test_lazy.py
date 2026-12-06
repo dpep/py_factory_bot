@@ -57,10 +57,9 @@ def test_dependencies_see_overrides():
 def test_parameters_with_defaults_are_left_alone():
     @factory(dict)
     def post():
-        f.domain = "wrong.example"
-        f.body = lambda nb_sentences=3, domain=None: (nb_sentences, domain)
+        f.body = lambda nb_sentences=3: nb_sentences
 
-    assert build("post")["body"] == (3, None)
+    assert build("post")["body"] == 3
 
 
 def test_a_callable_without_an_inspectable_signature_has_no_dependencies():
@@ -404,5 +403,20 @@ def test_a_coroutine_returned_from_any_function_is_an_error():
     assert re.fullmatch(
         r"Factory 'thing': 'a' returned a coroutine, not a value\."
         r" Await it outside the build and pass the result\. \(test_lazy\.py:\d+\)",
+        str(excinfo.value),
+    )
+
+
+def test_a_default_on_a_parameter_named_after_an_attribute_is_an_error():
+    @factory(dict)
+    def user():
+        f.first_name = "Ann"
+        f.email = lambda first_name="zz": f"{first_name}@example.com"
+
+    with pytest.raises(FactoryError) as excinfo:
+        build(user, first_name="Bea")
+    assert re.fullmatch(
+        r"Factory 'user': 'email' gives parameter 'first_name' a default, so it's never filled"
+        r" from the attribute\. Drop the default: lambda first_name: \.\.\. \(test_lazy\.py:\d+\)",
         str(excinfo.value),
     )

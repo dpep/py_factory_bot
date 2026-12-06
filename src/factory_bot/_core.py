@@ -78,6 +78,36 @@ class LintError(FactoryError):
         self.failures = failures
 
 
+class _MissingName(FactoryError, AttributeError):
+    """An AttributeError too, so hasattr() and getattr(obj, name, default) still work."""
+
+
+# factory_boy's and factory_bot's (Ruby) names, as the method or module name someone reaches for.
+_STRATEGY_METHODS = {
+    "build": "build",
+    "create": "create",
+    "attributes_for": "attributes_for",
+    "build_list": "build_list",
+    "create_list": "create_list",
+    "build_batch": "build_list",
+    "create_batch": "create_list",
+}
+_MOVED = {
+    "create_batch": "create_list(factory, n, ...)",
+    "build_batch": "build_list(factory, n, ...)",
+    "seed": "fake.seed(x)",
+    "reset_sequence": "reset_sequences()",
+}
+
+
+def _missing_module_name(name: str) -> AttributeError:
+    """What `factory_bot.<name>` raises for a name it doesn't have."""
+    message = f"module 'factory_bot' has no attribute {name!r}"
+    if fix := _MOVED.get(name):
+        return _MissingName(f"{message}. Use {fix}")
+    return AttributeError(message)
+
+
 T = TypeVar("T")
 T_co = TypeVar("T_co", covariant=True)
 
@@ -92,6 +122,16 @@ class Factory(Generic[T_co]):
 
     def __repr__(self) -> str:
         return f"<Factory {self.name!r}>"
+
+    if not TYPE_CHECKING:  # a method stays a type error
+
+        def __getattr__(self, name):
+            function = _STRATEGY_METHODS.get(name)
+            if function is None:
+                raise AttributeError(f"'Factory' object has no attribute {name!r}")
+            raise _MissingName(
+                f"Call {function}({self.name}), not {self.name}.{name}(): factory_bot's functions take the factory."
+            )
 
 
 class _FactoryBoy(Protocol[T_co]):
@@ -142,6 +182,7 @@ def build_list(
     factory: type[_FactoryBoy[T]], count: int, /, *traits: str, **overrides: Any
 ) -> list[T]: ...
 def build_list(factory: Any, count: int, /, *traits: str, **overrides: Any) -> Any:
+    _check_count("build_list", factory, count)
     return [build(factory, *traits, **overrides) for _ in range(count)]
 
 
@@ -158,7 +199,19 @@ def create_list(
     factory: type[_FactoryBoy[T]], count: int, /, *traits: str, **overrides: Any
 ) -> list[T]: ...
 def create_list(factory: Any, count: int, /, *traits: str, **overrides: Any) -> Any:
+    _check_count("create_list", factory, count)
     return [create(factory, *traits, **overrides) for _ in range(count)]
+
+
+def _check_count(function, factory, count):
+    if isinstance(count, str):  # factory_boy's and Ruby's order: traits, then the count
+        shown = (
+            factory.name if isinstance(factory, Factory) else _shown(_target(factory))
+        )
+        raise FactoryError(
+            f'{function}() takes the count before any traits: {function}({shown}, 3, "{count}"),'
+            f" not {count!r}"
+        )
 
 
 def lint(
@@ -229,8 +282,14 @@ def association(
 
     Called while a build is running (from a lazy attribute or callback), it builds now.
     """
-    marker = _Association(_target(factory), traits, overrides)
-    if building := _building.get():
+    target = _target(factory)
+    building = _building.get()
+    if isinstance(target, str):  # factory_boy evaluates its own declarations
+        in_body = not building and _defining_factory() is not None
+        for name, value in overrides.items():
+            _refuse_factory_boy_declaration(name, value, target, called=in_body)
+    marker = _Association(target, traits, overrides)
+    if building:
         return building[-1].associate(marker)
     return marker
 
@@ -262,7 +321,20 @@ def as_factory_boy(factory: str | Factory[Any], /) -> type[Any]:
 
 
 def clear_factories() -> None:
+    _cleared.names = set(_registry)
+    _cleared.site = _caller_site()
     _registry.clear()
+
+
+@dataclass
+class _Cleared:
+    """What the last clear_factories() removed, and where it was called, for 'No factory named'."""
+
+    names: set[str]
+    site: str = ""
+
+
+_cleared = _Cleared(set())
 
 
 def reset_sequences() -> None:
@@ -279,6 +351,7 @@ class _Definition:
         self.attributes = {}
         self.traits: dict[str, _Definition] = {}
         self.callbacks = {"after_build": [], "after_create": []}
+        self.sites: dict[str, str] = {}  # attribute -> file:line of its f.name = ...
 
     def lineage(self):
         return [*(self.parent.lineage() if self.parent else []), self]
@@ -286,6 +359,11 @@ class _Definition:
     def resolved_model(self):
         """The model this factory builds: its own, else the nearest parent's."""
         return next(d.model for d in reversed(self.lineage()) if d.model is not None)
+
+    @functools.cached_property
+    def takes_any_keyword(self):
+        # A signature costs more to read than a build; a factory's model never changes.
+        return _takes_any_keyword(self.resolved_model())
 
     def visible_traits(self):
         """Every trait this factory can apply, its own winning over a parent's of the same name."""
@@ -322,9 +400,16 @@ class _Definition:
         layered = {n: v for layer in values[:-1] for n, v in layer.items()}
         definitions = {**layered, **{n: _Given(v) for n, v in overrides.items()}}
         passed = {**declarations, **overrides}
+        # An association declared only in a trait not applied here still names the fix.
+        everywhere = {
+            n: v
+            for layer in [*lineage, *self.visible_traits().values()]
+            for n, v in layer.attributes.items()
+        }
         for key in passed:
             head, _, rest = key.partition("__")
-            if rest and isinstance(target := _unwrap(layered.get(head)), _Association):
+            found = layered[head] if head in layered else everywhere.get(head)
+            if rest and isinstance(target := _unwrap(found), _Association):
                 shown = (
                     f'"{target.factory}"'
                     if isinstance(target.factory, str)
@@ -409,6 +494,10 @@ class _Marker:
 class _Sequence(_Marker):
     def __init__(self, fn):
         self.fn = fn
+        try:
+            self.counter_name = next(iter(_signature(fn).parameters))
+        except (ValueError, StopIteration):  # sequence() checked it takes the counter
+            self.counter_name = None
         self.reset()
         _sequences.add(self)
 
@@ -503,6 +592,13 @@ class _Evaluator:
         if isinstance(value, _Transient):
             return self.evaluate(name, value.value, given)
         if isinstance(value, _Sequence):
+            first = value.counter_name
+            if first != name and first in self.plan.definitions:
+                raise self.error(
+                    f"{name!r} is a sequence, whose first parameter is the counter,"
+                    f" so {first!r} gets the number, not the attribute."
+                    f" Put the counter first: sequence(lambda n, {first}: ...){_where(value.fn)}"
+                )
             return self.call(name, value.fn, next(value.counter))
         if isinstance(value, _Association):
             return self.associate(value, name, given)
@@ -521,7 +617,8 @@ class _Evaluator:
             e.add_note(f"while {verb} factory {self.plan.factory!r}{detail}")
             self.noted = e
 
-    def call(self, name, fn, *leading):
+    def call(self, name, fn, *leading, kind="attribute"):
+        """kind: "callback" when fn is one, taking the instance first."""
         if _is_async(fn):
             raise self.error(
                 f"{name!r} is an async def, so calling it gives a coroutine, not a value."
@@ -532,7 +629,13 @@ class _Evaluator:
                 f"{name!r} is a generator function, so calling it gives a generator, not a value."
                 f" Return a list instead, or wrap it in a lambda to store the generator.{_where(fn)}"
             )
-        positional, keyword = _dependencies(fn, len(leading))
+        positional, keyword, defaulted = _dependencies(fn, len(leading))
+        for dep in defaulted:
+            if dep in self.plan.definitions:
+                raise self.error(
+                    f"{name!r} gives parameter {dep!r} a default, so it's never filled from the attribute."
+                    f" Drop the default: lambda {dep}: ...{_where(fn)}"
+                )
         for dep in [*positional, *keyword]:
             if dep in self.plan.replaced:
                 raise self.error(
@@ -542,7 +645,7 @@ class _Evaluator:
             if dep not in self.plan.definitions:
                 raise self.error(
                     f"{name!r} depends on {dep!r}, which is not defined."
-                    f"{_suggest(dep, self.plan.definitions)}{_where(fn)}"
+                    f"{self.missing_hint(dep, kind)}{_where(fn)}"
                 )
         args = [self.get(dep) for dep in positional]
         result = fn(*leading, *args, **{dep: self.get(dep) for dep in keyword})
@@ -554,19 +657,57 @@ class _Evaluator:
             )
         return result
 
+    def declared_for_factory_boy(self, name, cls, key, value):
+        """A body's association override, evaluated before factory_boy's class gets it."""
+        if _is_lazy(value) and any(_dependencies(value, 0)[:2]):
+            raise self.error(
+                f"{name!r} is an association to factory_boy's {cls.__name__}, so {key}= can't take"
+                f" parameters: factory_bot has no {cls.__name__} attributes to fill them from."
+                f" Use factory.LazyAttribute(lambda o: ...), or move {cls.__name__} to factory_bot.{_where(value)}"
+            )
+        return self.evaluate(name, value)
+
+    def missing_hint(self, dep, kind):
+        """What to write instead of a parameter that names no attribute."""
+        traits = _registry[self.plan.factory].visible_traits()
+        if owner := next((t for t in traits.values() if dep in t.attributes), None):
+            return f" {dep!r} is declared only in trait {owner.name!r}: apply it, or declare it on the factory."
+        if hint := _suggest(dep, self.plan.definitions):
+            return hint
+        if dep in _FACTORY_BOY_PARAMETERS and kind == "callback":
+            return (
+                " A callback takes the instance first, then attributes by name;"
+                " factory_boy's create and extracted aren't passed."
+            )
+        if dep in _FACTORY_BOY_PARAMETERS:
+            return (
+                " Parameters are attribute names, not the object:"
+                f" lambda {dep}: {dep}.title becomes lambda title: title."
+            )
+        return ""
+
     def associate(self, assoc, name=None, given=True):
         name = name or (self.resolving[-1] if self.resolving else None)
         # attributes_for omits associations, but a dependent attribute may still need the object.
         strategy = "create" if self.strategy == "create" else "build"
         if not isinstance(assoc.factory, str):
-            return _run_factory_boy(
-                strategy, assoc.factory, assoc.traits, assoc.overrides
-            )
+            overrides = assoc.overrides
+            if not given:  # written in a body: evaluated like this factory's attributes
+                overrides = {
+                    key: self.declared_for_factory_boy(name, assoc.factory, key, value)
+                    for key, value in overrides.items()
+                }
+            return _run_factory_boy(strategy, assoc.factory, assoc.traits, overrides)
         if assoc.factory not in _registry:
             what = f"{name!r} is an association" if name else "an association"
+            hint = _unknown_factory_hint(
+                assoc.factory,
+                exclude=self.plan.factory,
+                otherwise=". Is the module that defines it imported?",
+            )
             raise self.error(
-                f"{what} to {assoc.factory!r}, which is not a factory."
-                f"{_suggest(assoc.factory, _registry)}"
+                f"{what} to {assoc.factory!r}, but no factory named {assoc.factory!r}"
+                f" is registered{hint}"
             )
         # The same association with the same overrides, inside itself, never ends. The
         # key is the marker's own overrides: a per-build copy would never repeat.
@@ -591,6 +732,10 @@ class _Evaluator:
         )
 
 
+# What factory_boy's LazyAttribute and post_generation functions take.
+_FACTORY_BOY_PARAMETERS = {"o", "obj", "self", "instance", "create", "extracted"}
+
+
 def _run(strategy, factory, traits, overrides, via=None, declarations=None):
     target = _target(factory)
     if _defining_factory() is not None:
@@ -603,9 +748,14 @@ def _run(strategy, factory, traits, overrides, via=None, declarations=None):
         return _run_factory_boy(strategy, target, traits, overrides)
     # Outside the frame below: an unknown factory, trait or key is the caller's mistake.
     definition = _lookup(target)
+    for name, value in overrides.items():
+        _refuse_factory_boy_declaration(name, value, target, called=False)
     plan = definition.resolve(traits, overrides, declarations)
+    passed = {**(declarations or {}), **overrides}
     if isinstance(plan.model, type) and issubclass(plan.model, dict):
-        _reject_undeclared(strategy, definition, {**(declarations or {}), **overrides})
+        _reject_undeclared(strategy, definition, passed)
+    elif strategy == "attributes_for" or definition.takes_any_keyword:
+        _reject_near_misses(definition, passed)
     evaluator = _Evaluator(strategy, plan, via)
     token = _building.set((*_building.get(), evaluator))
     try:
@@ -653,7 +803,9 @@ def _for_factory_boy(strategy, value):
 
 def _reject_undeclared(strategy, definition, passed):
     # A dict model takes any key, so nothing downstream would catch a typo.
-    keys = definition.keys()
+    model = definition.resolved_model()
+    keys = definition.keys() | getattr(model, "__required_keys__", set())
+    keys |= getattr(model, "__optional_keys__", set())  # a TypedDict's own
     for name in passed:
         if name not in keys:
             raise FactoryError(
@@ -661,6 +813,45 @@ def _reject_undeclared(strategy, definition, passed):
                 f' To add a key it doesn\'t declare: {{**{strategy}({definition.name}), "{name}": ...}}',
                 factory=definition.name,
             )
+
+
+def _reject_near_misses(definition, passed):
+    # Where nothing downstream checks keywords, a name one typo from a declared one is a typo.
+    keys = definition.keys()
+    for name in passed:
+        if name not in keys and (near := [k for k in keys if _one_typo_apart(name, k)]):
+            raise FactoryError(
+                f"{name!r} is not an attribute of this factory.{_suggest(name, near, cutoff=0)}"
+                f" To pass it anyway, declare it in the factory: f.{name} = ...",
+                factory=definition.name,
+            )
+
+
+def _one_typo_apart(a, b):
+    """One letter added, dropped or changed, or two neighbours swapped, in names of 3+ letters
+    (x and y are two names): author_id isn't one typo from author."""
+    if abs(len(a) - len(b)) > 1 or min(len(a), len(b)) < 3:
+        return False
+    if len(a) > len(b):
+        a, b = b, a
+    i = next((i for i, (x, y) in enumerate(zip(a, b, strict=False)) if x != y), len(a))
+    if len(a) < len(b):
+        return a[i:] == b[i + 1 :]
+    swapped = a[:i] + a[i + 1 : i + 2] + a[i : i + 1] + a[i + 2 :]
+    return a[i + 1 :] == b[i + 1 :] or swapped == b
+
+
+def _takes_any_keyword(model):
+    """Whether model's signature is **kwargs alone, so it can't reject a misspelt keyword."""
+    if hasattr(
+        model, "__mapper__"
+    ):  # SQLAlchemy's constructor rejects unknown keywords
+        return False
+    try:
+        params = list(_signature(model).parameters.values())
+    except (TypeError, ValueError):
+        return False
+    return [p.kind for p in params] == [inspect.Parameter.VAR_KEYWORD]
 
 
 def _construct(strategy, plan, evaluator):
@@ -679,7 +870,7 @@ def _construct(strategy, plan, evaluator):
         try:
             _persist(evaluator, obj)
         except Exception as e:
-            evaluator.note(e, verb="saving")
+            evaluator.note(e, _saving_with(), verb="saving")
             raise
         _run_callbacks(evaluator, plan.callbacks["after_create"], obj)
     return obj
@@ -689,7 +880,7 @@ def _run_callbacks(evaluator, callbacks, obj):
     for callback in callbacks:
         name = getattr(callback, "__name__", repr(callback))
         try:
-            evaluator.call(name, callback, obj)
+            evaluator.call(name, callback, obj, kind="callback")
         except Exception as e:
             _locate(e, callback)
             evaluator.note(e, f", callback {name!r}{_where(callback)}")
@@ -698,14 +889,53 @@ def _run_callbacks(evaluator, callbacks, obj):
 
 def _note_unknown_keywords(e, evaluator, attributes):
     # Models word it differently (dataclass, Django, SQLAlchemy), but all quote the name.
+    plan = evaluator.plan
+    if m2m := re.search(r"many-to-many set is prohibited\. Use (\w+)\.set\(\)", str(e)):
+        e.add_note(
+            f"{m2m[1]!r} is a many-to-many field: declare it transient(()) and set it in"
+            " @after_create (guide: Django many-to-many)."
+        )
+        return
     rejected = [n for n in re.findall(r"'(\w+)'", str(e)) if n in attributes]
+    fields = _fields(plan.model)
     for name in dict.fromkeys(rejected):
-        if name not in evaluator.plan.declared and (
-            hint := _suggest(name, evaluator.plan.declared)
-        ):
+        if name in fields:  # a suggestion in the model's own message
+            continue
+        if name in plan.declared:
+            site = _declared_at(plan.factory, name)
+            model = getattr(plan.model, "__name__", "the model")
             e.add_note(
-                f"{name!r} is not an attribute of factory {evaluator.plan.factory!r}.{hint}"
+                f"{name!r} is declared by f.{name} = ...{f' ({site})' if site else ''},"
+                f" and {model} doesn't take it.{_suggest(name, fields)}"
             )
+        elif name == "count" and isinstance(count := attributes[name], int):
+            function = "create_list" if evaluator.strategy == "create" else "build_list"
+            e.add_note(f"To make {count}, use {function}({plan.factory}, {count}).")
+        elif hint := _suggest(name, plan.declared):
+            e.add_note(
+                f"{name!r} is not an attribute of factory {plan.factory!r}.{hint}"
+            )
+
+
+def _declared_at(factory, name):
+    """Where a body assigned f.name, the most specific layer first."""
+    definition = _registry[factory]
+    layers = [*definition.lineage(), *definition.visible_traits().values()]
+    return next((d.sites[name] for d in reversed(layers) if name in d.sites), None)
+
+
+def _fields(model):
+    """The keywords a model takes, as far as its signature, Django or SQLAlchemy say."""
+    if meta := getattr(model, "_meta", None):  # Django
+        return [field.name for field in meta.get_fields()]
+    if mapper := getattr(model, "__mapper__", None):  # SQLAlchemy
+        return list(mapper.attrs.keys())
+    try:
+        params = _signature(model).parameters.values()
+    except (TypeError, ValueError):
+        return []
+    named = (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
+    return [p.name for p in params if p.kind in named]
 
 
 class _Session(Protocol):
@@ -737,12 +967,14 @@ def persist_with(hook, /):
             "persist_with() sets the save hook, so call it outside any factory body, e.g. in a fixture."
         )
     maker = getattr(hook, "class_", None)
+    shown = getattr(hook, "__name__", type(hook).__name__)
+    site = f"persist_with({shown}) ({_caller_site()})"
     if _is_session(hook):
         if _is_async(hook.flush):
             raise FactoryError(
                 f"persist_with() can't await an AsyncSession's flush(). {_ASYNC_FIX}"
             )
-        _set_persist_hook(lambda obj: _add_and_flush(hook, obj))
+        _set_persist_hook(lambda obj: _add_and_flush(hook, obj), site)
     elif _is_session(maker):  # callable, so it would pass as a hook
         fix = (
             _ASYNC_FIX
@@ -750,8 +982,17 @@ def persist_with(hook, /):
             else "Pass the test's session, e.g. persist_with(session)."
         )
         raise FactoryError(f"persist_with() takes a session, not a sessionmaker. {fix}")
+    elif isinstance(hook, type):
+        raise FactoryError(
+            f"persist_with() takes a function that saves obj, not the class {hook.__name__}:"
+            f" calling it would make a {hook.__name__} and save nothing. Write persist_with(lambda obj: ...)"
+        )
+    elif _is_async(hook):
+        raise FactoryError(
+            f"persist_with() can't await {getattr(hook, '__name__', repr(hook))}, an async def. Save with a plain def. For an AsyncSession: {_ASYNC_FIX}"
+        )
     elif hook is None or callable(hook):
-        _set_persist_hook(hook)
+        _set_persist_hook(hook, site)
     else:
         raise FactoryError(
             "persist_with() takes a function, a SQLAlchemy session, or None to restore obj.save();"
@@ -777,14 +1018,27 @@ _Saver = Callable[[Any], object] | None
 _hooks: dict[object, _Saver] = {}  # by owner, most recent last
 
 
-def _set_persist_hook(fn):
+_sites: dict[
+    object, str | None
+] = {}  # by owner: the persist_with call that set its hook
+
+
+def _set_persist_hook(fn, site=None):
     owner = _owners[-1] if _owners else _BASE
     _hooks.pop(owner, None)
     _hooks[owner] = fn
+    _sites[owner] = site
 
 
 def _savers():
     return tuple(_hooks.values())
+
+
+def _saving_with():
+    """For a save's note: the persist_with call whose hook is saving, if any."""
+    owner = next(reversed(_hooks), None)
+    site = _hooks.get(owner) and _sites.get(owner)
+    return f" with {site}" if site else ""
 
 
 def _enter_owner(owner):
@@ -799,6 +1053,7 @@ def _leave_owner(owner):
 def _end_owner(owner):
     _leave_owner(owner)
     _hooks.pop(owner, None)
+    _sites.pop(owner, None)
 
 
 def _is_session(obj):
@@ -993,7 +1248,10 @@ _dependency_cache: weakref.WeakKeyDictionary[Any, dict[int, Any]] = (
 
 
 def _dependencies(fn, skip):
-    """Names of fn's required parameters: (positional-only, the rest)."""
+    """Names of fn's parameters: (required positional-only, the other required, those with a default).
+
+    The defaulted ones are a def's or lambda's own: a library function's, like a Faker method's, aren't read.
+    """
     try:
         by_skip = _dependency_cache.setdefault(fn, {})
     except TypeError:  # unhashable, or no weak reference (most builtins)
@@ -1015,12 +1273,15 @@ def _read_dependencies(fn, skip):
     try:
         params = list(_signature(fn).parameters.values())[skip:]
     except (TypeError, ValueError):  # some builtins (dict, str) have no signature
-        return (), ()
+        return (), (), ()
     required = [p for p in params if p.default is p.empty]
     keyword = (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
     return (
         tuple(p.name for p in required if p.kind is inspect.Parameter.POSITIONAL_ONLY),
         tuple(p.name for p in required if p.kind in keyword),
+        tuple(p.name for p in params if p.default is not p.empty)
+        if inspect.isfunction(fn)
+        else (),
     )
 
 
@@ -1028,6 +1289,85 @@ def _is_factory_boy(obj: object) -> TypeGuard[type]:
     """A factory_boy factory class. Until factory_boy is imported, nothing can be one."""
     base = getattr(sys.modules.get("factory.base"), "BaseFactory", None)
     return base is not None and isinstance(obj, type) and issubclass(obj, base)
+
+
+def _is_factory_boy_declaration(obj: object) -> bool:
+    """A factory_boy declaration (Faker, SubFactory, post_generation...) or Trait."""
+    module = sys.modules.get("factory.declarations")
+    bases = tuple(
+        base
+        for base in (getattr(module, n, None) for n in ("BaseDeclaration", "Parameter"))
+        if base is not None
+    )
+    return bool(bases) and isinstance(obj, bases)
+
+
+def _refuse_factory_boy_declaration(
+    name, value, factory, *, in_body=False, called=True
+):
+    """Raise if value is a factory_boy declaration, naming the factory_bot way to write it.
+
+    in_body: given as `f.name = value`, else as `name=value`. called: a function given there
+    is called per build, as in a body, rather than used as given, as in an override.
+    """
+    if not _is_factory_boy_declaration(value):
+        return
+    kind = type(value).__name__
+    args = repr(value.provider) if kind == "Faker" else "..."
+    given = f"f.{name} = " if in_body else f"{name}="
+    stored = "store as the value" if in_body else "pass to the model as is"
+    fix, body_only = _factory_boy_fix(name, value, factory, in_body)
+    if body_only and not called:
+        fix, _ = _factory_boy_fix(name, value, factory, in_body=True)
+        advice = (
+            f"Declare it in the factory instead, {fix}: an override is used as given."
+        )
+    else:
+        advice = f"{'Write' if in_body else 'Pass'} {fix}"
+    raise FactoryError(
+        f"{given}factory.{kind}({args}) is a factory_boy declaration,"
+        f" which factory_bot would {stored}. {advice}",
+        factory=factory,
+    )
+
+
+def _factory_boy_fix(name, value, factory, in_body):
+    """The factory_bot form of a factory_boy declaration, and whether it needs a body to call it."""
+    lhs = f"f.{name} = " if in_body else f"{name}="
+    kinds = [c.__name__ for c in type(value).__mro__]  # most specific first
+    if "Faker" in kinds:
+        kwargs = dict(getattr(value, "_defaults", {}))
+        locale = kwargs.pop("locale", None)
+        method = f"fake{f'[{locale!r}]' if locale else ''}.{value.provider}"
+        if kwargs:
+            args = ", ".join(f"{k}={v!r}" for k, v in kwargs.items())
+            return f"{lhs}lambda: {method}({args})", True
+        return f"{lhs}{method}", False
+    if "Iterator" in kinds:
+        return f"{lhs}sequence(lambda n: items[(n - 1) % len(items)])", False
+    if "Sequence" in kinds:
+        return f"{lhs}sequence(lambda n: ...)", False
+    if "LazyAttribute" in kinds:
+        return (
+            f"{lhs}lambda title: ..., taking each attribute it reads by name (o.title becomes title)",
+            True,
+        )
+    if "LazyFunction" in kinds:
+        return f"{lhs}{getattr(value.function, '__qualname__', 'the function')}", True
+    if kinds[0] in ("Dict", "List"):
+        return f"a plain {kinds[0].lower()}", False
+    if "SubFactory" in kinds:
+        wrapped = value.factory_wrapper
+        target = wrapped.factory.__name__ if wrapped.factory else wrapped.name
+        return (
+            f"{lhs}association({target}), or association() of its factory_bot factory",
+            False,
+        )
+    if "PostGenerationDeclaration" in kinds:
+        return f"@after_create def {name}({factory}): ...", True
+    if "Trait" in kinds:
+        return f"@trait def {name}(): ...", True
+    return "the factory_bot form from docs/migrating-from-factory-boy.md", False
 
 
 def _target(factory):
@@ -1049,6 +1389,12 @@ def _name_of(factory):
         raise FactoryError(
             f"factory_boy's {factory.__name__} works with association(), build(), create(),"
             " build_list() and create_list(); here, pass a factory_bot factory."
+        )
+    if isinstance(factory, type):
+        made_by = [d.name for d in _registry.values() if d.resolved_model() is factory]
+        example = f", e.g. build({made_by[0]})" if made_by else ""
+        raise FactoryError(
+            f"{factory.__name__} is a model, not a factory: pass its factory{example}."
         )
     raise FactoryError(
         f"Expected a factory or a factory's name, not {factory!r}."
@@ -1075,13 +1421,43 @@ def _takes_leading_argument(fn):
 
 def _lookup(name):
     if name not in _registry:
-        raise FactoryError(f"No factory named {name!r}.{_suggest(name, _registry)}")
+        raise FactoryError(f"No factory named {name!r}{_unknown_factory_hint(name)}")
     return _registry[name]
 
 
-def _suggest(name, options):
-    close = difflib.get_close_matches(name, list(options), n=1)
+def _unknown_factory_hint(name, exclude=None, otherwise=None):
+    """Why no factory has this name, and what to do: completes 'No factory named ...'.
+
+    exclude: a name never to suggest, like the factory asking. otherwise: the hint when
+    nothing was cleared and nothing is close.
+    """
+    if name in _cleared.names:
+        return (
+            f": clear_factories() ({_cleared.site}) removed it."
+            " Define factories at module level, so every test sees them."
+        )
+    candidates = [n for n in _registry if n != exclude]
+    if hint := _suggest(name, candidates):
+        return f".{hint}"
+    if otherwise:
+        return otherwise
+    if not _registry:
+        return (
+            ", and none are registered: import the module that defines it,"
+            " e.g. `import factories` in tests/conftest.py."
+        )
+    return f". Factories: {', '.join(_registry)}"
+
+
+def _suggest(name, options, cutoff=0.6):
+    close = difflib.get_close_matches(name, list(options), n=1, cutoff=cutoff)
     return f" Did you mean {close[0]!r}?" if close else ""
+
+
+def _caller_site(depth=1):
+    """file:line of the code that called the function calling this, depth frames further out."""
+    frame = sys._getframe(depth + 1)
+    return f"{os.path.basename(frame.f_code.co_filename)}:{frame.f_lineno}"
 
 
 def _where(fn, full=False):

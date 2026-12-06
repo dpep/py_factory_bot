@@ -41,14 +41,15 @@ assert build("user", name="Bea") == {"name": "Bea", "username": "user2"}
 
 The model is anything that takes keyword arguments: a class, a dataclass, `dict`, a Django or SQLAlchemy model, a plain function. `@factory` returns the factory; its name works anywhere the factory does, and names are global.
 
-When several places set the same attribute, the most specific wins: overrides passed to `build`, then traits (the last listed wins), then a child factory, then its parent. On a `dict` model, an override must name an attribute the factory, its parents or its traits declare, since nothing else would catch a typo; to add another key, add it to the result: `{**build(user), "extra": 1}`. Other models get every override, and reject what they don't take.
+When several places set the same attribute, the most specific wins: overrides passed to `build`, then traits (the last listed wins), then a child factory, then its parent. On a `dict` model, an override must name an attribute the factory, its parents or its traits declare, since nothing else would catch a typo; to add another key, add it to the result: `{**build(user), "extra": 1}`; a `TypedDict` also takes its own keys. Other models get every override, and reject what they don't take, except that where nothing would reject a typo, in `attributes_for` and on a model that takes only `**kwargs`, an override one typo from a declared name (`frist_name` for `first_name`) is an error; to pass it anyway, declare it.
 
 
 ## The value rule
 
-- **Calling:** functions (defs, lambdas, methods, builtins like `datetime.now`, `functools.partial`) are called on every build, with each parameter that has no default filled from the attribute of the same name. Every other object is stored, classes, `Mock()` and callable instances included.
+- **Calling:** functions (defs, lambdas, methods, builtins like `datetime.now`, `functools.partial`) are called on every build, with each parameter that has no default filled from the attribute of the same name; a default on a def's or lambda's parameter that names an attribute is an error, since it would never be filled. Every other object is stored, classes, `Mock()` and callable instances included.
 - **Copying:** lists, dicts, sets and tuples written in a body, their subclasses included, plus deques and bytearrays, are copied per build, nested ones too. Anything you pass at build time is used exactly as given, and never called unless it's a Faker method like `fake.name`.
 - **Markers:** a `sequence()`, `association()` or `transient()`, in a body or as an override, works only as an attribute's whole value, never inside a container or returned from a function; an `association()` called during a build isn't a marker, it builds right away.
+- **factory_boy declarations:** `factory.Faker`, `SubFactory`, `LazyAttribute`, `post_generation`, `Trait` and the rest are an error wherever factory_bot takes a value, naming the factory_bot form to write instead. A factory_boy factory passed to `association()` still gets them, since factory_boy evaluates its own.
 
 ```python
 from enum import Enum
@@ -84,7 +85,7 @@ Each attribute is worked out at most once per build, so everything that depends 
 
 ## Declaring attributes
 
-**Sequences** count from 1, one step per build. The function gets the number first, then any attributes it names. Each sequence keeps its own count, an override doesn't use one up, and `reset_sequences()` restarts them all.
+**Sequences** count from 1, one step per build. The function gets the number first, then any attributes it names; a first parameter named after another attribute is an error, since it would get the number. Each sequence keeps its own count, an override doesn't use one up, and `reset_sequences()` restarts them all.
 
 ```python
 @factory(dict)
@@ -261,7 +262,7 @@ To replace one at build time:
 - `persist_with(session)` adds each object to a SQLAlchemy `Session` or `scoped_session` and flushes, never commits.
 - `persist_with(None)` goes back to `obj.save()`.
 
-The most recent call wins. Under pytest, a `persist_with` set by a test or fixture lasts until that test or fixture ends.
+The most recent call wins. Under pytest, a `persist_with` set by a test or fixture lasts until that test or fixture ends. A class or an `async def` is an error, since calling it would save nothing; when a save fails, the error names the `persist_with` call that set it.
 
 ```python
 from factory_bot import persist_with

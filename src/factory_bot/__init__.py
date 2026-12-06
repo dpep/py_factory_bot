@@ -1,7 +1,10 @@
+from typing import TYPE_CHECKING
+
 from ._core import (
     Factory,
     FactoryError,
     LintError,
+    _missing_module_name,
     as_factory_boy,
     association,
     attributes_for,
@@ -48,3 +51,9 @@ __all__ = [
     "trait",
     "transient",
 ]
+
+
+if not TYPE_CHECKING:  # a missing name stays a type error
+
+    def __getattr__(name):
+        raise _missing_module_name(name)
