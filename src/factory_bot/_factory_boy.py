@@ -58,34 +58,82 @@ class _Context:
 class _Default(BaseDeclaration):
     """A plain attribute, declared so pytest-factoryboy makes its `<model>__<name>` fixture.
 
-    It evaluates to _UNSET, which the class drops: factory_bot computes the value. The
+    It evaluates to an _Unset, which the class drops: factory_bot computes the value. The
     fixture's value is this declaration itself, so a test that uses it gets an error saying so.
     """
 
-    def __init__(self, factory, name):
+    def __init__(self, definition, name):
         super().__init__()
+        self.factory, self.name = definition.name, name
+        prefix = _fixture_name(definition.resolved_model())
         self.hint = (
-            f"{factory}__{name}: as_factory_boy() computes this in factory_bot;"
-            f" read {factory}.{name}, or parametrize {factory}__{name} to set it"
+            f"{prefix}__{name}: as_factory_boy({self.factory!r}) computes this in factory_bot;"
+            f" read {prefix}.{name}, or parametrize {prefix}__{name} to set it,"
+            f" with {prefix} replaced by the _name given to register(), if any"
         )
 
     def evaluate(self, instance, step, extra):
-        return _UNSET
+        if extra:
+            keys = ", ".join(f"{self.name}__{key}" for key in extra)
+            raise FactoryError(
+                f"{keys}: {self.name} is a plain attribute in factory_bot's {self.factory!r}"
+                " factory, not an association, so it takes no deep keys"
+            )
+        return _Unset(self.factory, self.name)
 
     def __repr__(self):
         return f"<{self.hint}>"
 
-    def __bool__(self):
+    def _refuse(self, *args):
         raise FactoryError(self.hint)
 
     # Comparisons stay: pytest-factoryboy compares fixture values while generating fixtures.
+    __bool__ = __str__ = __format__ = _refuse
+
     def __getattr__(self, name):
         if name.startswith("__"):  # copy and pickle probe for optional hooks
             raise AttributeError(name)
         raise FactoryError(self.hint)
 
 
-_UNSET = object()
+class _Unset:
+    """A value factory_bot computes: the class drops it, and any other use of it raises.
+
+    Only a factory_boy subclass's declaration, or stub(), can read one.
+    """
+
+    def __init__(self, factory, name):
+        self.name = name
+        self.message = (
+            f"factory_bot computes {factory}.{name}, so factory_boy can't read it:"
+            f" set {name} on the factory_boy subclass, or move the declaration that reads it"
+            " into the factory_bot factory"
+        )
+
+    def __repr__(self):
+        return f"<{self.message}>"
+
+    def _refuse(self, *args):
+        raise FactoryError(self.message)
+
+    __bool__ = __str__ = __format__ = __eq__ = __iter__ = __len__ = _refuse
+    __hash__ = object.__hash__
+
+    def __getattr__(self, name):
+        if name.startswith("__"):
+            raise AttributeError(name)
+        raise FactoryError(self.message)
+
+
+def _computed_dropped(kwargs):
+    """The keywords less the values factory_bot computes, which can't be used for another."""
+    kept = {}
+    for key, value in kwargs.items():
+        if not isinstance(value, _Unset):
+            kept[key] = value
+        elif value.name != key:
+            raise FactoryError(value.message)
+    return kept
 
 
 class _Deep(BaseDeclaration):
@@ -142,7 +190,7 @@ def _make_class(definition):
             # factory.build(dict, FACTORY_CLASS=...) swaps the model to ask for attributes.
             if model_class is dict and model is not dict:
                 strategy = "attributes_for"
-            flat = _flatten({k: v for k, v in kwargs.items() if v is not _UNSET})
+            flat = _flatten(_computed_dropped(kwargs))
             _refuse_cycle(definition, flat)
             traits, overrides = _translate(definition, flat)
             token = _entered.set(
@@ -189,7 +237,7 @@ def _declarations(definition, attributes):
             and name not in ("Meta", "Params")
             and not hasattr(Factory, name)
         ):
-            declarations[name] = _Default(definition.name, name)
+            declarations[name] = _Default(definition, name)
     return declarations
 
 

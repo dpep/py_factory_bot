@@ -305,6 +305,46 @@ def test_a_factory_boy_class_may_reenter_with_other_keywords(monkeypatch):
     assert build(post).author.author.author is None
 
 
+COMPUTED = (
+    "factory_bot computes user.first_name, so factory_boy can't read it:"
+    " set first_name on the factory_boy subclass, or move the declaration that reads it"
+    " into the factory_bot factory"
+)
+
+
+@pytest.mark.parametrize(
+    "declaration",
+    [
+        factory.LazyAttribute(lambda o: f"{o.first_name}-x"),
+        factory.SelfAttribute("first_name"),
+        factory.Maybe("first_name", "yes", "no"),
+        factory.LazyAttribute(lambda o: o.first_name.upper()),
+    ],
+)
+def test_a_factory_boy_subclass_reading_a_computed_attribute_is_refused(
+    user, declaration
+):
+    subclass = type("Sub", (as_factory_boy(user),), {"username": declaration})
+    with pytest.raises(FactoryError, match=f"^{COMPUTED}$"):
+        subclass.build()
+
+
+def test_a_stub_s_computed_attribute_is_refused_when_used(user):
+    stub = as_factory_boy(user).stub()
+    assert repr(stub.first_name) == f"<{COMPUTED}>"
+    with pytest.raises(FactoryError, match=COMPUTED):
+        str(stub.first_name)
+
+
+def test_a_deep_key_into_a_plain_attribute_is_refused(user):
+    with pytest.raises(
+        FactoryError,
+        match=r"^first_name__x: first_name is a plain attribute in factory_bot's 'user'"
+        r" factory, not an association, so it takes no deep keys$",
+    ):
+        as_factory_boy(user).build(first_name__x="y")
+
+
 def test_a_plain_attribute_named_like_a_factory_boy_member_works():
     @bot_factory(dict)
     def row():
@@ -524,9 +564,16 @@ def test_reading_a_value_fixture_directly_says_where_the_value_is(wired):
 
 
         def test_read(entry__title):
-            assert HINT in repr(entry__title) and HINT in str(entry__title)
+            assert HINT in repr(entry__title)
             assert copy.deepcopy(entry__title) is not entry__title
-            for use in (lambda: bool(entry__title), lambda: entry__title.upper):
+            assert entry__title != "Entry 1"
+            uses = (
+                lambda: bool(entry__title),
+                lambda: entry__title.upper,
+                lambda: str(entry__title),
+                lambda: f"{entry__title}",
+            )
+            for use in uses:
                 with pytest.raises(FactoryError, match=HINT):
                     use()
 
@@ -640,4 +687,30 @@ def test_a_string_association_to_a_factory_not_defined_yet_is_not_wired(wired):
 
         def test_entry(entry):
             assert entry.blog.name == "Late"
+    """).assert_outcomes(passed=1)
+
+
+def test_a_value_fixture_s_hint_names_the_fixture_prefix(wired):
+    wired("""
+        from pytest_factoryboy import register
+
+        from factory_bot import as_factory_boy, f
+        from factory_bot import factory as bot_factory
+        import models
+
+
+        @bot_factory(models.Entry)
+        def draft():
+            f.title = "Draft"
+
+
+        register(as_factory_boy(draft))
+
+
+        def test_read(entry__title):
+            assert repr(entry__title) == (
+                "<entry__title: as_factory_boy('draft') computes this in factory_bot;"
+                " read entry.title, or parametrize entry__title to set it"
+                ", with entry replaced by the _name given to register(), if any>"
+            )
     """).assert_outcomes(passed=1)
