@@ -351,6 +351,51 @@ def test_helpers_traits_and_callbacks_defined_in_a_body_are_used():
     }
 
 
+def _logged(fn):
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        return fn(*args, **kwargs)
+
+    return wrapper
+
+
+def test_a_callback_under_another_decorator_is_used():
+    @factory(dict)
+    def thing():
+        f.x = 0
+
+        @after_build
+        @_logged
+        def wrapped(obj):
+            obj["x"] += 1
+
+        @after_build
+        @staticmethod
+        def static(obj):
+            obj["x"] += 1
+
+    assert build(thing) == {"x": 2}
+
+
+def test_a_def_reached_through_locals_or_made_global_is_used():
+    @factory(dict)
+    def thing():
+        global _made_global
+
+        def _made_global():
+            return 1
+
+    @factory(dict)
+    def other():
+        def helper():
+            return 1
+
+        f.x = locals()["helper"]
+
+    assert build(thing) == {}
+    assert build(other) == {"x": 1}
+
+
 def test_a_body_that_returns_a_value_is_refused():
     message = (
         r"^Factory 'user': def user returned \{'name': 'Ann'\}: a body returns nothing,"
