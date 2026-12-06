@@ -304,3 +304,193 @@ def test_a_plain_attribute_named_like_a_factory_boy_member_works():
         f.create = "yes"
 
     assert as_factory_boy(row).build(create="no") == {"create": "no"}
+
+
+# register(as_factory_boy(x)) wires like register(XFactory): real pytest-factoryboy, in pytester.
+
+MODELS = """
+from dataclasses import dataclass
+
+import factory
+
+from factory_bot import association, f, sequence
+from factory_bot import factory as bot_factory
+
+
+class Model:
+    saved = False
+
+    def save(self):
+        self.saved = True
+
+
+@dataclass
+class Blog(Model):
+    name: str = ""
+
+
+@dataclass
+class Entry(Model):
+    title: str = ""
+    blog: Blog | None = None
+
+
+@dataclass
+class Comment(Model):
+    body: str = ""
+    entry: Entry | None = None
+
+
+class BlogFactory(factory.Factory):
+    class Meta:
+        model = Blog
+
+    name = "Boy"
+
+
+@bot_factory(Blog)
+def blog():
+    f.name = "Bot"
+
+
+@bot_factory(Entry)
+def entry():
+    f.title = sequence(lambda n: f"Entry {n}")
+    f.blog = association(blog)
+
+
+@bot_factory(Comment)
+def comment():
+    f.body = "Nice"
+    f.entry = association(entry)
+"""
+
+
+@pytest.fixture
+def wired(pytester):
+    pytest.importorskip("pytest_factoryboy")
+    pytester.makepyfile(models=MODELS)
+    pytester.syspathinsert()
+
+    def run(tests):
+        pytester.makepyfile(test_wired=tests)
+        return pytester.runpytest("-p", "no:randomly")
+
+    return run
+
+
+def test_an_association_uses_the_target_s_fixture(wired):
+    wired("""
+        import pytest
+        from pytest_factoryboy import register
+
+        from factory_bot import as_factory_boy
+        import models
+
+        register(as_factory_boy(models.blog))
+        register(as_factory_boy(models.entry))
+
+
+        def test_shared(entry, blog):
+            assert entry.blog is blog and entry.saved
+
+
+        def test_values_come_from_factory_bot(entry):
+            assert entry.title.startswith("Entry ") and entry.blog.name == "Bot"
+
+
+        @pytest.mark.parametrize("entry__title", ["Pinned"])
+        def test_a_value_fixture(entry):
+            assert entry.title == "Pinned"
+
+
+        @pytest.mark.parametrize("blog__name", ["Mine"])
+        def test_a_value_fixture_of_the_target(entry):
+            assert entry.blog.name == "Mine"
+    """).assert_outcomes(passed=4)
+
+
+def test_a_hand_written_target_fixture_is_used(wired):
+    wired("""
+        import pytest
+        from pytest_factoryboy import register
+
+        from factory_bot import as_factory_boy, create
+        import models
+
+        register(as_factory_boy(models.comment))
+
+
+        @pytest.fixture
+        def entry():
+            return create(models.entry, title="Mine")
+
+
+        def test_shared(comment, entry):
+            assert comment.entry is entry
+    """).assert_outcomes(passed=1)
+
+
+def test_an_association_to_a_factory_boy_class_uses_its_fixture(wired):
+    wired("""
+        from pytest_factoryboy import register
+
+        from factory_bot import as_factory_boy, association, f
+        from factory_bot import factory as bot_factory
+        import models
+
+
+        @bot_factory(models.Entry)
+        def boy_entry():
+            f.blog = association(models.BlogFactory)
+
+
+        register(models.BlogFactory)
+        register(as_factory_boy(boy_entry), "entry")
+
+
+        def test_shared(entry, blog):
+            assert entry.blog is blog and blog.name == "Boy"
+    """).assert_outcomes(passed=1)
+
+
+def test_an_unregistered_target_fails_collection_like_pytest_factoryboy(wired):
+    result = wired("""
+        from pytest_factoryboy import register
+
+        from factory_bot import as_factory_boy
+        import models
+
+        register(as_factory_boy(models.entry))
+
+
+        def test_entry(entry):
+            pass
+    """)
+    result.assert_outcomes(errors=1)
+    result.stdout.fnmatch_lines(["*fixture 'blog' not found*"])
+
+
+def test_a_trait_s_association_is_not_wired(wired):
+    # factory_boy's Trait contents aren't declarations, so pytest-factoryboy doesn't wire them.
+    wired("""
+        from pytest_factoryboy import register
+
+        from factory_bot import as_factory_boy, association, f, trait
+        from factory_bot import factory as bot_factory
+        import models
+
+
+        @bot_factory(models.Entry)
+        def draft():
+            @trait
+            def posted():
+                f.blog = association(models.blog)
+
+
+        register(as_factory_boy(draft), "entry")
+
+
+        def test_entry(entry):
+            assert entry.blog is None
+    """).assert_outcomes(passed=1)

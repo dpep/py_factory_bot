@@ -4,7 +4,7 @@ import weakref
 from contextvars import ContextVar
 
 from factory.base import Factory
-from factory.declarations import BaseDeclaration
+from factory.declarations import BaseDeclaration, SubFactory
 
 from ._core import (
     FactoryError,
@@ -54,8 +54,54 @@ class _Context:
         self.overrides = overrides
 
 
+class _Default(BaseDeclaration):
+    """A plain attribute, declared so pytest-factoryboy makes its `<model>__<name>` fixture.
+
+    It evaluates to _UNSET, which the class drops: factory_bot computes the value.
+    """
+
+    def __init__(self, factory, name):
+        super().__init__()
+        self.shown = f"{factory}.{name}"
+
+    def evaluate(self, instance, step, extra):
+        return _UNSET
+
+    def __repr__(self):
+        return f"<factory_bot computes {self.shown}>"
+
+
+_UNSET = object()
+
+
 class _Deep(BaseDeclaration):
-    """Declares an association to factory_boy, which hands over its deep keys only for declared names."""
+    """A trait's association: declared so factory_boy hands it its deep keys, and not wired."""
+
+    def evaluate(self, instance, step, extra):
+        return _Context(extra)
+
+
+class _Wired(SubFactory):
+    """An association: pytest-factoryboy wires `<model>__<name>` to the target model's fixture.
+
+    get_factory() is a declaration-less stand-in with the target's model, so the wiring needs
+    only the target's object fixture, never its value fixtures. Evaluating it hands the deep
+    keys on, as factory_boy writes them; factory_bot makes the object.
+    """
+
+    def __init__(self, association):
+        super().__init__(Factory)
+        self.association = association
+
+    def get_factory(self):
+        target = self.association.factory
+        model = (
+            _lookup(target).resolved_model()
+            if isinstance(target, str)
+            else target._meta.model
+        )
+        meta = type("Meta", (), {"model": model})
+        return type(f"{model.__name__}StandIn", (Factory,), {"Meta": meta})
 
     def evaluate(self, instance, step, extra):
         return _Context(extra)
@@ -66,7 +112,7 @@ def _make_class(definition):
     attributes = _attributes(definition)
     associations = [n for n, v in attributes.items() if isinstance(v, _Association)]
     # Each association is declared on the class under its own name, so factory_boy hands it
-    # its deep keys; renaming it would lose them.
+    # its deep keys and pytest-factoryboy wires it; renaming it would lose both.
     for name in associations:
         if name in ("Meta", "Params") or hasattr(Factory, name):
             raise FactoryError(
@@ -88,7 +134,7 @@ def _make_class(definition):
             # factory.build(dict, FACTORY_CLASS=...) swaps the model to ask for attributes.
             if model_class is dict and model is not dict:
                 strategy = "attributes_for"
-            flat = _flatten(kwargs)
+            flat = _flatten({k: v for k, v in kwargs.items() if v is not _UNSET})
             _refuse_cycle(definition, flat)
             traits, overrides = _translate(definition, flat)
             token = _entered.set(
@@ -111,9 +157,31 @@ def _make_class(definition):
             "Meta": type("Meta", (), {"model": model}),
             "_build": delegate("build"),
             "_create": delegate("create"),
-            **{n: _Deep() for n in associations},
+            **_declarations(definition, attributes),
         },
     )
+
+
+def _declarations(definition, attributes):
+    """What pytest-factoryboy reads: the factory's own attributes, as factory_boy declares them.
+
+    A trait's attributes stay off it, like a factory_boy Trait's, except an association, which
+    factory_boy must still hand its deep keys.
+    """
+    own = {n: _unwrap(v) for d in definition.lineage() for n, v in d.attributes.items()}
+    declarations = {}
+    for name, value in attributes.items():
+        if isinstance(own.get(name), _Association):
+            declarations[name] = _Wired(own[name])
+        elif isinstance(value, _Association):
+            declarations[name] = _Deep()
+        elif (
+            name in own
+            and name not in ("Meta", "Params")
+            and not hasattr(Factory, name)
+        ):
+            declarations[name] = _Default(definition.name, name)
+    return declarations
 
 
 def _attributes(definition):
