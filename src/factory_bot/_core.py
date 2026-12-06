@@ -447,6 +447,7 @@ class _Definition:
                 kind: [cb for layer in layers for cb in layer.callbacks[kind]]
                 for kind in self.callbacks
             },
+            modules={layer.body.__module__ for layer in layers},
         )
 
 
@@ -468,6 +469,8 @@ class _Plan:
     model: Callable[..., Any]
     # By kind, in layer order.
     callbacks: dict[str, list[Callable[..., Any]]]
+    # Where the factory's and its traits' bodies live: the code its users wrote.
+    modules: set[str]
 
 
 def _register(definition):
@@ -630,6 +633,12 @@ class _Evaluator:
                 f" Return a list instead, or wrap it in a lambda to store the generator.{_where(fn)}"
             )
         positional, keyword, defaulted = _dependencies(fn, len(leading))
+        # A library's defaults, like a Faker method's, are its own business.
+        if (
+            defaulted
+            and getattr(inspect.unwrap(fn), "__module__", None) not in self.plan.modules
+        ):
+            defaulted = ()
         for dep in defaulted:
             if dep in self.plan.definitions:
                 raise self.error(
@@ -1250,7 +1259,7 @@ _dependency_cache: weakref.WeakKeyDictionary[Any, dict[int, Any]] = (
 def _dependencies(fn, skip):
     """Names of fn's parameters: (required positional-only, the other required, those with a default).
 
-    The defaulted ones are a def's or lambda's own: a library function's, like a Faker method's, aren't read.
+    The defaulted ones are read only for a def or lambda.
     """
     try:
         by_skip = _dependency_cache.setdefault(fn, {})

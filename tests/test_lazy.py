@@ -3,6 +3,7 @@ import functools
 import itertools
 import re
 import sys
+import uuid
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -420,3 +421,22 @@ def test_a_default_on_a_parameter_named_after_an_attribute_is_an_error():
         r" from the attribute\. Drop the default: lambda first_name: \.\.\. \(test_lazy\.py:\d+\)",
         str(excinfo.value),
     )
+
+
+@pytest.mark.parametrize(
+    ("name", "fn"),
+    [
+        ("start_date", lambda: fake.past_date),
+        ("domain", lambda: fake.email),
+        ("domain", lambda: fake.unique.email),
+        ("node", lambda: uuid.uuid1),
+    ],
+    ids=["faker", "faker-wrapped", "faker-unique", "stdlib"],
+)
+def test_a_library_functions_defaults_are_its_own(name, fn):
+    @factory(dict)
+    def thing():
+        setattr(f, name, None)
+        f.value = fn()
+
+    assert build(thing)["value"] is not None
