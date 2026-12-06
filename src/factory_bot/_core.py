@@ -43,6 +43,10 @@ _stack: ContextVar[tuple["_Definition", ...]] = ContextVar(
 _building: ContextVar[tuple["_Evaluator", ...]] = ContextVar(
     "factory_bot_building", default=()
 )
+# (definition, object) for each as_factory_boy() build while the pytest plugin sets up a fixture.
+_fixture_builds: ContextVar[list[tuple["_Definition", object]] | None] = ContextVar(
+    "factory_bot_fixture_builds", default=None
+)
 _logger = logging.getLogger("factory_bot")
 
 
@@ -804,8 +808,11 @@ def _run(strategy, factory, traits, overrides, via=None, declarations=None):
     token = _building.set((*building, evaluator))
     try:
         obj = _construct(strategy, plan, evaluator)
-    except FactoryError as e:
-        e.factory = e.factory or plan.factory  # the innermost frame wins
+    except BaseException as e:
+        if log is not None:
+            del log[slot:]  # a failed build logs nothing, nor do the builds under it
+        if isinstance(e, FactoryError):
+            e.factory = e.factory or plan.factory  # the innermost frame wins
         raise
     finally:
         _building.reset(token)

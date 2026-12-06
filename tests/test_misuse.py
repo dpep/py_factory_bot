@@ -26,7 +26,8 @@ from factory_bot import (
     ("model", "fix"),
     [
         ("events.EventInterest", "from events.models import EventInterest, then "),
-        ("EventInterest", "import EventInterest, then "),
+        ("myapp.models.EventInterest", "from myapp.models import EventInterest, then "),
+        ("EventInterest", "import the EventInterest class and pass it: "),
     ],
 )
 def test_a_string_model_says_to_import_the_class(model, fix, monkeypatch):

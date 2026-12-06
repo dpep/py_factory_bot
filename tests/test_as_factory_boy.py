@@ -343,8 +343,7 @@ def test_a_string_association_to_a_factory_not_defined_yet_is_an_error():
     with pytest.raises(
         FactoryError,
         match=r"^as_factory_boy\('post'\): author = association\('writer'\) names a factory"
-        r" not defined yet\. Define or import 'writer' before as_factory_boy\('post'\),"
-        r" so it can be wired\.$",
+        r" not defined yet\. Define or import 'writer' before as_factory_boy\('post'\)\.$",
     ):
         as_factory_boy(post)
 
@@ -493,6 +492,45 @@ def test_a_plain_attribute_gets_no_value_fixture(wired):
     """)
     result.assert_outcomes(errors=1)
     result.stdout.fnmatch_lines(["*function uses no argument 'entry__title'*"])
+
+
+def test_a_parametrized_value_the_fixture_never_reads_is_an_error(wired):
+    result = wired("""
+        import pytest
+        from pytest_factoryboy import register
+
+        from factory_bot import as_factory_boy, create
+        import models
+
+        register(as_factory_boy(models.blog))
+        register(as_factory_boy(models.entry))
+
+
+        @pytest.mark.parametrize("blog__name", ["Bea"])
+        def test_named(entry, blog__name):
+            pass
+
+
+        @pytest.fixture
+        def comment(comment__body):
+            return create(models.comment, body=comment__body)
+
+
+        @pytest.mark.parametrize("comment__body", ["Read"])
+        def test_read_by_a_hand_written_fixture(comment, comment__body):
+            assert comment.body == "Read"
+    """)
+    result.assert_outcomes(passed=1, errors=1)
+    error = (
+        "*@pytest.mark.parametrize('blog__name', ...) in test_named[[]Bea[]] sets nothing:"
+        " the blog fixture builds with as_factory_boy('blog'), which never reads blog__name,"
+        " so blog gets its default name. Pass the value where the object is built:"
+        " create('blog', name='Bea'), or association('blog', name='Bea') in another"
+        " factory's call. Or hand-write the fixture:"
+        " @pytest.fixture def blog(blog__name): return create('blog', name=blog__name)."
+        " See docs/migrating-from-factory-boy.md#register-with-as_factory_boy"
+    )
+    result.stdout.fnmatch_lines([error])
 
 
 def test_a_hand_written_target_fixture_is_used(wired):

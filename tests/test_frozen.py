@@ -4,6 +4,7 @@ import datetime as dt
 import linecache
 import random
 import secrets
+import sys
 import time
 import types
 import uuid
@@ -15,7 +16,15 @@ import pytest
 from factory_bot import FactoryWarning, build, f, factory, trait
 
 NOW = datetime(2024, 1, 1)
-timezone = types.SimpleNamespace(now=datetime.now)  # Django's django.utils.timezone
+
+
+def module(name, **attributes):
+    m = types.ModuleType(name)
+    m.__dict__.update(attributes)
+    return m
+
+
+timezone = module("django.utils.timezone", now=lambda: NOW)
 
 
 def test_a_clock_call_in_a_body_warns_with_the_fix():
@@ -50,11 +59,13 @@ def test_a_call_with_arguments_is_wrapped_in_a_lambda():
     )
 
 
-def define(call):
+def define(call, **names):
     """Define factory 'thing' whose body is f.x = call, compiled with no source file."""
     namespace = {"f": f, "dt": dt, "UTC": UTC, "date": date, "datetime": datetime}
     namespace |= {"random": random, "secrets": secrets, "time": time}
     namespace |= {"timezone": timezone, "uuid": uuid, "uuid4": uuid4}
+    namespace |= {"rnd": random, "when": datetime, "randint": random.randint}
+    namespace |= names
     code = compile(f"def thing():\n    f.x = {call}\n", "<string>", "exec")
     exec(code, namespace)  # noqa: S102
     return factory(dict)(namespace["thing"])
@@ -73,9 +84,13 @@ def define(call):
         "uuid4()",
         "random.randint(1, 10)",
         "secrets.choice('abc')",
+        "rnd.randint(1, 9)",
+        "when.now()",
+        "randint(1, 9)",
     ],
 )
-def test_known_clock_and_random_calls_warn(call):
+def test_known_clock_and_random_calls_warn(call, monkeypatch):
+    monkeypatch.setitem(sys.modules, "django.utils.timezone", timezone)
     with pytest.warns(FactoryWarning, match=r"^Factory 'thing': f\.x = "):
         define(call)
 
@@ -100,6 +115,33 @@ def test_without_source_the_message_shows_the_call_by_name():
 
 
 @pytest.mark.filterwarnings("error")
+@pytest.mark.parametrize("call", ["dict(**{'plan': 'free'})", "max(*[1, 2], key=abs)"])
+def test_a_star_call_defines_quietly(call):
+    assert define(call)
+
+
+def api_key():
+    return "sk-test"
+
+
+api_key.__module__ = "myapp.secrets"
+
+
+@pytest.mark.filterwarnings("error")
+@pytest.mark.parametrize(
+    ("call", "names"),
+    [
+        ("api_key()", {"api_key": api_key}),
+        ("random.pick()", {"random": module("myapp.random", pick=api_key)}),
+        ("time.time()", {"time": module("myapp.time", time=api_key)}),
+        ("timezone.now()", {}),  # Django isn't loaded, so this isn't its timezone
+    ],
+)
+def test_a_lookalike_of_a_clock_or_random_call_passes_quietly(call, names):
+    assert define(call, **names)
+
+
+@pytest.mark.filterwarnings("error")
 def test_values_that_are_not_frozen_calls_pass_quietly():
     clock = types.SimpleNamespace(now=datetime.now)
 
@@ -108,7 +150,7 @@ def test_values_that_are_not_frozen_calls_pass_quietly():
         f.created = NOW
         f.fixed = datetime(2024, 1, 1)
         f.later = lambda: datetime.now()
-        f.other = clock.now()  # not a known owner
+        f.other = clock.now()
         f.day = datetime.now().isoformat()  # only direct stores are checked
         f.stamp = datetime.now
 
@@ -116,5 +158,10 @@ def test_values_that_are_not_frozen_calls_pass_quietly():
             return uuid4()
 
         f.id = stamp_id
+
+    @factory(dict)
+    def shadowed():
+        datetime = clock
+        f.at = datetime.now()  # a local, not the datetime class
 
     assert build(event)["created"] == NOW

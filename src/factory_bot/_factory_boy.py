@@ -12,6 +12,7 @@ from ._core import (
     _Association,
     _building,
     _Definition,
+    _fixture_builds,
     _lookup,
     _registry,
     _run,
@@ -117,9 +118,12 @@ def _make_class(definition):
                 (*_entered.get(), (definition, flat, len(_building.get())))
             )
             try:
-                return _run(strategy, definition.name, traits, overrides)
+                built = _run(strategy, definition.name, traits, overrides)
             finally:
                 _entered.reset(token)
+            if (fixture_builds := _fixture_builds.get()) is not None:
+                fixture_builds.append((definition, built))
+            return built
 
         return classmethod(run)
 
@@ -170,7 +174,7 @@ def _wired_model(definition, name, association):
             raise FactoryError(
                 f"as_factory_boy({definition.name!r}): {name} = association({target!r}) names"
                 f" a factory not defined yet. Define or import {target!r} before"
-                f" as_factory_boy({definition.name!r}), so it can be wired."
+                f" as_factory_boy({definition.name!r})."
             )
         model = _registry[target].resolved_model()
         if target != _fixture_name(model):

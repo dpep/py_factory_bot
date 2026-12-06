@@ -1,12 +1,17 @@
 """The definition DSL: `f`, `@factory` and `@trait` act on the body executing right now."""
 
+import datetime
 import dis
 import inspect
 import linecache
 import os
+import random
 import reprlib
+import secrets
 import sys
+import time
 import types
+import uuid
 import warnings
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, TypeVar, overload
@@ -102,9 +107,9 @@ def _define(body, model, parent):
 
 
 def _string_model_hint(model):
-    """Say how to import the class a Django-style "app_label.Model" string names."""
-    app_label, _, class_name = model.rpartition(".")
-    module = f"{app_label}.models" if app_label else None
+    """Say how to import the class a string names: a module path, or Django's "app_label.Model"."""
+    path, _, class_name = model.rpartition(".")
+    module = path if "." in path else f"{path}.models" if path else None
     # Never import Django just to word an error.
     django_apps = sys.modules.get("django.apps")
     if django_apps and django_apps.apps.ready:
@@ -114,11 +119,12 @@ def _string_model_hint(model):
             pass
         else:
             module, class_name = cls.__module__, cls.__name__
-    where = f"from {module} import {class_name}" if module else f"import {class_name}"
-    return (
-        "factory_bot takes the model class, not a string:"
-        f" {where}, then @factory({class_name})"
+    where = (
+        f"from {module} import {class_name}, then"
+        if module
+        else f"import the {class_name} class and pass it:"
     )
+    return f"factory_bot takes the model class, not a string: {where} @factory({class_name})"
 
 
 def trait(body: Body) -> Body:
@@ -283,19 +289,33 @@ def _check_nothing_dead(definition, body, instructions):
         )
 
 
-# Calls whose result goes stale when a body makes it once: name -> the owners it's read from,
-# so a model's own .today() stays quiet. A bare from-import's owner is its function's module.
-_FROZEN = {
-    "now": {"datetime", "timezone"},  # timezone: Django's django.utils.timezone
-    "utcnow": {"datetime"},
-    "today": {"datetime", "date"},
-    "time": {"time"},
-    "time_ns": {"time"},
-    "monotonic": {"time"},
-    "uuid1": {"uuid"},
-    "uuid4": {"uuid"},
-}
-_RANDOM = {"random", "secrets"}  # any lowercase function: randint, choice, token_hex...
+def _is_frozen(fn):
+    """Is fn a clock or random function, whose result goes stale when a body calls it once?"""
+    known = [
+        inspect.getattr_static(datetime.datetime, "now"),
+        inspect.getattr_static(datetime.datetime, "utcnow"),
+        inspect.getattr_static(datetime.date, "today"),
+        time.time,
+        time.time_ns,
+        time.monotonic,
+        uuid.uuid1,
+        uuid.uuid4,
+        *(getattr(m, name) for m in (random, secrets) for name in m.__all__),
+    ]
+    if timezone := sys.modules.get("django.utils.timezone"):
+        known.append(timezone.now)
+    return not isinstance(fn, type) and any(fn is k for k in known)
+
+
+def _resolve(chain, globals_):
+    """The object a global name and its attribute reads name, read without running any code;
+    None when an object along the way is neither a module nor a class."""
+    obj = globals_.get(chain[0])
+    for name in chain[1:]:
+        if not isinstance(obj, types.ModuleType | type):
+            return None
+        obj = inspect.getattr_static(obj, name, None)
+    return obj
 
 
 def _warn_frozen_calls(body, instructions):
@@ -342,6 +362,9 @@ def _callee(instructions, call_index, globals_):
     a load followed by attribute reads: dt.datetime.now is ("dt", "datetime", "now").
     """
     call = instructions[call_index]
+    # f(*a, **k) has no argument count to walk back over; from 3.14 no arg at all.
+    if call.opname == "CALL_FUNCTION_EX":
+        return None
     values = call.arg + (
         call.opname == "CALL_KW"
     )  # CALL_KW also pops the keyword names
@@ -361,7 +384,7 @@ def _callee(instructions, call_index, globals_):
     ):  # a method load: back to its object
         i -= 1
     base = instructions[i]
-    if not base.opname.startswith("LOAD") or not isinstance(base.argval, str):
+    if base.opname != "LOAD_GLOBAL":  # a local or closure can't be resolved here
         return None
     chain = [base.argval]
     for op in instructions[i + 1 : call_index]:
@@ -369,13 +392,7 @@ def _callee(instructions, call_index, globals_):
             chain.append(op.argval)
         elif op.opname not in _CALL_NOISE:
             break
-    if len(chain) > 1:
-        owner = chain[-2]
-    else:
-        module = getattr(globals_.get(base.argval), "__module__", None) or ""
-        owner = module.rpartition(".")[2]
-    name = chain[-1]
-    if owner in _FROZEN.get(name, ()) or (owner in _RANDOM and name.islower()):
+    if _is_frozen(_resolve(chain, globals_)):
         return chain, call.arg
     return None
 
