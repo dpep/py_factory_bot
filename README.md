@@ -4,7 +4,7 @@ Generate realistic test data with ease.
 
 **Writing tests with factory_bot, or a coding agent doing it for you? Start with the [cheat sheet](https://github.com/dpep/py_factory_bot/blob/main/docs/cheatsheet.md):** the whole API on one page, with links to the details.
 
-Describe your test data once, and every test can ask for it: `build(user)`, `create(user, "admin", first_name="Jane")`, `build_list(post, 3)`. Each test spells out only the fields it cares about, and the factory fills in the rest, with believable fake values from [Faker](https://faker.readthedocs.io) when you ask for them. It works with anything that takes keyword arguments: plain classes, dataclasses, dicts, Django and SQLAlchemy models. Under pytest, every test gets the same fake data whether it runs alone, in the suite, or in a different order. Sequence numbers are the exception: they keep counting across tests.
+Describe your test data once, and each test asks only for the fields it cares about: `build(user)`, `create(user, "admin", first_name="Jane")`, `build_list(post, 3)`. The factory fills in the rest, with fake values from [Faker](https://faker.readthedocs.io) where you want them. It works with anything that takes keyword arguments: classes, dataclasses, dicts, Django and SQLAlchemy models. Under pytest, a test gets the same fake data alone, in the suite, or in any order.
 
 Early development: the API is still settling.
 
@@ -55,7 +55,7 @@ create(user, "admin", first_name="Jane")
 # User(first_name='Jane', last_name='Turner', email='Jane.Turner@example.com', username='user2', admin=True)
 ```
 
-A factory is a plain function that assigns attributes to `f`: no classes, no `Meta`. A function value, like `email`'s lambda, is called on every build, with its parameters filled from the attributes of the same name. So overrides like `first_name="Jane"` win, and `email` follows along. Later traits win over earlier ones, and overrides beat them all.
+A factory is a plain function that assigns attributes to `f`. A function value, like `email`'s lambda, is called on every build, with its parameters filled from the attributes of the same name, so `email` follows the `first_name="Jane"` override. Overrides beat traits, and later traits beat earlier ones.
 
 `@factory` returns the factory, so `build(user)` is typed as a `User`. Its name works too: `build("user")`.
 
@@ -81,14 +81,12 @@ assert build(book) == {"title": "Dune", "author": {"name": "Frank"}}
 assert build(book, author_id=7) == {"title": "Dune", "author_id": 7}
 ```
 
-An association follows the parent: `build` builds it, and `create` creates it first, so it's saved before the row that points at it. Pass your own with `author=`, or `author_id=` to skip making one.
+An association follows the parent: `build` builds it, and `create` creates it first. Pass your own with `author=`, or `author_id=` to skip making one.
 
 
 ## Saving
 
-`create` builds, then calls `obj.save()`. A Django model needs nothing more.
-
-For SQLAlchemy, hand `persist_with` the test's session. Each created object is added and flushed, so ids and foreign keys are set, but nothing is committed:
+`create` builds, then calls `obj.save()`, so a Django model needs nothing more. For SQLAlchemy, hand `persist_with` the test's session; each created object is added and flushed, never committed:
 
 <!-- doctest: sqlalchemy-conftest -->
 ```python
@@ -110,31 +108,19 @@ def session():
         yield session
 ```
 
-For anything else, `persist_with(fn)` saves with your function. The [guide](https://github.com/dpep/py_factory_bot/blob/main/docs/guide.md#sqlalchemy-fixtures) has a fixture that rolls back an outer transaction instead.
+For anything else, `persist_with(fn)` saves with your function. See [Saving](https://github.com/dpep/py_factory_bot/blob/main/docs/guide.md#saving) for the rest, and [SQLAlchemy fixtures](https://github.com/dpep/py_factory_bot/blob/main/docs/guide.md#sqlalchemy-fixtures) for a fixture that rolls back.
 
 
-## The same data alone or in the suite
+## Reproducible data
 
-The pytest plugin is on as soon as factory_bot is installed. It reseeds `fake` for every test and every fixture from the run's seed and the test's or fixture's id. So a test that fails in the suite fails with the same names and emails when you run it alone, in another order, or under pytest-xdist. The seed is in the header:
-
-```
-factory_bot: seed=0, reset_sequences=off
-```
-
-With [pytest-randomly](https://github.com/pytest-dev/pytest-randomly), its seed drives this one: each run gets new data, and `--randomly-seed=N` replays a run's. Sequences keep counting across tests; [test isolation](https://github.com/dpep/py_factory_bot/blob/main/docs/guide.md#test-isolation) shows how to restart them. To turn the plugin off, run `pytest -p no:factory_bot`. Fake data then changes from run to run, and a `persist_with` set in a fixture outlives the fixture.
+The pytest plugin is on once factory_bot is installed. It reseeds `fake` for every test and fixture, so a test that fails in the suite fails with the same data alone, in another order, or under pytest-xdist. The seed is in the header (`factory_bot: seed=0, reset_sequences=off`), and follows [pytest-randomly](https://github.com/pytest-dev/pytest-randomly)'s `--randomly-seed`. Sequences keep counting across tests. Details: [Test isolation](https://github.com/dpep/py_factory_bot/blob/main/docs/guide.md#test-isolation).
 
 
 ## Learn more
 
-The [guide](https://github.com/dpep/py_factory_bot/blob/main/docs/guide.md) has the rest:
-
-- [The value rule](https://github.com/dpep/py_factory_bot/blob/main/docs/guide.md#the-value-rule), [sequences, traits, transients and callbacks](https://github.com/dpep/py_factory_bot/blob/main/docs/guide.md#declaring-attributes), [child factories](https://github.com/dpep/py_factory_bot/blob/main/docs/guide.md#child-factories)
-- [Associations](https://github.com/dpep/py_factory_bot/blob/main/docs/guide.md#associations), [has-many](https://github.com/dpep/py_factory_bot/blob/main/docs/guide.md#has-many) and [strategies](https://github.com/dpep/py_factory_bot/blob/main/docs/guide.md#strategies)
-- [Faker](https://github.com/dpep/py_factory_bot/blob/main/docs/guide.md#faker), [gotchas](https://github.com/dpep/py_factory_bot/blob/main/docs/guide.md#gotchas) and [type checkers](https://github.com/dpep/py_factory_bot/blob/main/docs/guide.md#type-checkers)
-- [Organizing factories](https://github.com/dpep/py_factory_bot/blob/main/docs/guide.md#organizing-factories) and [test isolation](https://github.com/dpep/py_factory_bot/blob/main/docs/guide.md#test-isolation)
-- Recipes for [Django](https://github.com/dpep/py_factory_bot/blob/main/docs/guide.md#django-many-to-many), [SQLAlchemy](https://github.com/dpep/py_factory_bot/blob/main/docs/guide.md#sqlalchemy-fixtures) and [checking every factory](https://github.com/dpep/py_factory_bot/blob/main/docs/guide.md#checking-every-factory)
-- [Error messages](https://github.com/dpep/py_factory_bot/blob/main/docs/guide.md#error-messages)
-- Coming from factory_boy? [Migrating from factory_boy](https://github.com/dpep/py_factory_bot/blob/main/docs/migrating-from-factory-boy.md)
+- [Cheat sheet](https://github.com/dpep/py_factory_bot/blob/main/docs/cheatsheet.md): the whole API on one page.
+- [Guide](https://github.com/dpep/py_factory_bot/blob/main/docs/guide.md): the manual, with recipes for Django, SQLAlchemy and checking every factory.
+- [Migrating from factory_boy](https://github.com/dpep/py_factory_bot/blob/main/docs/migrating-from-factory-boy.md): a concept map, and how to move one factory at a time.
 
 Inspired by thoughtbot's [factory_bot](https://github.com/thoughtbot/factory_bot) for Ruby.
 
