@@ -447,39 +447,31 @@ assert build(AuthorFactory, name="Bea").name == "Bea"
 assert build(paperback, author_id=7).author is None
 ```
 
-A factory_boy parent reaches a moved factory through a shim. `SubFactory(shim)` follows the strategy, and `author__name=` passes through.
+A factory_boy parent reaches a moved factory through `as_factory_boy()`: a factory_boy class, `BookFactory` for `book`, with `Book` as its model and the same class on every call. Its `build` and `create` run factory_bot's, to match the parent, so `create` saves through `persist_with`. It reads keywords the way factory_boy writes them: `book__author__name=` becomes `author=association(author, name=...)`, at any depth, and a trait name with `True` turns that trait on, `False` leaves it off. `build_batch` and `create_batch` work, and `factory.build(dict, FACTORY_CLASS=...)` gives `attributes_for`.
 
-<!-- skip-doctest -->
 ```python
-import factory
-
-from factory_bot import build, create
+from factory_bot import as_factory_boy
 
 
-def shim(bot_factory, *traits):
-    """A factory_boy factory that delegates to a factory_bot one, keeping the strategy."""
-
-    class Shim(factory.Factory):
-        class Meta:
-            model = object  # unused: _build and _create don't call it
-
-        @classmethod
-        def _build(cls, model_class, *args, **kwargs):
-            return build(bot_factory, *traits, **kwargs)
-
-        @classmethod
-        def _create(cls, model_class, *args, **kwargs):
-            return create(bot_factory, *traits, **kwargs)
-
-    return Shim
+@dataclass
+class Review(Model):
+    book: Book
+    stars: int = 5
 
 
-class BookFactory(factory.django.DjangoModelFactory):
+class ReviewFactory(factory_boy.Factory):
     class Meta:
-        model = Book
+        model = Review
 
-    author = factory.SubFactory(shim(author))
+    book = factory_boy.SubFactory(as_factory_boy("book"))
+
+
+review = ReviewFactory.build(book__author__name="Bea")
+assert review.book.author.name == "Bea" and review.book.id is None
+assert ReviewFactory.create().book.id  # created, and saved, by factory_bot
 ```
+
+pytest-factoryboy's `register()` takes it: `register(as_factory_boy(book))` gives the `book` and `book_factory` fixtures, which a registered parent's `SubFactory` uses.
 
 The two libraries seed separately: the factory_bot plugin doesn't reseed factory_boy's Faker, and `reseed_random` doesn't reach `fake`. Whatever seeds factory_boy today keeps doing so until its last factory goes.
 

@@ -41,6 +41,7 @@ dev = [
   "django",
   "sqlalchemy >= 2.1.5",
   "factory_boy",
+  "pytest-factoryboy",  # test_as_factory_boy checks register() names its fixtures; it skips without it
 ]
 
 [tool.hatch.version]
