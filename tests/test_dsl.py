@@ -3,7 +3,7 @@ import threading
 
 import pytest
 
-from factory_bot import FactoryError, _core, build, f, factory, trait
+from factory_bot import FactoryError, _core, after_build, build, f, factory, trait
 
 
 def test_f_outside_a_body_says_where_it_works():
@@ -254,3 +254,97 @@ def test_threads_defining_factories_at_once_do_not_cross_talk():
     for thread in threads:
         thread.join()
     assert [set(build(f"t{i}").values()) for i in range(4)] == [{0}, {1}, {2}, {3}]
+
+
+def test_factory_boy_class_meta_in_a_body_is_refused():
+    message = (
+        r"^Factory 'user': class Meta \(test_dsl\.py:\d+\) does nothing inside def user:"
+        r" name the model in @factory\(Model\), and save with persist_with\(\.\.\.\)$"
+    )
+    with pytest.raises(FactoryError, match=message):
+
+        @factory(dict)
+        def user():
+            class Meta:
+                model = dict
+
+
+def test_factory_boy_class_params_in_a_trait_is_refused():
+    message = (
+        r"^Factory 'user': class Params \(test_dsl\.py:\d+\) does nothing inside def admin:"
+        r" declare a transient with f\.name = transient\(default\), and a trait with @trait$"
+    )
+    with pytest.raises(FactoryError, match=message):
+
+        @factory(dict)
+        def user():
+            @trait
+            def admin():
+                class Params:
+                    shout = False
+
+
+def test_a_create_classmethod_in_a_body_is_refused():
+    message = (
+        r"^Factory 'user': def _create \(test_dsl\.py:\d+\) does nothing inside def user:"
+        r" save with persist_with\(\.\.\.\)$"
+    )
+    with pytest.raises(FactoryError, match=message):
+
+        @factory(dict)
+        def user():
+            @classmethod
+            def _create(cls, model_class, *args, **kwargs):
+                pass
+
+
+def test_an_undecorated_hook_in_a_body_is_refused():
+    message = (
+        r"^Factory 'user': def password \(test_dsl\.py:\d+\) is never used inside def user:"
+        r" decorate it with @after_build or @after_create \(or @trait\),"
+        r" or use it, as in f\.password = password$"
+    )
+    with pytest.raises(FactoryError, match=message):
+
+        @factory(dict)
+        def user():
+            f.name = "Ann"
+
+            def password(obj, create, extracted):
+                obj["password"] = "secret"
+
+
+def test_helpers_traits_and_callbacks_defined_in_a_body_are_used():
+    @factory(dict)
+    def user():
+        def shout(text):
+            return text.upper()
+
+        def initial():
+            return "a"
+
+        def suffix():
+            return "!"
+
+        def loud(text):
+            return text + suffix()
+
+        f.name = lambda: shout(initial())
+        f.greeting = lambda name: loud(name)
+        f.kind = initial
+
+        @trait
+        def admin():
+            f.admin = True
+
+        @after_build
+        def tag(obj):
+            obj["tagged"] = True
+
+    assert build(user, "admin") == {
+        "name": "A",
+        "greeting": "A!",
+        "kind": "a",
+        "admin": True,
+        "tagged": True,
+    }
