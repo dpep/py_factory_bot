@@ -115,6 +115,13 @@ def test_deep_keys_become_associations(comment_factory):
     assert (made.post.author.first_name, made.post.author.last_name) == ("Bea", "Lee")
 
 
+def test_an_association_passed_through_a_factory_boy_parent_is_used(
+    comment_factory, user
+):
+    made = comment_factory.build(post__author=association(user, first_name="Bea"))
+    assert made.post.author.first_name == "Bea"
+
+
 def test_deep_keys_nest_and_name_traits(post):
     @bot_factory(Comment)
     def comment():
