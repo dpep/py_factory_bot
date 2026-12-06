@@ -81,6 +81,11 @@ def test_a_redefined_factory_gets_a_new_class(post):
         f.title = "Again"
 
     assert as_factory_boy(post) is not old
+    with pytest.raises(
+        FactoryError,
+        match=r"PostFactory was made for an earlier 'post'.*as_factory_boy\('post'\)",
+    ):
+        old.build()
 
 
 def test_build_and_create_follow_the_parent(comment_factory):

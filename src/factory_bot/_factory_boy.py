@@ -5,7 +5,15 @@ import weakref
 from factory.base import Factory
 from factory.declarations import BaseDeclaration
 
-from ._core import FactoryError, _Association, _Definition, _lookup, _run, _unwrap
+from ._core import (
+    FactoryError,
+    _Association,
+    _Definition,
+    _lookup,
+    _registry,
+    _run,
+    _unwrap,
+)
 
 _classes: weakref.WeakKeyDictionary[_Definition, type] = weakref.WeakKeyDictionary()
 
@@ -46,6 +54,13 @@ def _make_class(definition):
 
     def delegate(default):
         def run(cls, model_class, *args, **kwargs):
+            # Its Meta.model and declarations came from this definition, so it can't follow a new one.
+            if _registry.get(definition.name) is not definition:
+                raise FactoryError(
+                    f"{cls.__name__} was made for an earlier {definition.name!r},"
+                    " since redefined or removed by clear_factories()."
+                    f" Use as_factory_boy({definition.name!r}) for the current one."
+                )
             strategy = default
             # factory.build(dict, FACTORY_CLASS=...) swaps the model to ask for attributes.
             if model_class is dict and model is not dict:
