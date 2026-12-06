@@ -236,3 +236,23 @@ def test_a_trait_flag_that_is_also_an_attribute_sets_it(flag):
     made = as_factory_boy(user).build(admin=flag)
     assert (made.admin, made.last_name == "Root") == (flag, flag)
     assert as_factory_boy(post).build(author__admin=flag).author.admin is flag
+
+
+@pytest.mark.parametrize("name", ["build", "_meta", "Params"])
+def test_an_association_named_like_a_factory_boy_member_is_refused(user, name):
+    @bot_factory(Post)
+    def post():
+        setattr(f, name, association(user))
+
+    with pytest.raises(
+        FactoryError, match=f"association '{name}'.*factory_boy's Factory class"
+    ):
+        as_factory_boy(post)
+
+
+def test_a_plain_attribute_named_like_a_factory_boy_member_works():
+    @bot_factory(dict)
+    def row():
+        f.create = "yes"
+
+    assert as_factory_boy(row).build(create="no") == {"create": "no"}

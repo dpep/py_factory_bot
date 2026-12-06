@@ -5,7 +5,7 @@ import weakref
 from factory.base import Factory
 from factory.declarations import BaseDeclaration
 
-from ._core import _Association, _Definition, _lookup, _run, _unwrap
+from ._core import FactoryError, _Association, _Definition, _lookup, _run, _unwrap
 
 _classes: weakref.WeakKeyDictionary[_Definition, type] = weakref.WeakKeyDictionary()
 
@@ -33,6 +33,16 @@ class _Deep(BaseDeclaration):
 def _make_class(definition):
     model = definition.resolved_model()
     attributes = _attributes(definition)
+    associations = [n for n, v in attributes.items() if isinstance(v, _Association)]
+    # Each association is declared on the class under its own name, so factory_boy hands it
+    # its deep keys; renaming it would lose them.
+    for name in associations:
+        if name in ("Meta", "Params") or hasattr(Factory, name):
+            raise FactoryError(
+                f"as_factory_boy({definition.name!r}): association {name!r} has a name"
+                " factory_boy's Factory class uses itself, so it can't be declared there."
+                " Rename the attribute."
+            )
 
     def delegate(default):
         def run(cls, model_class, *args, **kwargs):
@@ -55,9 +65,7 @@ def _make_class(definition):
             "Meta": type("Meta", (), {"model": model}),
             "_build": delegate("build"),
             "_create": delegate("create"),
-            **{
-                n: _Deep() for n, v in attributes.items() if isinstance(v, _Association)
-            },
+            **{n: _Deep() for n in associations},
         },
     )
 
