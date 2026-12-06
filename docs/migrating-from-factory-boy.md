@@ -447,8 +447,6 @@ class BookFactory(factory.django.DjangoModelFactory):
     author = factory.SubFactory(shim(author))
 ```
 
-The shim also lets pytest-factoryboy register a moved factory: `register(shim(author), "author")`.
-
 Don't go the other way. A factory_bot factory wrapping a factory_boy one bypasses factory_boy's create path: `django_get_or_create`, the session, and its own `SubFactory`s' saves.
 
 The two libraries seed separately: the factory_bot plugin doesn't reseed factory_boy's Faker, and `reseed_random` doesn't reach `fake`. Whatever seeds factory_boy today keeps doing so until its last factory goes.
