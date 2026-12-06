@@ -885,7 +885,7 @@ def _construct(strategy, plan, evaluator):
         try:
             _persist(evaluator, obj)
         except Exception as e:
-            evaluator.note(e, _saving_with(), verb="saving")
+            evaluator.note(e, _saving_with(e), verb="saving")
             raise
         _run_callbacks(evaluator, plan.callbacks["after_create"], obj)
     return obj
@@ -982,7 +982,8 @@ def persist_with(hook, /):
             "persist_with() sets the save hook, so call it outside any factory body, e.g. in a fixture."
         )
     maker = getattr(hook, "class_", None)
-    shown = getattr(hook, "__name__", type(hook).__name__)
+    shown = "session" if _is_session(hook) else getattr(hook, "__name__", None)
+    shown = shown or f"<{type(hook).__name__} object>"
     site = f"persist_with({shown}) ({_caller_site()})"
     if _is_session(hook):
         if _is_async(hook.flush):
@@ -1049,10 +1050,10 @@ def _savers():
     return tuple(_hooks.values())
 
 
-def _saving_with():
-    """For a save's note: the persist_with call whose hook is saving, if any."""
-    owner = next(reversed(_hooks), None)
-    site = _hooks.get(owner) and _sites.get(owner)
+def _saving_with(e):
+    """For a save's note: the persist_with call whose hook raised e, if any."""
+    raised = getattr(e, "_factory_bot_saver", None)
+    site = next((_sites[o] for o, h in _hooks.items() if h is raised and h), None)
     return f" with {site}" if site else ""
 
 
@@ -1109,6 +1110,12 @@ def _save(obj, savers):
     token = _below.set(savers[:-1])
     try:
         savers[-1](obj)
+    except Exception as e:
+        if not hasattr(
+            e, "_factory_bot_saver"
+        ):  # the innermost hook is the one that raised
+            e._factory_bot_saver = savers[-1]  # pyright: ignore[reportAttributeAccessIssue]
+        raise
     finally:
         _below.reset(token)
 

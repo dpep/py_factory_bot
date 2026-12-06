@@ -262,3 +262,24 @@ def test_a_failing_persist_with_names_where_it_was_set():
     assert excinfo.value.__notes__[-1].startswith(
         "while saving factory 'thing' with persist_with(broken) (test_create.py:"
     )
+
+
+def test_a_failing_session_is_named_as_an_instance():
+    class Session:
+        def add(self, obj):
+            raise RuntimeError("database is down")
+
+        def flush(self):
+            pass
+
+    @factory(dict)
+    def thing():
+        pass
+
+    persist_with(Session())
+    with pytest.raises(RuntimeError) as excinfo:
+        create(thing)
+    persist_with(None)
+    assert excinfo.value.__notes__[-1].startswith(
+        "while saving factory 'thing' with persist_with(session) (test_create.py:"
+    )
