@@ -1,5 +1,7 @@
 """as_factory_boy(): a factory_bot factory as a factory_boy class, for factory_boy parents."""
 
+import functools
+import re
 import sys
 import types
 from dataclasses import dataclass
@@ -84,9 +86,38 @@ def test_a_redefined_factory_gets_a_new_class(post):
     assert as_factory_boy(post) is not old
     with pytest.raises(
         FactoryError,
-        match=r"PostFactory was made for an earlier 'post'.*as_factory_boy\('post'\)",
+        match=r"^as_factory_boy\('post'\) was made for an earlier 'post' factory, since"
+        r" redefined\. Call as_factory_boy\('post'\) again for the current one\.$",
     ):
-        old.build()
+        type("Factory", (old,), {}).build()  # pytest-factoryboy's subclass
+
+
+def test_a_class_whose_factory_was_cleared_says_so(post):
+    old = as_factory_boy(post)
+    clear_factories()
+    with pytest.raises(
+        FactoryError,
+        match=r"^as_factory_boy\('post'\) was made for an earlier 'post' factory:"
+        r" clear_factories\(\) \(test_as_factory_boy\.py:\d+\) removed it\."
+        r" Define factories at module level, so every test sees them\.$",
+    ):
+        type("Factory", (old,), {}).build()
+
+
+class Maker:
+    def __call__(self, **kwargs):
+        return User(**kwargs)
+
+
+@pytest.mark.parametrize("model", [functools.partial(User, admin=True), Maker()])
+def test_a_model_with_no_name_is_bridged(model):
+    @bot_factory(model)
+    def admin():
+        f.first_name = "Ann"
+
+    cls = as_factory_boy(admin)
+    assert cls.build().first_name == "Ann"
+    assert cls.create().saved
 
 
 def test_build_and_create_follow_the_parent(comment_factory):
@@ -307,8 +338,8 @@ def test_a_factory_boy_class_may_reenter_with_other_keywords(monkeypatch):
 
 COMPUTED = (
     "factory_bot computes user.first_name, so factory_boy can't read it:"
-    " set first_name on the factory_boy subclass, or move the declaration that reads it"
-    " into the factory_bot factory"
+    " pass first_name to register()/the factory_boy class, or move the declaration that"
+    " reads it into the factory_bot factory"
 )
 
 
@@ -319,20 +350,29 @@ COMPUTED = (
         factory.SelfAttribute("first_name"),
         factory.Maybe("first_name", "yes", "no"),
         factory.LazyAttribute(lambda o: o.first_name.upper()),
+        factory.LazyAttribute(lambda o: {"Ann": "a"}.get(o.first_name, "?")),
+        factory.LazyAttribute(lambda o: o.first_name in {"Ann"}),
+        factory.LazyAttribute(lambda o: o.first_name + "x"),
+        factory.LazyAttribute(lambda o: "x" + o.first_name),
+        factory.LazyAttribute(lambda o: o.first_name * 2),
+        factory.LazyAttribute(lambda o: o.first_name > "A"),
+        factory.LazyAttribute(lambda o: "A" < o.first_name),
+        factory.LazyAttribute(lambda o: o.first_name[0]),
+        factory.LazyAttribute(lambda o: "A" in o.first_name),
     ],
 )
 def test_a_factory_boy_subclass_reading_a_computed_attribute_is_refused(
     user, declaration
 ):
     subclass = type("Sub", (as_factory_boy(user),), {"username": declaration})
-    with pytest.raises(FactoryError, match=f"^{COMPUTED}$"):
+    with pytest.raises(FactoryError, match=f"^{re.escape(COMPUTED)}$"):
         subclass.build()
 
 
 def test_a_stub_s_computed_attribute_is_refused_when_used(user):
     stub = as_factory_boy(user).stub()
     assert repr(stub.first_name) == f"<{COMPUTED}>"
-    with pytest.raises(FactoryError, match=COMPUTED):
+    with pytest.raises(FactoryError, match=re.escape(COMPUTED)):
         str(stub.first_name)
 
 
@@ -714,3 +754,162 @@ def test_a_value_fixture_s_hint_names_the_fixture_prefix(wired):
                 ", with entry replaced by the _name given to register(), if any>"
             )
     """).assert_outcomes(passed=1)
+
+
+def test_a_model_with_no_name_is_registered_and_left_unwired(wired):
+    wired("""
+        import functools
+
+        from pytest_factoryboy import register
+
+        from factory_bot import as_factory_boy, association, f
+        from factory_bot import factory as bot_factory
+        import models
+
+
+        class Maker:
+            def __call__(self, **kwargs):
+                return models.Blog(**kwargs)
+
+
+        @bot_factory(functools.partial(models.Blog, name="Partial"))
+        def partial_blog():
+            pass
+
+
+        @bot_factory(Maker())
+        def made_blog():
+            f.name = "Made"
+
+
+        @bot_factory(models.Entry)
+        def partial_entry():
+            f.blog = association(partial_blog)
+
+
+        @bot_factory(models.Entry)
+        def made_entry():
+            f.blog = association("made_blog")
+
+
+        # The blogs' object fixtures subclass the class, which factory_boy refuses for a
+        # model that isn't a class, as for any factory_boy class: only their value fixtures.
+        register(as_factory_boy(made_blog), "made_blog")
+        register(as_factory_boy(partial_entry), "entry")
+        register(as_factory_boy(made_entry), "other_entry")
+
+
+        def test_value_fixture(made_blog__name):
+            assert repr(made_blog__name).startswith(
+                "<made_blog__name: as_factory_boy('made_blog')"
+            )
+
+
+        def test_unwired(entry, other_entry):
+            assert (entry.blog.name, other_entry.blog.name) == ("Partial", "Made")
+            assert entry.blog.saved and other_entry.blog.saved
+    """).assert_outcomes(passed=2)
+
+
+def test_an_unwired_association_s_value_fixture_says_where_the_value_is(wired):
+    wired("""
+        import pytest
+        from pytest_factoryboy import register
+
+        from factory_bot import FactoryError, as_factory_boy, association, f
+        from factory_bot import factory as bot_factory
+        import models
+
+
+        @bot_factory(models.Entry)
+        def mine():
+            f.blog = association(models.blog, name="Mine")
+
+
+        register(as_factory_boy(mine), "entry")
+
+        HINT = "read entry.blog, or parametrize entry__blog to set it"
+
+
+        def test_read(entry__blog):
+            assert HINT in repr(entry__blog)
+            with pytest.raises(FactoryError, match=HINT):
+                entry__blog.name
+
+
+        @pytest.mark.parametrize("entry__blog", [models.Blog("Pinned")])
+        def test_parametrized(entry):
+            assert entry.blog.name == "Pinned"
+    """).assert_outcomes(passed=2)
+
+
+LATE_STRING_MODELS = """
+from dataclasses import dataclass
+
+
+@dataclass
+class Author:
+    name: str = ""
+
+    def save(self):
+        pass
+
+
+@dataclass
+class Book:
+    author: Author | None = None
+
+    def save(self):
+        pass
+"""
+
+
+@pytest.mark.parametrize("imports", ["books, authors", "authors, books"])
+def test_a_string_association_is_wired_once_its_target_is_defined(pytester, imports):
+    # books bridges book at import, so in the first order author isn't defined yet.
+    pytest.importorskip("pytest_factoryboy")
+    pytester.makepyfile(
+        late_models=LATE_STRING_MODELS,
+        books="""
+            from factory_bot import as_factory_boy, association, f, factory
+            from late_models import Book
+
+
+            @factory(Book)
+            def book():
+                f.author = association("author")
+
+
+            BookFactory = as_factory_boy(book)
+        """,
+        authors="""
+            from factory_bot import f, factory
+            from late_models import Author
+
+
+            @factory(Author)
+            def author():
+                f.name = "A"
+        """,
+        test_late=f"""
+            import pytest
+            from pytest_factoryboy import register
+
+            from factory_bot import as_factory_boy
+            import {imports}
+
+            register(as_factory_boy("author"))
+            register(as_factory_boy("book"))
+
+
+            def test_shared(book, author):
+                assert book.author is author
+
+
+            @pytest.mark.parametrize("author__name", ["Param"])
+            def test_param(book):
+                assert book.author.name == "Param"
+        """,
+    )
+    pytester.syspathinsert()
+    pytester.runpytest("-p", "no:randomly").assert_outcomes(passed=2)

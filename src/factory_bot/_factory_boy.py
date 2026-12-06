@@ -15,6 +15,7 @@ from ._core import (
     _lookup,
     _registry,
     _run,
+    _unknown_factory_hint,
     _unwrap,
 )
 
@@ -22,9 +23,15 @@ _classes: weakref.WeakKeyDictionary[_Definition, type] = weakref.WeakKeyDictiona
 
 
 def factory_class(definition: _Definition) -> type:
-    if definition not in _classes:
-        _classes[definition] = _make_class(definition)
-    return _classes[definition]
+    if definition in _classes:
+        return _classes[definition]
+    cls = _make_class(definition)
+    # A string target not defined yet is left unwired, so rebuild until every one is.
+    own = (_unwrap(v) for d in definition.lineage() for v in d.attributes.values())
+    targets = [v.factory for v in own if isinstance(v, _Association)]
+    if all(t in _registry for t in targets if isinstance(t, str)):
+        _classes[definition] = cls
+    return cls
 
 
 # The delegate calls running right now, outermost first: (definition, keywords, builds below it).
@@ -55,7 +62,25 @@ class _Context:
         self.overrides = overrides
 
 
-class _Default(BaseDeclaration):
+class _Refusal:
+    """A stand-in for a value factory_bot computes: its repr says so, and using it raises that."""
+
+    def __repr__(self):
+        return f"<{self._message}>"
+
+    def _refuse(self, *args):
+        raise FactoryError(self._message)
+
+    # Comparisons stay: pytest-factoryboy compares fixture values while generating fixtures.
+    __bool__ = __str__ = __format__ = _refuse
+
+    def __getattr__(self, name):
+        if name.startswith("__"):  # copy and pickle probe for optional hooks
+            raise AttributeError(name)
+        raise FactoryError(self._message)
+
+
+class _Default(_Refusal, BaseDeclaration):
     """A plain attribute, declared so pytest-factoryboy makes its `<model>__<name>` fixture.
 
     It evaluates to an _Unset, which the class drops: factory_bot computes the value. The
@@ -64,65 +89,42 @@ class _Default(BaseDeclaration):
 
     def __init__(self, definition, name):
         super().__init__()
-        self.factory, self.name = definition.name, name
-        prefix = _fixture_name(definition.resolved_model())
-        self.hint = (
-            f"{prefix}__{name}: as_factory_boy({self.factory!r}) computes this in factory_bot;"
+        self._factory, self._attr = definition.name, name
+        prefix = _fixture_name(definition.resolved_model()) or self._factory
+        self._message = (
+            f"{prefix}__{name}: as_factory_boy({self._factory!r}) computes this in factory_bot;"
             f" read {prefix}.{name}, or parametrize {prefix}__{name} to set it,"
             f" with {prefix} replaced by the _name given to register(), if any"
         )
 
-    def evaluate(self, instance, step, extra):
+    def evaluate(self, instance, step, extra) -> object:
         if extra:
-            keys = ", ".join(f"{self.name}__{key}" for key in extra)
+            keys = ", ".join(f"{self._attr}__{key}" for key in extra)
             raise FactoryError(
-                f"{keys}: {self.name} is a plain attribute in factory_bot's {self.factory!r}"
+                f"{keys}: {self._attr} is a plain attribute in factory_bot's {self._factory!r}"
                 " factory, not an association, so it takes no deep keys"
             )
-        return _Unset(self.factory, self.name)
-
-    def __repr__(self):
-        return f"<{self.hint}>"
-
-    def _refuse(self, *args):
-        raise FactoryError(self.hint)
-
-    # Comparisons stay: pytest-factoryboy compares fixture values while generating fixtures.
-    __bool__ = __str__ = __format__ = _refuse
-
-    def __getattr__(self, name):
-        if name.startswith("__"):  # copy and pickle probe for optional hooks
-            raise AttributeError(name)
-        raise FactoryError(self.hint)
+        return _Unset(self._factory, self._attr)
 
 
-class _Unset:
+class _Unset(_Refusal):
     """A value factory_bot computes: the class drops it, and any other use of it raises.
 
     Only a factory_boy subclass's declaration, or stub(), can read one.
     """
 
     def __init__(self, factory, name):
-        self.name = name
-        self.message = (
+        self._attr = name
+        self._message = (
             f"factory_bot computes {factory}.{name}, so factory_boy can't read it:"
-            f" set {name} on the factory_boy subclass, or move the declaration that reads it"
-            " into the factory_bot factory"
+            f" pass {name} to register()/the factory_boy class, or move the declaration that"
+            " reads it into the factory_bot factory"
         )
 
-    def __repr__(self):
-        return f"<{self.message}>"
-
-    def _refuse(self, *args):
-        raise FactoryError(self.message)
-
-    __bool__ = __str__ = __format__ = __eq__ = __iter__ = __len__ = _refuse
-    __hash__ = object.__hash__
-
-    def __getattr__(self, name):
-        if name.startswith("__"):
-            raise AttributeError(name)
-        raise FactoryError(self.message)
+    _refuse = _Refusal._refuse
+    __eq__ = __iter__ = __len__ = __hash__ = __getitem__ = __contains__ = _refuse
+    __lt__ = __le__ = __gt__ = __ge__ = _refuse
+    __add__ = __radd__ = __sub__ = __rsub__ = __mul__ = __rmul__ = _refuse
 
 
 def _computed_dropped(kwargs):
@@ -131,12 +133,12 @@ def _computed_dropped(kwargs):
     for key, value in kwargs.items():
         if not isinstance(value, _Unset):
             kept[key] = value
-        elif value.name != key:
-            raise FactoryError(value.message)
+        elif value._attr != key:
+            raise FactoryError(value._message)
     return kept
 
 
-class _Deep(BaseDeclaration):
+class _Deep(_Default):
     """An association declared so factory_boy hands it its deep keys, and not wired."""
 
     def evaluate(self, instance, step, extra):
@@ -180,11 +182,11 @@ def _make_class(definition):
     def delegate(default):
         def run(cls, model_class, *args, **kwargs):
             # Its Meta.model and declarations came from this definition, so it can't follow a new one.
-            if _registry.get(definition.name) is not definition:
+            if _registry.get(name := definition.name) is not definition:
+                redefined = f", since redefined. Call as_factory_boy({name!r}) again for the current one."
+                why = redefined if name in _registry else _unknown_factory_hint(name)
                 raise FactoryError(
-                    f"{cls.__name__} was made for an earlier {definition.name!r},"
-                    " since redefined or removed by clear_factories()."
-                    f" Use as_factory_boy({definition.name!r}) for the current one."
+                    f"as_factory_boy({name!r}) was made for an earlier {name!r} factory{why}"
                 )
             strategy = default
             # factory.build(dict, FACTORY_CLASS=...) swaps the model to ask for attributes.
@@ -229,9 +231,9 @@ def _declarations(definition, attributes):
     for name, value in attributes.items():
         if isinstance(own.get(name), _Association):
             model = _wired_model(definition, own[name])
-            declarations[name] = _Deep() if model is None else _Wired(model)
+            declarations[name] = _Wired(model) if model else _Deep(definition, name)
         elif isinstance(value, _Association):
-            declarations[name] = _Deep()
+            declarations[name] = _Deep(definition, name)
         elif (
             name in own
             and name not in ("Meta", "Params")
@@ -259,13 +261,15 @@ def _wired_model(definition, association):
             return None
     else:
         model = target._meta.model
-    if _fixture_name(model) == _fixture_name(definition.resolved_model()):
+    if _fixture_name(model) in (None, _fixture_name(definition.resolved_model())):
         return None
     return model
 
 
 def _fixture_name(model):
-    """The model fixture name register() derives: inflection.underscore(model.__name__)."""
+    """The model fixture name register() derives from model.__name__, or None with no name."""
+    if not hasattr(model, "__name__"):
+        return None
     words = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1_\2", model.__name__)
     return re.sub(r"([a-z\d])([A-Z])", r"\1_\2", words).replace("-", "_").lower()
 
