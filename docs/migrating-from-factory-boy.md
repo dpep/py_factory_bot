@@ -246,7 +246,7 @@ Most of a migration is call sites. These change meaning, not just spelling:
 | `UserFactory(admin=True)` | `create(user, "admin")` | Traits are positional names. `admin=True` is an override, passed to the model. |
 | `BookFactory(author__name="Bea")` | `create(book, author=association(author, name="Bea"))` | No deep overrides: `author__name=` is an error suggesting this. |
 | `user0`, `user1`, ... | `user1`, `user2`, ... | Sequences count from 1, and an override doesn't use up a number. |
-| `UserFactory(first_name=factory.Faker("first_name"))` | `create(user, first_name=fake.first_name())` | Overrides are used as given, never called. `fake.first_name` would store the method. The same holds for an `association()` called in a lambda. |
+| `UserFactory(first_name=factory.Faker("first_name"))` | `create(user, first_name=fake.first_name)` | A Faker method passed at build time is called, as in a body; any other function is stored. The same holds for an `association()` called in a lambda. |
 | `factory.build(dict, FACTORY_CLASS=BookFactory)` | `attributes_for(book)` | Associations are left out unless you pass one. |
 | `DjangoModelFactory` saves again after `post_generation` | `create` saves once, before `after_create` | Call `save()` in the callback if it changes saved fields. |
 | `SQLAlchemyModelFactory` only adds by default | `persist_with(session)` flushes | Ids, and constraint errors, appear at `create()`. |
@@ -254,7 +254,7 @@ Most of a migration is call sites. These change meaning, not just spelling:
 ```python
 assert create(user, "admin").is_staff
 assert build(book, author=association(author, name="Bea")).author.name == "Bea"
-assert isinstance(build(user, first_name=fake.first_name()).first_name, str)
+assert isinstance(build(user, first_name=fake.first_name).first_name, str)
 ```
 
 

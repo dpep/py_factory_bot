@@ -1,13 +1,24 @@
 import inspect
 import random
 import re
+from datetime import datetime
 
 import pytest
 from faker import Faker
 from faker.providers import BaseProvider
 from faker.proxy import UniqueProxy
 
-from factory_bot import FactoryError, after_build, build, f, factory, fake, seed, trait
+from factory_bot import (
+    FactoryError,
+    after_build,
+    association,
+    build,
+    f,
+    factory,
+    fake,
+    seed,
+    trait,
+)
 from factory_bot._fake import _Fake
 
 needs_exclude_types = pytest.mark.skipif(
@@ -271,3 +282,60 @@ def test_calling_a_locales_fake_in_a_body_names_the_call_written():
         @factory(dict)
         def user():
             f.name = fake["ja_JP"].name()
+
+
+# A Faker method passed at build time is called, as it is in a body.
+
+
+class Shelf(BaseProvider):
+    def shelf(self):
+        return "B-2"
+
+
+def custom_provider():
+    local = _Fake()
+    local.add_provider(Shelf)
+    return local.shelf
+
+
+FAKER_METHODS = {
+    "fake.name": lambda: fake.name,
+    'fake["ja_JP"].name': lambda: fake["ja_JP"].name,
+    "fake.unique.name": lambda: fake.unique.name,
+    "fake.optional.name": lambda: fake.optional.name,  # a name or None
+    "add_provider": custom_provider,
+    "Faker().name": lambda: Faker().name,
+}
+
+
+@pytest.mark.parametrize("method", FAKER_METHODS.values(), ids=FAKER_METHODS.keys())
+def test_a_faker_method_passed_at_build_time_is_called(method):
+    @factory(dict)
+    def author():
+        f.name = "Ann"
+
+    assert isinstance(build(author, name=method())["name"], str | None)
+
+
+def test_a_faker_method_reaches_an_association_made_during_a_build_called():
+    @factory(dict)
+    def author():
+        f.name = "Ann"
+
+    @factory(dict)
+    def book():
+        f.author = lambda: association(author, name=fake.name)
+
+    seed(1)
+    expected = fake.name()
+    seed(1)
+    assert build(book)["author"]["name"] == expected
+
+
+@pytest.mark.parametrize("value", [datetime.now, lambda: "Bea"])
+def test_a_function_that_is_no_faker_method_passed_at_build_time_is_stored(value):
+    @factory(dict)
+    def author():
+        f.name = "Ann"
+
+    assert build(author, name=value)["name"] is value

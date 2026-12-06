@@ -47,7 +47,7 @@ When several places set the same attribute, the most specific wins: overrides pa
 ## The value rule
 
 - **Calling:** functions (defs, lambdas, methods, builtins like `datetime.now`, `functools.partial`) are called on every build, with each parameter that has no default filled from the attribute of the same name. Every other object is stored, classes, `Mock()` and callable instances included.
-- **Copying:** lists, dicts, sets and tuples written in a body, their subclasses included, plus deques and bytearrays, are copied per build, nested ones too. Anything you pass at build time is used exactly as given, and never called.
+- **Copying:** lists, dicts, sets and tuples written in a body, their subclasses included, plus deques and bytearrays, are copied per build, nested ones too. Anything you pass at build time is used exactly as given, and never called unless it's a Faker method like `fake.name`.
 - **Markers:** a `sequence()`, `association()` or `transient()`, in a body or as an override, works only as an attribute's whole value, never inside a container or returned from a function; an `association()` called during a build isn't a marker, it builds right away.
 
 ```python
@@ -230,7 +230,7 @@ assert w.task.account is w.account
 assert len(w.items) == 2
 ```
 
-`association()` called during a build, from a lambda or a callback, simply builds or creates with the parent's strategy. That's how an association takes overrides from other attributes (`task` above), and how the parent gets a list of them (`items`). Its overrides are used as given, exactly as `build()`'s are, so write `name=fake.first_name()` there, or declare the attribute in the other factory's body.
+`association()` called during a build, from a lambda or a callback, simply builds or creates with the parent's strategy. That's how an association takes overrides from other attributes (`task` above), and how the parent gets a list of them (`items`). Its overrides are used as given, exactly as `build()`'s are, so `name=fake.first_name` gives a name but any other function is stored.
 
 To replace one at build time:
 

@@ -14,6 +14,8 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, Generic, Literal, Protocol, TypeVar, overload
 
+from faker.providers import BaseProvider
+
 if sys.version_info >= (3, 14):
     import annotationlib
 
@@ -344,7 +346,7 @@ class _Transient(_Marker):
 
 
 class _Given:
-    """A value passed at build time: never copied, and never called unless it is a marker."""
+    """A value passed at build time: never copied, and never called unless it is a marker or a Faker method."""
 
     def __init__(self, value):
         self.value = value
@@ -400,6 +402,8 @@ class _Evaluator:
 
     def evaluate(self, name, value, given=False):
         if isinstance(value, _Given):
+            if _is_faker_method(value.value):
+                return self.call(name, value.value)
             if not isinstance(value.value, _Marker):
                 return value.value
             value, given = value.value, True
@@ -767,6 +771,14 @@ def _is_lazy(value):
     # callable: isroutine also counts descriptors, like a cached_property, that can't be called.
     return callable(value) and (
         inspect.isroutine(value) or isinstance(value, functools.partial)
+    )
+
+
+def _is_faker_method(value):
+    """A provider method however reached: fake.name, fake["ja_JP"].name, fake.unique.name, another Faker's."""
+    # unwrap: fake.unique and fake.optional hand back functools.wraps wrappers.
+    return callable(value) and isinstance(
+        getattr(inspect.unwrap(value), "__self__", None), BaseProvider
     )
 
 

@@ -13,6 +13,7 @@
 ### Changed
 
 - `Faker.seed()` never seeds `fake`, even before the first `seed()`. Use `factory_bot.seed(...)`.
+- A Faker method passed at build time is called, as in a body: `build(author, name=fake.name)` gives a name, and so do `fake["ja_JP"].name`, `fake.unique.name`, a provider you added, or another `Faker()`'s method, in `build()`'s overrides and in those of an `association()` called during a build. Any other function you pass is still stored.
 - A factory_boy-style deep override, `author__name="Bea"` where `author` is an association, is an error suggesting `author=association("author", name=...)`, whatever the model, instead of reaching it. A model's `TypeError` about some other keyword no longer gains that hint.
 
 ## 0.1.0 - 2026-10-19
