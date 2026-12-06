@@ -17,6 +17,12 @@ from factory_bot import (
 )
 
 
+def line_of(marker):
+    """The line in this file ending with marker, so a test needn't pin line numbers."""
+    lines = Path(__file__).read_text().splitlines()
+    return next(i for i, s in enumerate(lines, 1) if s.endswith(marker))
+
+
 @dataclass
 class User:
     name: str
@@ -51,7 +57,7 @@ def test_lint_reports_every_failing_build_as_a_call_to_reproduce():
 
     @factory(parent=user)
     def guest():
-        f.email = lambda frist: frist
+        f.email = lambda frist: frist  # guest(parent=user).email
 
     @factory(dict)
     def post():
@@ -60,11 +66,12 @@ def test_lint_reports_every_failing_build_as_a_call_to_reproduce():
     with pytest.raises(LintError) as info:
         lint()
     assert isinstance(info.value, FactoryError)
+    where = f"test_lint.py:{line_of('# guest(parent=user).email')}"
     assert str(info.value) == (
         "lint: 3 of 5 builds failed:\n"
         "  build('user', 'broken'): TypeError: User.__init__() got an unexpected keyword argument 'nmae'\n"
-        "  build('guest'): FactoryError: Factory 'guest': 'email' depends on 'frist', which is not defined. (test_lint.py:54)\n"
-        "  build('guest', 'broken'): FactoryError: Factory 'guest': 'email' depends on 'frist', which is not defined. (test_lint.py:54)"
+        f"  build('guest'): FactoryError: Factory 'guest': 'email' depends on 'frist', which is not defined. ({where})\n"
+        f"  build('guest', 'broken'): FactoryError: Factory 'guest': 'email' depends on 'frist', which is not defined. ({where})"
     )
     group = info.value.__cause__
     assert isinstance(group, ExceptionGroup)
@@ -76,9 +83,8 @@ def test_lint_reports_every_failing_build_as_a_call_to_reproduce():
 
 
 def test_lint_failures_say_which_call_failed_and_where():
-    def line_of(marker):
-        lines = Path(__file__).read_text().splitlines()
-        return f"{__file__}:{next(i for i, s in enumerate(lines, 1) if s.endswith(marker))}"
+    def at(marker):
+        return f"{__file__}:{line_of(marker)}"
 
     @factory(User)
     def user():
@@ -113,9 +119,9 @@ def test_lint_failures_say_which_call_failed_and_where():
     ] == [
         # The model rejected it: there's no line of yours to point at.
         ("create('user', 'broken')", "user", ("broken",), TypeError, None),
-        ("create('post')", "post", (), ZeroDivisionError, line_of("# post.title")),
-        ("create('guest')", "guest", (), FactoryError, line_of("# guest.email")),
-        ("create('member')", "member", (), RuntimeError, line_of("# member.welcome")),
+        ("create('post')", "post", (), ZeroDivisionError, at("# post.title")),
+        ("create('guest')", "guest", (), FactoryError, at("# guest.email")),
+        ("create('member')", "member", (), RuntimeError, at("# member.welcome")),
     ]
     assert [x.error for x in failures] == list(info.value.__cause__.exceptions)
 
