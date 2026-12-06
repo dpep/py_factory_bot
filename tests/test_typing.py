@@ -24,6 +24,7 @@ from factory_bot import (
     fake,
     lint,
     persist_with,
+    save,
     sequence,
     trait,
     transient,
@@ -111,6 +112,7 @@ def test_the_public_api_has_honest_types():
         assert_type(e.failures[0].location, str | None)
 
     assert_type(persist_with(None), None)
+    assert_type(save(Book()), None)
     assert_type(persist_with(_Session()), _Session)
     assert_type(fake, Faker)
     assert_type(fake.seed(1), None)

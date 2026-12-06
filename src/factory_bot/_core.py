@@ -752,17 +752,27 @@ _ASYNC_FIX = (
 
 
 # Each persist_with call belongs to its owner, the test or fixture the pytest plugin says is
-# running, else the permanent base owner. The most recent call of a live owner decides; an
-# owner's later call replaces its earlier one, which could only matter once both were gone.
+# running, else the permanent base owner. The most recent call of a live owner decides, and
+# save() inside it falls through to the calls before it, until a None.
 _BASE = object()
 _owners: list[object] = []  # innermost last
-_hooks: dict[object, Callable[[Any], object] | None] = {}  # by owner, most recent last
+_Saver = Callable[[Any], object] | None
+_hooks: list[tuple[object, _Saver]] = []  # (owner, hook), most recent last
 
 
 def _set_persist_hook(fn):
     owner = _owners[-1] if _owners else _BASE
-    _hooks.pop(owner, None)
-    _hooks[owner] = fn
+    if fn is None:  # the owner's earlier calls are out of reach until it ends with them
+        _drop_hooks(owner)
+    _hooks.append((owner, fn))
+
+
+def _drop_hooks(owner):
+    _hooks[:] = [(o, fn) for o, fn in _hooks if o is not owner]
+
+
+def _savers():
+    return tuple(fn for _, fn in _hooks)
 
 
 def _enter_owner(owner):
@@ -776,7 +786,7 @@ def _leave_owner(owner):
 
 def _end_owner(owner):
     _leave_owner(owner)
-    _hooks.pop(owner, None)
+    _drop_hooks(owner)
 
 
 def _is_session(obj):
@@ -788,18 +798,57 @@ def _add_and_flush(session, obj):
     session.flush()
 
 
-def _persist(evaluator, obj):
-    hook = next(reversed(_hooks.values()), None)
-    if hook is not None:
-        hook(obj)
-        return
-    if not hasattr(obj, "save"):
-        raise evaluator.error(
-            f"can't create a {type(obj).__name__}: it has no save()."
-            " Give it a save() method, or call persist_with() with a function or a SQLAlchemy session"
-            " (in a test with a database, the fixture that calls it didn't run)."
+# The savers below the persist_with function running now, or None outside one: all of them.
+_below: ContextVar[tuple[_Saver, ...] | None] = ContextVar(
+    "factory_bot_below", default=None
+)
+
+
+def save(obj: object, /) -> None:
+    """Save obj the way create() would. Inside a persist_with function, save it the way create()
+    would without that function: with the persist_with set before it, else obj.save()."""
+    below = _below.get()
+    if below is not None and _at_bottom(below) and not hasattr(obj, "save"):
+        raise FactoryError(
+            f"can't save a {type(obj).__name__}: it has no save(). Inside a persist_with function,"
+            " save() hands obj to the persist_with set before it, and there is none here."
+            " Save it there directly, e.g. session.add(obj)."
         )
-    obj.save()
+    _save(obj, _savers() if below is None else below)
+
+
+def _save(obj, savers):
+    if _at_bottom(savers):
+        if not hasattr(obj, "save"):
+            raise FactoryError(_no_save("save", obj) + ".")
+        obj.save()
+        return
+    token = _below.set(savers[:-1])
+    try:
+        savers[-1](obj)
+    finally:
+        _below.reset(token)
+
+
+def _at_bottom(savers):
+    return not savers or savers[-1] is None  # persist_with(None) ends the chain too
+
+
+def _persist(evaluator, obj):
+    savers = _savers()
+    if _at_bottom(savers) and not hasattr(obj, "save"):
+        raise evaluator.error(
+            _no_save("create", obj)
+            + " (in a test with a database, the fixture that calls it didn't run)."
+        )
+    _save(obj, savers)
+
+
+def _no_save(verb, obj):
+    return (
+        f"can't {verb} a {type(obj).__name__}: it has no save()."
+        " Give it a save() method, or call persist_with() with a function or a SQLAlchemy session"
+    )
 
 
 # By subclass, not duck type: a MutableMapping like os.environ must not be cloned.

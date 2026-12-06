@@ -280,6 +280,33 @@ assert saved == [{"name": "launch"}]
 persist_with(None)
 ```
 
+`save(obj)` saves an object the way `create` would, so a callback can save a related object it made without a factory, under any `persist_with`:
+
+```python
+from factory_bot import after_create, save
+
+
+@factory(parent=event)
+def launch():
+    @after_create
+    def announce(obj):
+        save({"announced": obj["name"]})
+
+
+persist_with(saved.append)
+create(launch)
+assert saved[-1] == {"announced": "launch"}
+```
+
+Inside a `persist_with` function, `save(obj)` saves the way `create` would without that function: with the `persist_with` called before it, or `obj.save()` if there's none. So a function can wrap saving, like `super()`:
+
+```python
+persist_with(lambda obj: (obj.update(stamped=True), save(obj)))
+assert create(event) == {"name": "launch", "stamped": True}
+assert saved[-1] == {"name": "launch", "stamped": True}
+persist_with(None)
+```
+
 
 ## Faker
 
@@ -630,6 +657,7 @@ Every `FactoryError` names the factory it happened in, and most say how to fix i
 | `build_list`, `create_list` `(factory, n, *traits, **overrides)` | A list of `n`. |
 | `as_factory_boy(factory)` | A factory_boy class that builds and creates through `factory`, for a factory_boy `SubFactory` or pytest-factoryboy's `register()` while you migrate. |
 | `persist_with(fn \| session \| None)` | How `create` saves. |
+| `save(obj)` | Save `obj` the way `create` would; inside a `persist_with` function, with the one called before it. |
 | `lint(*factories, strategy="build")` | Build every factory and trait, and return the calls made; raise a `LintError` whose `failures` lists every failing one. |
 | `fake`, `fake.seed(value)` | The shared `Faker`, and its seed. |
 | `reset_sequences()`, `clear_factories()` | Restart every sequence; forget every factory. |

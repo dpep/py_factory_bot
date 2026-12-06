@@ -1,0 +1,133 @@
+from dataclasses import dataclass, field
+
+import pytest
+
+from factory_bot import (
+    FactoryError,
+    after_create,
+    create,
+    f,
+    factory,
+    persist_with,
+    save,
+)
+
+
+@dataclass
+class Row:
+    name: str = "row"
+    log: list[str] = field(default_factory=list)
+
+    def save(self):
+        self.log.append("obj.save")
+
+
+@pytest.fixture
+def row():
+    @factory(Row)
+    def row():
+        pass
+
+    return row
+
+
+def test_save_uses_obj_save_by_default():
+    obj = Row()
+    save(obj)
+    assert obj.log == ["obj.save"]
+
+
+def test_save_uses_the_active_persist_with():
+    persist_with(lambda obj: obj.log.append("hook"))
+    obj = Row()
+    save(obj)
+    assert obj.log == ["hook"]
+
+
+def test_save_from_after_create_saves_a_related_object_the_way_create_does():
+    saved = []
+    persist_with(saved.append)
+
+    @factory(dict)
+    def author():
+        f.name = "Ann"
+
+        @after_create
+        def profile(obj):
+            save({"author": obj["name"]})
+
+    create(author)
+    assert saved == [{"name": "Ann"}, {"author": "Ann"}]
+
+
+def test_save_inside_persist_with_falls_through_to_the_one_before_it(row):
+    persist_with(lambda obj: (obj.log.append("a"), save(obj)))
+    persist_with(lambda obj: (obj.log.append("b"), save(obj)))
+    assert create(row).log == ["b", "a", "obj.save"]
+
+
+def test_persist_with_none_ends_the_chain_at_obj_save(row):
+    persist_with(lambda obj: obj.log.append("a"))
+    persist_with(None)
+    persist_with(lambda obj: (obj.log.append("b"), save(obj)))
+    assert create(row).log == ["b", "obj.save"]
+
+
+def test_save_from_after_create_starts_at_the_top_again(row):
+    persist_with(lambda obj: (obj.log.append("hook"), save(obj)))
+
+    @factory(parent=row)
+    def parent():
+        @after_create
+        def child(obj):
+            save(kid := Row("kid"))
+            obj.log.append(f"kid: {kid.log}")
+
+    assert create(parent).log == [
+        "hook",
+        "obj.save",
+        "kid: ['hook', 'obj.save']",
+    ]
+
+
+@pytest.fixture
+def stamping():
+    persist_with(lambda obj: (obj.log.append("fixture"), save(obj)))
+
+
+def test_a_tests_persist_with_wraps_its_fixtures(stamping, row):
+    persist_with(lambda obj: (obj.log.append("test"), save(obj)))
+    assert create(row).log == ["test", "fixture", "obj.save"]
+
+
+def test_save_without_a_save_method_says_how_to_fix_it():
+    with pytest.raises(
+        FactoryError,
+        match=r"^can't save a dict: it has no save\(\)\. Give it a save\(\) method, or call persist_with\(\)",
+    ):
+        save({})
+
+
+def test_save_inside_persist_with_reaches_the_bottom_without_a_save_method():
+    persist_with(lambda obj: save(obj))
+    with pytest.raises(
+        FactoryError,
+        match=r"^can't save a dict: it has no save\(\)\. Inside a persist_with function, save\(\) hands"
+        r" obj to the persist_with set before it, and there is none here\.",
+    ):
+        save({})
+
+
+def test_a_failing_persist_with_leaves_save_at_the_top():
+    def flaky(obj):
+        obj.log.append("flaky")
+        if len(obj.log) == 1:
+            raise ConnectionError
+        save(obj)
+
+    persist_with(flaky)
+    obj = Row()
+    with pytest.raises(ConnectionError):
+        save(obj)
+    save(obj)
+    assert obj.log == ["flaky", "flaky", "obj.save"]

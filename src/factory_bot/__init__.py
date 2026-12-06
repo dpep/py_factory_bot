@@ -13,6 +13,7 @@ from ._core import (
     lint,
     persist_with,
     reset_sequences,
+    save,
     sequence,
     transient,
 )
@@ -42,6 +43,7 @@ __all__ = [
     "lint",
     "persist_with",
     "reset_sequences",
+    "save",
     "sequence",
     "trait",
     "transient",

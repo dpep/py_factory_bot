@@ -26,7 +26,7 @@ def hook(name):
 @pytest.fixture
 def saved_by(monkeypatch):
     monkeypatch.setattr(_core, "_owners", [])
-    monkeypatch.setattr(_core, "_hooks", {})
+    monkeypatch.setattr(_core, "_hooks", [])
 
     @factory(Thing)
     def thing():
