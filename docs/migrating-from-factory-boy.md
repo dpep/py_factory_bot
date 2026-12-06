@@ -105,14 +105,16 @@ FactoryError: Factory 'user': 'email' depends on 'usrname', which is not defined
 |---|---|
 | `class UserFactory(Factory)` with `Meta.model = User` | `@factory(User)` on `def user():` |
 | `DjangoModelFactory` | `@factory(Model)`: `create` calls `save()` |
-| `SQLAlchemyModelFactory`, `sqlalchemy_session` | `persist_with(session)` in a fixture |
-| `sqlalchemy_session_factory` | `persist_with(fn)`, where `fn` looks up the session and saves |
+| `SQLAlchemyModelFactory`, `sqlalchemy_session` | `persist_with(...)` in a fixture, or in a `TestCase`'s `setUp`, matching the persistence below |
+| `sqlalchemy_session_persistence = None`, the default | `persist_with(session.add)` |
+| `sqlalchemy_session_persistence = "flush"` | `persist_with(session)` |
 | `sqlalchemy_session_persistence = "commit"` | `persist_with(lambda o: (session.add(o), session.commit()))` |
+| `sqlalchemy_session_factory` | `persist_with(fn)`, where `fn` looks up the session and saves |
 | `_create` override | `persist_with(fn)`, shared by every factory |
 | `_build` override, custom constructor | the model is any callable: `@factory(make_user)` |
 | `_adjust_kwargs` | a lambda per attribute |
 | subclass | `@factory(parent=user)`, or `@factory(Admin, parent=user)` |
-| `Meta.abstract = True` | a parent factory with `dict` as its model |
+| `Meta.abstract = True` | a parent factory with `dict` as its model; its callbacks run on the child's model too |
 | `Sequence(lambda n: ...)` | `sequence(lambda n: ...)`, counting from 1 |
 | `LazyAttributeSequence(lambda o, n: ...)` | `sequence(lambda n, username: ...)` |
 | `LazyAttribute(lambda o: o.username)`, `@lazy_attribute` | `lambda username: ...`, or a `def` assigned to `f` |
@@ -133,7 +135,7 @@ FactoryError: Factory 'user': 'email' depends on 'usrname', which is not defined
 | `UserFactory.build()` | `build(user)` |
 | `UserFactory.stub()`, `factory.build(dict, FACTORY_CLASS=UserFactory)` | `attributes_for(user)` |
 | `build_batch`, `create_batch` | `build_list`, `create_list` |
-| `generate(strategy)` | call `build` or `create` |
+| `generate(strategy)`, `simple_generate(creating)` | call `build` or `create`: `(create if creating else build)(user)` |
 | `reset_sequence()` | `reset_sequences()`, which restarts them all |
 | `factory.random.reseed_random(n)` | `fake.seed(n)`; under pytest, the plugin seeds for you |
 | `django_get_or_create`, `mute_signals`, pytest-factoryboy | [Recipes](#recipes) |
@@ -249,13 +251,23 @@ Most of a migration is call sites. These change meaning, not just spelling:
 | `UserFactory(first_name=factory.Faker("first_name"))` | `create(user, first_name=fake.first_name)` | A Faker method passed at build time is called, as in a body; any other function is stored. The same holds for an `association()` called in a lambda. |
 | `factory.build(dict, FACTORY_CLASS=BookFactory)` | `attributes_for(book)` | Associations are left out unless you pass one. |
 | `DjangoModelFactory` saves again after `post_generation` | `create` saves once, before `after_create` | Call `save()` in the callback if it changes saved fields. |
-| `SQLAlchemyModelFactory` only adds by default | `persist_with(session)` flushes | Ids, and constraint errors, appear at `create()`. |
+| `SQLAlchemyModelFactory` only adds by default | `persist_with(session)` flushes | Ids, and constraint errors, appear at `create()`. Match the old persistence ([Concept map](#concept-map)): flushing where it only added, or where it committed, breaks tests that look unrelated (NOT NULL keys, naive datetimes after a reload). |
 
 ```python
 assert create(user, "admin").is_staff
 assert build(book, author=association(author, name="Bea")).author.name == "Bea"
 assert isinstance(build(user, first_name=fake.first_name).first_name, str)
 ```
+
+### Names that collide
+
+| Trap | What happens | Fix |
+|---|---|---|
+| `user = create(user)` in a function | `UnboundLocalError`: the local hides the factory in the whole function. | Call through the module, `from tests import factories` and `create(factories.user)`, or by name, `create("user")`. |
+| A pytest fixture named like a factory | The fixture hides the factory in its module. | The same. In a class body, `as_factory_boy("post")`. |
+| `post_generation`'s `create` parameter | It hides factory_bot's `create`. | Rename it: `def groups(obj, creating, extracted, **kwargs)`, then `(create if creating else build)(...)`. |
+| `import factory as factory_boy`, then `import factory.fuzzy` | The second import binds `factory` to factory_boy again. | `from factory import fuzzy`, or alias factory_bot instead: `import factory_bot as fb`. |
+| A module-level `fake = Faker()` | It hides factory_bot's `fake`. | Delete it: factory_bot's is seeded per test. |
 
 
 ## Recipes
@@ -378,9 +390,15 @@ session.flush()
 
 ### pytest-factoryboy fixtures
 
-Write the fixtures `register()` generated. Parametrize a value fixture and pass it as an override:
+`register(BookFactory)` generated `book`, `book_factory` and a `book__<attr>` value fixture per attribute, and each `SubFactory` pulled the fixture named after its model. Write those fixtures by hand:
+
+- **Wiring:** each association becomes a parameter, so `book.author` is still the `author` fixture.
+- **`book_factory`:** `partial(create, "book")`. Calling a factory_boy class created, so its call sites don't change.
+- **Values:** a fixture passed as an override, which a test parametrizes.
 
 ```python
+from functools import partial
+
 import pytest
 
 
@@ -399,12 +417,18 @@ def book(author):
     return create("book", author=author)
 
 
+@pytest.fixture
+def book_factory():
+    return partial(create, "book")
+
+
 @pytest.mark.parametrize("author_name", ["Bea"])
-def test_by_bea(book):
+def test_by_bea(book, book_factory):
     assert book.author.name == "Bea"
+    assert book_factory(title="Dune").id
 ```
 
-A fixture named `author` shadows the `author` factory in the same module, so these use names. In a conftest, `import factories` and write `create(factories.author, ...)` to keep the types.
+The fixtures share the factories' names, so they call by name ([Names that collide](#names-that-collide)). In a conftest, `create(factories.author, ...)` keeps the types. Until the fixtures are written, `register(as_factory_boy(book))` keeps `register()` working: see [Migrating gradually](#migrating-gradually).
 
 
 ## Migrating gradually
@@ -418,7 +442,7 @@ Both libraries run in one suite, and `association()`, `build()`, `create()`, `bu
 
 factory_boy still makes the object its own way: `create` calls `UserFactory.create()`, so its `SubFactory`s, `django_get_or_create`, session and `post_generation` behave as before, and `persist_with` doesn't apply. A trait name turns on that `Params` trait: `"admin"` passes `admin=True`. Overrides pass through, `author__name=` included, but a factory_bot factory refuses a deep override, so `author=association(author, name="Bea")` is the form that survives the move; a Faker method or `association()` passed in is resolved first. `attributes_for()` takes only factory_bot factories. A class written `Factory[User]` gives `User`-typed results.
 
-In a module that uses both, alias one import: factory_bot's `factory` and factory_boy's package share a name.
+In a module that uses both, alias one import: factory_bot's `factory` and factory_boy's package share a name. Mind `import factory.fuzzy` ([Names that collide](#names-that-collide)).
 
 ```python
 import factory as factory_boy
@@ -471,7 +495,7 @@ assert review.book.author.name == "Bea" and review.book.id is None
 assert ReviewFactory.create().book.id  # created, and saved, by factory_bot
 ```
 
-pytest-factoryboy's `register()` takes it: `register(as_factory_boy(book))` gives the `book` and `book_factory` fixtures, which a registered parent's `SubFactory` uses.
+pytest-factoryboy's `register()` takes it: `register(as_factory_boy(book))` gives the `book` and `book_factory` fixtures, and a registered parent's `SubFactory` uses `book`. The moved factory's own associations make their own objects rather than using fixtures, and there are no `book__<attr>` value fixtures for plain attributes; for those, write the fixtures ([pytest-factoryboy fixtures](#pytest-factoryboy-fixtures)).
 
 The two libraries seed separately: the factory_bot plugin doesn't reseed factory_boy's Faker, and `reseed_random` doesn't reach `fake`. Whatever seeds factory_boy today keeps doing so until its last factory goes.
 
@@ -481,13 +505,13 @@ The two libraries seed separately: the factory_bot plugin doesn't reseed factory
 | factory_boy | Workaround |
 |---|---|
 | `django_get_or_create`, `sqlalchemy_get_or_create` | Pass a shared row in, or look it up in a model function: [get_or_create](#get_or_create). Until then, keep that factory in factory_boy: `association(AuthorFactory)` honors it. |
-| Deep overrides, `author__name=` | `author=association(author, name=...)`; nest for deeper levels. |
+| Deep overrides, `author__name=`, in a factory_bot call | `author=association(author, name=...)`; nest for deeper levels. A factory_boy parent's deep keys reach a moved factory through `as_factory_boy()`. |
 | A child reading its parent, `SelfAttribute("..x")` | The parent passes the value in a lambda. That association no longer skips on `author_id=`. |
 | `reset_sequence(100)`, per factory | `reset_sequences()` restarts them all; write the offset in: `sequence(lambda n: n + 99)`. |
 | A subclass turning a trait on by default | The child factory sets the trait's attributes itself. |
 | `Transformer`, `django.Password` applied to overrides | A transient plus a lambda: pass `raw_password=`, not `password=`. |
 | A create-only constructor, like `_create` calling `create_user` | The model function runs on `build` too; finish in `persist_with(fn)` or `after_create`. |
-| Session persistence that only adds, per-factory sessions | One `persist_with(fn)`, which can pick the session per object. |
+| Per-factory sessions | One `persist_with(fn)`, which can pick the session per object. |
 | `stub()` | `attributes_for`, or a child factory with `SimpleNamespace` as its model. |
 | `FileField` and `ImageField` helpers | `f.avatar = lambda: SimpleUploadedFile("a.jpg", b"...")` |
-| pytest-factoryboy's `register()`, `LazyFixture` | Hand-written fixtures: [pytest-factoryboy fixtures](#pytest-factoryboy-fixtures). |
+| Value fixtures and association wiring under `register(as_factory_boy(...))`, `LazyFixture` | Hand-written fixtures: [pytest-factoryboy fixtures](#pytest-factoryboy-fixtures). |
