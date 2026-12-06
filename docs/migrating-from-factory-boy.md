@@ -8,6 +8,7 @@ Its samples build on each other, as the [guide](https://github.com/dpep/py_facto
 - [Concept map](#concept-map)
 - [A factory, translated](#a-factory-translated)
 - [Call sites](#call-sites)
+- [When factory_boy habits error](#when-factory_boy-habits-error)
 - [Recipes](#recipes)
 - [Migrating gradually](#migrating-gradually)
 - [Not supported yet](#not-supported-yet)
@@ -270,6 +271,22 @@ assert isinstance(build(user, first_name=fake.first_name).first_name, str)
 | A module-level `fake = Faker()` | It hides factory_bot's `fake`. | Delete it: factory_bot's is seeded per test. |
 
 
+## When factory_boy habits error
+
+| You wrote | You see | Write instead |
+|---|---|---|
+| `SubFactory(post)`, `post` a factory_bot factory | `ValueError: A factory= argument must receive either a class or the fully qualified path to a Factory subclass; got <Factory 'post'> instead.` | `SubFactory(as_factory_boy(post))` ([Migrating gradually](#migrating-gradually)) |
+| `factory.build(dict, FACTORY_CLASS=post)` | `TypeError: issubclass() arg 1 must be a class` | `attributes_for(post)`, or `FACTORY_CLASS=as_factory_boy(post)` |
+| `class Meta` in a body | `class Meta (...) does nothing inside def post` | `@factory(Post)`, and `persist_with(...)` for saving |
+| `class Params` in a body | `class Params (...) does nothing inside def post` | `f.x = transient(default)`, and `@trait` for each `Trait` |
+| a `post_generation` def in a body | `def tags (...) is never used inside def post` | `@after_create`, with its input as a transient ([post_generation](#post_generation)) |
+| `f.title = factory.Faker("sentence")` | `f.title = factory.Faker('sentence') is a factory_boy declaration` | `f.title = fake.sentence` |
+| `post()` | `TypeError: 'Factory' object is not callable` | `create(post)` |
+| `post.build()` | `Call build(post), not post.build()` | `build(post)` |
+
+The first two errors are factory_boy's own, raised when it meets a factory_bot factory where it expects a class.
+
+
 ## Recipes
 
 ### post_generation
@@ -440,7 +457,7 @@ Both libraries run in one suite, and `association()`, `build()`, `create()`, `bu
 3. Move a factory. Each switched use then changes only its name: `create(UserFactory)` becomes `create(user)`. Run `lint()` as you go.
 4. Once the last factory_boy factory is gone, replace `mute_signals` and uninstall factory_boy.
 
-factory_boy still makes the object its own way: `create` calls `UserFactory.create()`, so its `SubFactory`s, `django_get_or_create`, session and `post_generation` behave as before, and `persist_with` doesn't apply. A trait name turns on that `Params` trait: `"admin"` passes `admin=True`. Overrides pass through, `author__name=` included, but a factory_bot factory refuses a deep override, so `author=association(author, name="Bea")` is the form that survives the move; a Faker method or `association()` passed in is resolved first. `attributes_for()` takes only factory_bot factories. A class written `Factory[User]` gives `User`-typed results.
+factory_boy still makes the object its own way: `create` calls `UserFactory.create()`, so its `SubFactory`s, `django_get_or_create`, session and `post_generation` behave as before, and `persist_with` doesn't apply. A trait name turns on that `Params` trait: `"admin"` passes `admin=True`. Overrides pass through, `author__name=` included, but a factory_bot factory refuses a deep override, so `author=association(author, name="Bea")` is the form that survives the move; a Faker method or `association()` passed in is resolved first. `attributes_for()` takes only factory_bot factories. A class written `Factory[User]` gives `User`-typed results; import it with `from factory.base import Factory`, since type checkers don't see `factory.Factory` as exported.
 
 In a module that uses both, alias one import: factory_bot's `factory` and factory_boy's package share a name. Mind `import factory.fuzzy` ([Names that collide](#names-that-collide)).
 
@@ -495,7 +512,7 @@ assert review.book.author.name == "Bea" and review.book.id is None
 assert ReviewFactory.create().book.id  # created, and saved, by factory_bot
 ```
 
-pytest-factoryboy's `register()` takes it: `register(as_factory_boy(book))` gives the `book` and `book_factory` fixtures, and a registered parent's `SubFactory` uses `book`. The moved factory's own associations make their own objects rather than using fixtures, and there are no `book__<attr>` value fixtures for plain attributes; for those, write the fixtures ([pytest-factoryboy fixtures](#pytest-factoryboy-fixtures)).
+pytest-factoryboy's `register()` takes it: `register(as_factory_boy(book))` gives the `book` and `book_factory` fixtures, and a registered parent's `SubFactory` uses `book`. `register()` names the object fixture after the model, so a second factory for `Book` needs a name of its own, or it replaces `book`: `register(as_factory_boy(paperback), _name="paperback")`. The moved factory's own associations make their own objects rather than using fixtures, and there are no `book__<attr>` value fixtures for plain attributes; for those, write the fixtures ([pytest-factoryboy fixtures](#pytest-factoryboy-fixtures)).
 
 The two libraries seed separately: the factory_bot plugin doesn't reseed factory_boy's Faker, and `reseed_random` doesn't reach `fake`. Whatever seeds factory_boy today keeps doing so until its last factory goes.
 
