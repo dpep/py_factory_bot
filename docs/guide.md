@@ -519,6 +519,34 @@ assert create(user, raw_password="hunter2").check_password("hunter2")
 
 Django's hashers are slow on purpose. In test settings, use a fast one: `PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]`.
 
+### Django auto_now_add and auto_now
+
+Django overwrites a `created_at` declared `auto_now_add` (or `auto_now`) on save, whatever you pass. Take it as a transient, and write it with an `update()` after the save, which skips them:
+
+<!-- skip-doctest -->
+```python
+from datetime import UTC, datetime
+
+from blog.models import Note
+
+from factory_bot import after_create, create, f, factory, transient
+
+
+@factory(Note)
+def note():
+    f.body = "Hello"
+    f.created_at = transient(None)
+
+    @after_create
+    def backdate(note, created_at):
+        if created_at is not None:
+            type(note).objects.filter(pk=note.pk).update(created_at=created_at)
+            note.created_at = created_at
+
+
+old = create(note, created_at=datetime(2020, 1, 1, tzinfo=UTC))
+```
+
 ### SQLAlchemy fixtures
 
 This fixture joins the test's session to an outer transaction that's rolled back, SQLAlchemy's own recipe, plus one line:
