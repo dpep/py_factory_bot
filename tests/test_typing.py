@@ -13,6 +13,7 @@ from factory_bot import (
     LintError,
     after_build,
     after_create,
+    as_factory_boy,
     association,
     attributes_for,
     build,
@@ -208,3 +209,14 @@ def test_a_factory_boy_class_is_typed_by_its_model():
     assert_type(create_list(BookFactory, 1), list[Book])
     assert_type(build(UntypedBookFactory), Any)
     assert_type(association(BookFactory), Any)
+
+
+def test_as_factory_boy_is_typed_by_the_model():
+    @factory(Book)
+    def book() -> None:
+        f.title = "Dune"
+
+    assert_type(as_factory_boy(book).build(), Book)
+    assert_type(as_factory_boy(book).create_batch(1), list[Book])
+    assert_type(build(as_factory_boy(book)), Book)
+    assert_type(as_factory_boy("book"), type[Any])

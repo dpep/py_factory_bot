@@ -12,9 +12,21 @@ import weakref
 from collections.abc import Callable
 from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Any, Generic, Literal, Protocol, TypeGuard, TypeVar, overload
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Generic,
+    Literal,
+    Protocol,
+    TypeGuard,
+    TypeVar,
+    overload,
+)
 
 from faker.providers import BaseProvider
+
+if TYPE_CHECKING:  # factory_bot imports factory_boy only when as_factory_boy() runs
+    from factory.base import Factory as FactoryBoyFactory
 
 if sys.version_info >= (3, 14):
     import annotationlib
@@ -228,6 +240,10 @@ def transient(value: object) -> object:
     return _Transient(value)
 
 
+@overload
+def as_factory_boy(factory: str, /) -> type[Any]: ...
+@overload
+def as_factory_boy(factory: Factory[T], /) -> "type[FactoryBoyFactory[T]]": ...
 def as_factory_boy(factory: str | Factory[Any], /) -> type[Any]:
     """A factory_boy factory class that builds and creates through this factory, for factory_boy parents.
 
