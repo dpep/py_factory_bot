@@ -98,7 +98,25 @@ assert build(book)["author"] == {"name": "Frank"}
 assert build(book, author_id=7) == {"title": "Dune", "author_id": 7}  # makes none
 ```
 
-An association follows the parent's strategy: `build` builds it, `create` creates it first, `attributes_for` leaves it out. Override it with an object (`author=ann`), another association (`author=association(author, name="Bea")`), `author_id=7`, or `author=None`. Inside a lambda or callback, `association()` builds right away: `f.items = lambda count: [association(book) for _ in range(count)]`. Details: [Associations](guide.md#associations), [Has-many](guide.md#has-many).
+An association follows the parent's strategy: `build` builds it, `create` creates it first, `attributes_for` leaves it out. Override it with an object (`author=ann`), another association (`author=association(author, name="Bea")`), `author_id=7`, or `author=None`. Details: [Associations](guide.md#associations).
+
+**Has-many.** When each child holds the key to its parent, as `book["author"]` does, create the children after the parent is saved, and pass the parent in:
+
+```python
+from factory_bot import create_list
+
+
+@factory(dict)
+def novelist():
+    f.name = "Ursula"
+    f.book_count = transient(0)
+
+    @after_create  # create() only: a built novelist has no books
+    def add_books(novelist, book_count):
+        create_list(book, book_count, author=novelist)
+```
+
+`create(novelist, book_count=3)` saves the novelist, then three books that point at it. When the parent holds the list instead, make it in a lambda: `f.n = transient(2)`, then `f.books = lambda n: [association(book) for _ in range(n)]`. Called during a build, `association()` makes its object right away with the parent's strategy, and each book makes its own new author, so this form is wrong when the child points back at the parent. Details: [Has-many](guide.md#has-many).
 
 
 ## Strategies and overrides
@@ -191,7 +209,7 @@ To see every object a test built, run `pytest --log-level=DEBUG`: the `factory_b
 
 ## Mistakes it refuses
 
-Each raises at definition or build, with a message that shows the fix; a frozen clock or random call warns instead. Details: [Gotchas](guide.md#gotchas), [Error messages](guide.md#error-messages).
+Each raises at definition or build, with a message that shows the fix. A clock or random call anywhere in a body, outside a lambda or def, warns with `FactoryWarning` instead: the body runs once, so every build shares the result. Details: [Gotchas](guide.md#gotchas), [Error messages](guide.md#error-messages).
 
 | Mistake | Write instead |
 |---|---|
@@ -204,9 +222,9 @@ Each raises at definition or build, with a message that shows the fix; a frozen 
 | `lambda name="x": ...` | `lambda name: ...` |
 | `sequence(lambda title: ...)` | `sequence(lambda n, title: ...)` |
 | A body that returns, or an unused `def` in it | `f.x = ...`, `@trait`, `@after_build` or `@after_create` |
-| `user()` or `user.build()` | `create(user)` or `build(user)` |
+| `user.build()` or `user.create_batch(3)` | `build(user)` or `create_list(user, 3)` |
 | `build(user, nmae="Ann")` on a `dict` model | the declared name; to add a key, `{**build(user), "extra": 1}` |
 | `factory.Faker("name")` and other factory_boy declarations | `fake.name`; see the [concept map](migrating-from-factory-boy.md#concept-map) |
 | Defining a factory name twice | another name, or `clear_factories()` first in a REPL |
 
-Not refused: `f.at = datetime.now()` freezes one value at import. Write `f.at = datetime.now`.
+No hint: calling a factory, `user()`, raises a bare `TypeError: 'Factory' object is not callable`. Write `create(user)` (factory_boy's `UserFactory()` created) or `build(user)`.
