@@ -63,6 +63,10 @@ class FactoryError(Exception):
         return f"Factory {self.factory!r}: {message}" if self.factory else message
 
 
+class FactoryWarning(UserWarning):
+    """A factory that works but likely isn't what you meant, such as a value frozen at definition."""
+
+
 class LintError(FactoryError):
     """What lint() raises: its message lists every failing call, and `failures` holds them as data."""
 

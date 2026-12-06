@@ -1,0 +1,120 @@
+"""A clock or random call in a body runs once, so every build would share its value."""
+
+import datetime as dt
+import linecache
+import random
+import secrets
+import time
+import types
+import uuid
+from datetime import UTC, date, datetime
+from uuid import uuid4
+
+import pytest
+
+from factory_bot import FactoryWarning, build, f, factory, trait
+
+NOW = datetime(2024, 1, 1)
+timezone = types.SimpleNamespace(now=datetime.now)  # Django's django.utils.timezone
+
+
+def test_a_clock_call_in_a_body_warns_with_the_fix():
+    with pytest.warns(FactoryWarning) as record:
+
+        @factory(dict)
+        def event():
+            f.created = datetime.now()
+
+    assert str(record[0].message) == (
+        "Factory 'event': f.created = datetime.now() runs once, when the factory is defined,"
+        " so every build gets the same value. Pass the function instead: f.created = datetime.now."
+        " To use one fixed value on purpose, compute it outside the body:"
+        " CREATED = datetime.now(), then f.created = CREATED"
+    )
+    line = linecache.getline(record[0].filename, record[0].lineno)
+    assert line.strip() == "f.created = datetime.now()"
+
+
+def test_a_call_with_arguments_is_wrapped_in_a_lambda():
+    with pytest.warns(FactoryWarning) as record:
+
+        @factory(dict)
+        def user():
+            f.token = secrets.token_hex(8)
+
+    assert str(record[0].message) == (
+        "Factory 'user': f.token = secrets.token_hex(8) runs once, when the factory is defined,"
+        " so every build gets the same value. Wrap it in a lambda: f.token = lambda: secrets.token_hex(8)."
+        " To use one fixed value on purpose, compute it outside the body:"
+        " TOKEN = secrets.token_hex(8), then f.token = TOKEN"
+    )
+
+
+def define(call):
+    """Define factory 'thing' whose body is f.x = call, compiled with no source file."""
+    namespace = {"f": f, "dt": dt, "UTC": UTC, "date": date, "datetime": datetime}
+    namespace |= {"random": random, "secrets": secrets, "time": time}
+    namespace |= {"timezone": timezone, "uuid": uuid, "uuid4": uuid4}
+    code = compile(f"def thing():\n    f.x = {call}\n", "<string>", "exec")
+    exec(code, namespace)  # noqa: S102
+    return factory(dict)(namespace["thing"])
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        "datetime.today()",
+        "dt.datetime.now(tz=UTC)",
+        "datetime.now(dt.timezone.utc)",
+        "date.today()",
+        "time.time()",
+        "timezone.now()",
+        "uuid.uuid4()",
+        "uuid4()",
+        "random.randint(1, 10)",
+        "secrets.choice('abc')",
+    ],
+)
+def test_known_clock_and_random_calls_warn(call):
+    with pytest.warns(FactoryWarning, match=r"^Factory 'thing': f\.x = "):
+        define(call)
+
+
+def test_a_trait_body_gets_the_same_check():
+    with pytest.warns(
+        FactoryWarning, match=r"^Factory 'event': f\.created = datetime\.now\(\)"
+    ):
+
+        @factory(dict)
+        def event():
+            @trait
+            def recent():
+                f.created = datetime.now()
+
+
+def test_without_source_the_message_shows_the_call_by_name():
+    with pytest.warns(
+        FactoryWarning, match=r"Pass the function instead: f\.x = datetime\.now\."
+    ):
+        define("datetime.now()")
+
+
+@pytest.mark.filterwarnings("error")
+def test_values_that_are_not_frozen_calls_pass_quietly():
+    clock = types.SimpleNamespace(now=datetime.now)
+
+    @factory(dict)
+    def event():
+        f.created = NOW
+        f.fixed = datetime(2024, 1, 1)
+        f.later = lambda: datetime.now()
+        f.other = clock.now()  # not a known owner
+        f.day = datetime.now().isoformat()  # only direct stores are checked
+        f.stamp = datetime.now
+
+        def stamp_id():
+            return uuid4()
+
+        f.id = stamp_id
+
+    assert build(event)["created"] == NOW

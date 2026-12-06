@@ -2,15 +2,18 @@
 
 import dis
 import inspect
+import linecache
 import os
 import reprlib
 import types
+import warnings
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, TypeVar, overload
 
 from ._core import (
     Factory,
     FactoryError,
+    FactoryWarning,
     _caller_site,
     _defining_factory,
     _Definition,
@@ -193,7 +196,9 @@ def _run_body(definition, body):
                 f"def {body.__name__} returned {reprlib.repr(returned)}: a body returns nothing,"
                 " and declares attributes with f.name = value"
             )
-        _check_nothing_dead(definition, body)
+        instructions = list(dis.get_instructions(body.__code__))
+        _check_nothing_dead(definition, body, instructions)
+        _warn_frozen_calls(body, instructions)
     except FactoryError as e:
         e.factory = e.factory or _defining_factory()  # the innermost frame wins
         raise
@@ -209,7 +214,7 @@ _IGNORED = {
 }
 
 
-def _check_nothing_dead(definition, body):
+def _check_nothing_dead(definition, body, instructions):
     """Refuse a def or class in the body that nothing uses: a body runs once and keeps only what
     it declared, so a factory_boy Meta, Params or post_generation hook there would be dropped."""
     code = body.__code__
@@ -222,7 +227,7 @@ def _check_nothing_dead(definition, body):
         for wrapped in _wrapped_chain(fn)
     }
     used = set(code.co_cellvars)  # captured by a nested lambda or def
-    for instruction in dis.get_instructions(code):
+    for instruction in instructions:
         if (
             instruction.opname.startswith(_LOADS)
             or instruction.opname == "STORE_GLOBAL"
@@ -253,6 +258,117 @@ def _check_nothing_dead(definition, body):
             " decorate it with @after_build or @after_create (or @trait),"
             f" or use it, as in f.{name} = {name}"
         )
+
+
+# Calls whose result goes stale when a body makes it once: name -> the owners it's read from,
+# so a model's own .today() stays quiet. A bare from-import's owner is its function's module.
+_FROZEN = {
+    "now": {"datetime", "timezone"},  # timezone: Django's django.utils.timezone
+    "utcnow": {"datetime"},
+    "today": {"datetime", "date"},
+    "time": {"time"},
+    "time_ns": {"time"},
+    "monotonic": {"time"},
+    "uuid1": {"uuid"},
+    "uuid4": {"uuid"},
+}
+_RANDOM = {"random", "secrets"}  # any lowercase function: randint, choice, token_hex...
+
+
+def _warn_frozen_calls(body, instructions):
+    """Warn about f.x = datetime.now(): the body runs once, so every build shares the value."""
+    globals_ = body.__globals__
+    for i, store in enumerate(instructions):
+        if (
+            store.opname != "STORE_ATTR"
+            or i < 2
+            or globals_.get(instructions[i - 1].argval) is not f
+            or not instructions[i - 2].opname.startswith("CALL")
+            or not (callee := _callee(instructions, i - 2, globals_))
+        ):
+            continue
+        chain, argc = callee
+        call = _source(body.__code__, instructions[i - 2]) or (
+            f"{'.'.join(chain)}({'...' if argc else ''})"
+        )
+        name = store.argval
+        fix = (
+            f"Pass the function instead: f.{name} = {call.removesuffix('()')}"
+            if call.endswith("()")
+            else f"Wrap it in a lambda: f.{name} = lambda: {call}"
+        )
+        warnings.warn_explicit(
+            f"Factory {_defining_factory()!r}: f.{name} = {call} runs once,"
+            " when the factory is defined, so every build gets the same value."
+            f" {fix}. To use one fixed value on purpose, compute it outside the body:"
+            f" {name.upper()} = {call}, then f.{name} = {name.upper()}",
+            FactoryWarning,
+            body.__code__.co_filename,
+            store.positions.lineno or body.__code__.co_firstlineno,
+            # warnings.warn's fallback name; an explicit module=None drops the warning
+            module=globals_.get("__name__", "<string>"),
+            registry=globals_.setdefault("__warningregistry__", {}),
+            module_globals=globals_,
+        )
+
+
+def _callee(instructions, call_index, globals_):
+    """(names read, argument count) of a known clock or random call, else None.
+
+    Walks back over the arguments' stack effect to the expression the call is made on,
+    a load followed by attribute reads: dt.datetime.now is ("dt", "datetime", "now").
+    """
+    call = instructions[call_index]
+    values = call.arg + (
+        call.opname == "CALL_KW"
+    )  # CALL_KW also pops the keyword names
+    depth = 0
+    i = call_index
+    while depth <= values:
+        i -= 1
+        if i < 0:
+            return None
+        op = instructions[i]
+        if op.opname not in _CALL_NOISE:
+            depth += dis.stack_effect(
+                op.opcode, op.arg if op.opcode >= dis.HAVE_ARGUMENT else None
+            )
+    while (
+        i > 0 and instructions[i].opname in _ATTRS
+    ):  # a method load: back to its object
+        i -= 1
+    base = instructions[i]
+    if not base.opname.startswith("LOAD") or not isinstance(base.argval, str):
+        return None
+    chain = [base.argval]
+    for op in instructions[i + 1 : call_index]:
+        if op.opname in _ATTRS:
+            chain.append(op.argval)
+        elif op.opname not in _CALL_NOISE:
+            break
+    if len(chain) > 1:
+        owner = chain[-2]
+    else:
+        module = getattr(globals_.get(base.argval), "__module__", None) or ""
+        owner = module.rpartition(".")[2]
+    name = chain[-1]
+    if owner in _FROZEN.get(name, ()) or (owner in _RANDOM and name.islower()):
+        return chain, call.arg
+    return None
+
+
+_ATTRS = ("LOAD_ATTR", "LOAD_METHOD")
+# Call plumbing that moves no argument: 3.11's PRECALL and KW_NAMES, 3.12+'s PUSH_NULL.
+_CALL_NOISE = ("PRECALL", "KW_NAMES", "PUSH_NULL")
+
+
+def _source(code, instruction):
+    """The source text of a one-line instruction, if the file is at hand."""
+    p = instruction.positions
+    if p is None or p.lineno != p.end_lineno or p.col_offset is None:
+        return None
+    line = linecache.getline(code.co_filename, p.lineno).encode()
+    return line[p.col_offset : p.end_col_offset].decode() or None
 
 
 # Instructions that read a local variable, across 3.11's LOAD_CLOSURE and 3.14's LOAD_FAST_BORROW.
