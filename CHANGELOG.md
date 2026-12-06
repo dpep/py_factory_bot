@@ -5,6 +5,12 @@
 ### What you must do
 
 - Write factory_bot's form of a factory_boy declaration: `f.name = fake.name` for `factory.Faker("name")`, `association(F)` for `SubFactory(F)`, `@after_create` for `post_generation`, and so on. Applies if a body, an override or an `association()` to a factory_bot factory holds a factory_boy declaration: it was stored as the value, and is now an error naming the replacement.
+- Fix the typo, or declare the attribute to pass it anyway. Applies if you pass an override one typo from a declared attribute or transient (`frist_name` for `first_name`) to `attributes_for`, or to a factory whose model takes only `**kwargs`: it reached the result silently, and is now an error suggesting the name you meant.
+
+### Fixed
+
+- A `TypedDict` model takes its own keys as overrides, `NotRequired` ones included.
+- A deep override, `author__name=`, of an association declared only in a trait you didn't apply names the override to write, instead of reaching the model.
 
 ### What you must do
 

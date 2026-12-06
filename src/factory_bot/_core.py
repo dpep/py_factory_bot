@@ -293,6 +293,11 @@ class _Definition:
         """The model this factory builds: its own, else the nearest parent's."""
         return next(d.model for d in reversed(self.lineage()) if d.model is not None)
 
+    @functools.cached_property
+    def takes_any_keyword(self):
+        # A signature costs more to read than a build; a factory's model never changes.
+        return _takes_any_keyword(self.resolved_model())
+
     def visible_traits(self):
         """Every trait this factory can apply, its own winning over a parent's of the same name."""
         return {name: t for d in self.lineage() for name, t in d.traits.items()}
@@ -328,9 +333,16 @@ class _Definition:
         layered = {n: v for layer in values[:-1] for n, v in layer.items()}
         definitions = {**layered, **{n: _Given(v) for n, v in overrides.items()}}
         passed = {**declarations, **overrides}
+        # An association declared only in a trait not applied here still names the fix.
+        everywhere = {
+            n: v
+            for layer in [*lineage, *self.visible_traits().values()]
+            for n, v in layer.attributes.items()
+        }
         for key in passed:
             head, _, rest = key.partition("__")
-            if rest and isinstance(target := _unwrap(layered.get(head)), _Association):
+            found = layered[head] if head in layered else everywhere.get(head)
+            if rest and isinstance(target := _unwrap(found), _Association):
                 shown = (
                     f'"{target.factory}"'
                     if isinstance(target.factory, str)
@@ -612,8 +624,11 @@ def _run(strategy, factory, traits, overrides, via=None, declarations=None):
     for name, value in overrides.items():
         _refuse_factory_boy_declaration(name, value, target, called=False)
     plan = definition.resolve(traits, overrides, declarations)
+    passed = {**(declarations or {}), **overrides}
     if isinstance(plan.model, type) and issubclass(plan.model, dict):
-        _reject_undeclared(strategy, definition, {**(declarations or {}), **overrides})
+        _reject_undeclared(strategy, definition, passed)
+    elif strategy == "attributes_for" or definition.takes_any_keyword:
+        _reject_near_misses(definition, passed)
     evaluator = _Evaluator(strategy, plan, via)
     token = _building.set((*_building.get(), evaluator))
     try:
@@ -661,7 +676,9 @@ def _for_factory_boy(strategy, value):
 
 def _reject_undeclared(strategy, definition, passed):
     # A dict model takes any key, so nothing downstream would catch a typo.
-    keys = definition.keys()
+    model = definition.resolved_model()
+    keys = definition.keys() | getattr(model, "__required_keys__", set())
+    keys |= getattr(model, "__optional_keys__", set())  # a TypedDict's own
     for name in passed:
         if name not in keys:
             raise FactoryError(
@@ -669,6 +686,41 @@ def _reject_undeclared(strategy, definition, passed):
                 f' To add a key it doesn\'t declare: {{**{strategy}({definition.name}), "{name}": ...}}',
                 factory=definition.name,
             )
+
+
+def _reject_near_misses(definition, passed):
+    # Where nothing downstream checks keywords, a name one typo from a declared one is a typo.
+    keys = definition.keys()
+    for name in passed:
+        if name not in keys and (near := [k for k in keys if _one_typo_apart(name, k)]):
+            raise FactoryError(
+                f"{name!r} is not an attribute of this factory.{_suggest(name, near, cutoff=0)}"
+                f" To pass it anyway, declare it in the factory: f.{name} = ...",
+                factory=definition.name,
+            )
+
+
+def _one_typo_apart(a, b):
+    """One letter added, dropped or changed, or two neighbours swapped, in names of 3+ letters
+    (x and y are two names): author_id isn't one typo from author."""
+    if abs(len(a) - len(b)) > 1 or min(len(a), len(b)) < 3:
+        return False
+    if len(a) > len(b):
+        a, b = b, a
+    i = next((i for i, (x, y) in enumerate(zip(a, b, strict=False)) if x != y), len(a))
+    if len(a) < len(b):
+        return a[i:] == b[i + 1 :]
+    swapped = a[:i] + a[i + 1 : i + 2] + a[i : i + 1] + a[i + 2 :]
+    return a[i + 1 :] == b[i + 1 :] or swapped == b
+
+
+def _takes_any_keyword(model):
+    """Whether model's signature is **kwargs alone, so it can't reject a misspelt keyword."""
+    try:
+        params = list(_signature(model).parameters.values())
+    except (TypeError, ValueError):
+        return False
+    return [p.kind for p in params] == [inspect.Parameter.VAR_KEYWORD]
 
 
 def _construct(strategy, plan, evaluator):
@@ -1166,8 +1218,8 @@ def _lookup(name):
     return _registry[name]
 
 
-def _suggest(name, options):
-    close = difflib.get_close_matches(name, list(options), n=1)
+def _suggest(name, options, cutoff=0.6):
+    close = difflib.get_close_matches(name, list(options), n=1, cutoff=cutoff)
     return f" Did you mean {close[0]!r}?" if close else ""
 
 

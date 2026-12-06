@@ -46,7 +46,7 @@ def test_a_model_error_names_the_factory():
 
 
 def test_an_unknown_keyword_suggests_an_attribute_of_the_factory():
-    def post(**kwargs):  # Django's wording
+    def post(*args, **kwargs):  # Django's signature and wording
         names = ", ".join(repr(k) for k in kwargs if k != "title")
         raise TypeError(f"Post() got unexpected keyword arguments: {names}")
 
@@ -102,6 +102,70 @@ def test_an_association_in_a_body_checks_its_keys_against_its_factory():
         build(book)
 
 
+class Kwargs:
+    """A model that takes any keyword, so it can't catch a typo."""
+
+    def __init__(self, **kwargs):
+        self.kwargs = kwargs
+
+
+def test_a_near_miss_on_a_kwargs_only_model_is_an_error_naming_the_fix():
+    @factory(Kwargs)
+    def k():
+        f.first_name = "Ann"
+
+    with pytest.raises(FactoryError) as excinfo:
+        build(k, frist_name="x")
+    assert str(excinfo.value) == (
+        "Factory 'k': 'frist_name' is not an attribute of this factory. Did you mean 'first_name'?"
+        " To pass it anyway, declare it in the factory: f.frist_name = ..."
+    )
+
+
+def test_a_near_miss_of_a_transient_is_an_error():
+    @factory(Kwargs)
+    def badge():
+        f.loud = transient(False)
+
+    with pytest.raises(FactoryError, match="Did you mean 'loud'?"):
+        build(badge, lod=True)
+
+
+def test_a_kwargs_only_model_takes_any_other_key():
+    @factory(Kwargs)
+    def k():
+        f.first_name = "Ann"
+        f.x = 1
+
+    assert build(k, last_name="Lee", count=3, y=2).kwargs == {
+        "first_name": "Ann",
+        "x": 1,
+        "last_name": "Lee",
+        "count": 3,
+        "y": 2,
+    }
+
+
+def test_attributes_for_refuses_a_near_miss_on_any_model():
+    @factory(User)
+    def user():
+        f.username = "ann"
+
+    with pytest.raises(FactoryError, match="Did you mean 'username'?"):
+        attributes_for(user, usernames="x")
+    assert attributes_for(user, email="a@b.c") == {"username": "ann", "email": "a@b.c"}
+
+
+def test_a_model_that_checks_its_own_keywords_gets_every_override():
+    @factory(User)
+    def user():
+        f.first_name = "Ann"
+
+    assert build(user, last_name="Lee").last_name == "Lee"
+    with pytest.raises(TypeError):
+        build(user, frist_name="x")
+
+
 def test_a_dict_model_takes_any_key_a_layer_declares():
     @factory(dict)
     def author():
@@ -143,6 +207,33 @@ def test_a_double_underscore_override_of_an_association_names_the_override_to_wr
     with pytest.raises(FactoryError) as excinfo:
         build("post", author__first_name="Bea")
     assert str(excinfo.value) == message
+
+
+def test_a_deep_override_of_an_association_in_an_unapplied_trait_names_the_fix():
+    @factory(User)
+    def author():
+        pass
+
+    @factory(Post)
+    def post():
+        @trait
+        def with_author():
+            f.author = association("author")
+
+    with pytest.raises(FactoryError, match=r"author=association\(\"author\""):
+        build("post", author__first_name="Bea")
+
+
+def test_a_typed_dict_takes_its_own_optional_keys():
+    class Payload(TypedDict, total=False):
+        name: str
+        nickname: str
+
+    @factory(Payload)
+    def payload():
+        f.name = "Ann"
+
+    assert build(payload, nickname="A") == {"name": "Ann", "nickname": "A"}
 
 
 def test_a_deep_override_hint_names_the_associations_factory_not_the_attribute():

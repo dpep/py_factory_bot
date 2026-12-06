@@ -13,6 +13,7 @@ from support.django_app.models import Author, Book, Note
 from factory_bot import (
     after_create,
     association,
+    build,
     create,
     create_list,
     f,
@@ -109,3 +110,9 @@ def test_a_django_test_case_rolls_its_rows_back():
 
     assert result.wasSuccessful(), result.errors + result.failures
     assert Book.objects.count() == Author.objects.count() == 0
+
+
+def test_django_checks_its_own_keywords():
+    define_factories()
+    with pytest.raises(TypeError, match="nmae"):
+        build("author", nmae="Bea")
