@@ -209,7 +209,8 @@ def _flatten(kwargs):
     for key, value in kwargs.items():
         if not isinstance(value, _Context):
             flat[key] = value
-        for sub, v in getattr(value, "overrides", {}).items():
+            continue
+        for sub, v in value.overrides.items():
             flat[f"{key}__{sub}"] = v
     return flat
 
