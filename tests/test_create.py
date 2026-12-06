@@ -47,7 +47,7 @@ def test_a_falsy_hook_is_still_the_hook():
     assert saved == [{"x": 1}]
 
 
-def test_an_object_without_save_names_both_fixes():
+def test_an_object_without_save_names_the_fixes():
     @factory(dict)
     def point():
         f.x = 1
@@ -55,7 +55,8 @@ def test_an_object_without_save_names_both_fixes():
     with pytest.raises(
         FactoryError,
         match=r"^Factory 'point': can't create this dict: it has no save\(\)\. "
-        r"Give it a save\(\) method, or call persist_with\(\) with a function or a SQLAlchemy session"
+        r"To make one without saving, call build\(point\)\. To save it, give it a save\(\) method,"
+        r" or call persist_with\(\) with a function or a SQLAlchemy session"
         r" \(in a test with a database, the fixture that calls it didn't run,"
         r" or ran after this fixture: make it autouse\)\.$",
     ):

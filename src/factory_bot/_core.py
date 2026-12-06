@@ -1214,18 +1214,21 @@ def _persist(evaluator, obj):
     savers = _savers()
     if _at_bottom(savers) and not hasattr(obj, "save"):
         raise evaluator.error(
-            _no_save("create", obj)
+            _no_save("create", obj, build=f"build({evaluator.plan.factory})")
             + " (in a test with a database, the fixture that calls it didn't run,"
             " or ran after this fixture: make it autouse)."
         )
     _save(obj, savers)
 
 
-def _no_save(verb, obj):
-    return (
-        f"can't {verb} this {type(obj).__name__}: it has no save()."
-        " Give it a save() method, or call persist_with() with a function or a SQLAlchemy session"
+def _no_save(verb, obj, build=None):
+    fix = "a save() method, or call persist_with() with a function or a SQLAlchemy session"
+    lead = (
+        f"To make one without saving, call {build}. To save it, give it"
+        if build
+        else "Give it"
     )
+    return f"can't {verb} this {type(obj).__name__}: it has no save(). {lead} {fix}"
 
 
 # By subclass, not duck type: a MutableMapping like os.environ must not be cloned.
