@@ -332,8 +332,9 @@ def as_factory_boy(factory: str | Factory[Any], /) -> type[Any]:
 
 
 def clear_factories() -> None:
-    _cleared.names = set(_registry)
-    _cleared.site = _caller_site()
+    if _registry:  # an autouse fixture clears again: keep what the first clear removed
+        _cleared.names = set(_registry)
+        _cleared.site = _caller_site()
     _registry.clear()
 
 
@@ -1143,7 +1144,8 @@ def _persist(evaluator, obj):
     if _at_bottom(savers) and not hasattr(obj, "save"):
         raise evaluator.error(
             _no_save("create", obj)
-            + " (in a test with a database, the fixture that calls it didn't run)."
+            + " (in a test with a database, the fixture that calls it didn't run,"
+            " or ran after this fixture: make it autouse)."
         )
     _save(obj, savers)
 
