@@ -1,8 +1,6 @@
 # Migrating from factory_boy
 
-factory_bot covers the ground factory_boy does: factories, sequences, traits, associations and callbacks. This page shows what you gain, how each factory_boy idea maps across, and how to move factories and call sites in any order while both libraries run in the same suite.
-
-Its samples build on each other, as the [guide](https://github.com/dpep/py_factory_bot/blob/main/docs/guide.md)'s do.
+factory_bot covers what factory_boy does: factories, sequences, traits, associations and callbacks. Both libraries run in one suite, so factories and call sites move one at a time, in any order. Start with the [concept map](#concept-map); the [cheat sheet](https://github.com/dpep/py_factory_bot/blob/main/docs/cheatsheet.md) has the whole API on one page. The samples build on each other.
 
 - [What you get](#what-you-get)
 - [Concept map](#concept-map)
@@ -16,15 +14,14 @@ Its samples build on each other, as the [guide](https://github.com/dpep/py_facto
 
 ## What you get
 
-- **Typed results.** `@factory(Author)` returns a `Factory[Author]`, so `build(author)`, `create(author)` and `build_list(author, 3)` are typed for your editor and type checker.
-- **One value rule instead of declaration classes.** A function is called on every build, with its parameters filled from the attributes of the same name; a container is copied. That one rule covers what `LazyAttribute`, `LazyFunction`, `SelfAttribute`, `Faker`, `Dict` and `List` do.
-- **Callbacks read transients by name.** `def add_groups(user, groups)` gets the `groups` transient directly. See [A factory, translated](#a-factory-translated).
-- **Associations follow the strategy everywhere.** `create` creates an `association()` first, whether it's an attribute's value or called from a lambda, a list comprehension or a callback.
-- **`author_id=7` skips the association.** The model gets `author_id=7`, and no author is made.
-- **The same fake data alone or in the suite.** The pytest plugin reseeds `fake` for every test and fixture, prints the seed in the header (`factory_bot: seed=0, reset_sequences=off`), and follows [pytest-randomly](https://github.com/pytest-dev/pytest-randomly)'s seed, so `--randomly-seed=N` replays a run's data.
-- **SQLAlchemy ids right away.** `persist_with(session)` adds and flushes each object, so ids and foreign keys are set, and never commits. Set in a fixture, it lasts until that fixture ends.
-- **`lint()`** builds every factory once, then once with each trait, and returns the calls it checked. A failure raises `LintError`, which lists every failing call, and its `failures` hold them as data (call, factory, traits, error, file:line) for a script to act on.
-- **Errors that point at the fix.** They name the factory, the attribute and its line, and suggest the name you meant.
+- **Typed results.** `@factory(Author)` returns a `Factory[Author]`, so `build(author)` is an `Author`.
+- **One value rule instead of declaration classes.** A function is called on every build, with its parameters filled from the attributes of the same name; a container is copied. That covers `LazyAttribute`, `LazyFunction`, `SelfAttribute`, `Faker`, `Dict` and `List`.
+- **Callbacks read transients by name.** `def add_groups(user, groups)` gets the `groups` transient.
+- **Associations follow the strategy everywhere**, even called from a lambda, a comprehension or a callback; `author_id=7` skips one.
+- **The same fake data alone or in the suite.** The plugin reseeds `fake` per test and fixture, and follows [pytest-randomly](https://github.com/pytest-dev/pytest-randomly)'s `--randomly-seed`.
+- **SQLAlchemy ids right away.** `persist_with(session)` adds and flushes, never commits.
+- **`lint()`** builds every factory and trait, and reports every failure at once.
+- **Errors that point at the fix**, naming the factory, the attribute and its line.
 
 Most of that in one sample:
 
@@ -350,25 +347,7 @@ assert create(tagged_author).tags == []
 
 ### RelatedFactory and RelatedFactoryList
 
-The parent is saved first, then creates its children in `after_create`. A transient sets how many:
-
-```python
-from factory_bot import create_list
-
-
-@factory(parent=author)
-def novelist():
-    f.book_count = transient(3)
-
-    @after_create
-    def add_books(novelist, book_count):
-        create_list(book, book_count, author=novelist)
-
-
-saved.clear()
-create(novelist, book_count=2)
-assert [type(o).__name__ for o in saved] == ["Author", "Book", "Book"]
-```
+The parent is saved first, then creates its children in `after_create`, with a transient for how many: the guide's [Has-many](https://github.com/dpep/py_factory_bot/blob/main/docs/guide.md#has-many) recipe.
 
 To turn a related object off per call, as `AuthorFactory(bio=None)` did, make a flag transient and create the object only when it's truthy. The call site keeps `bio=None`:
 
@@ -398,7 +377,7 @@ create(profiled_author)
 assert type(saved[-1]).__name__ == "Bio"
 ```
 
-A related row with no factory of its own is `save(Profile(user=novelist))` in the same callback: it saves the way `create` does. `after_create` doesn't run on `build`. When the parent holds the list instead, call `association()` in a lambda, as `shelf` does in [What you get](#what-you-get).
+`save()` saves a related row with no factory of its own, as `Bio` above, the way `create` does. `after_create` doesn't run on `build`. When the parent holds the list instead, call `association()` in a lambda, as `shelf` does in [What you get](#what-you-get).
 
 ### Iterator
 
@@ -542,14 +521,20 @@ The fixtures share the factories' names, so they call by name ([Names that colli
 
 ## Migrating gradually
 
-Both libraries run in one suite, and `association()`, `build()`, `create()`, `build_list()` and `create_list()` take a factory_boy class too. So factories and call sites move in any order, one change at a time:
+`association()`, `build()`, `create()`, `build_list()` and `create_list()` take a factory_boy class too, so factories and call sites move in any order, one change at a time:
 
 1. Switch a call site: `UserFactory()` becomes `create(UserFactory)`, and `UserFactory.build(admin=True)` becomes `build(UserFactory, "admin")`.
 2. Point a factory_bot factory at one that hasn't moved: `f.account = association(AccountFactory)`.
 3. Move a factory. Each switched use then changes only its name: `create(UserFactory)` becomes `create(user)`. Run `lint()` as you go.
 4. Once the last factory_boy factory is gone, replace `mute_signals` and uninstall factory_boy.
 
-factory_boy still makes the object its own way: `create` calls `UserFactory.create()`, so its `SubFactory`s, `django_get_or_create` ([get_or_create](#get_or_create)), session and `post_generation` behave as before, and `persist_with` doesn't apply. A trait name turns on that `Params` trait: `"admin"` passes `admin=True`. Overrides pass through, `author__name=` included, but a factory_bot factory refuses a deep override, so `author=association(author, name="Bea")` is the form that survives the move; a Faker method or `association()` passed in is resolved first. `attributes_for()` takes only factory_bot factories. A class written `Factory[User]` gives `User`-typed results; import it with `from factory.base import Factory`, since type checkers don't see `factory.Factory` as exported.
+Passed a factory_boy class, factory_bot lets factory_boy make the object its own way:
+
+- `create` calls `UserFactory.create()`, so its `SubFactory`s, `django_get_or_create` ([get_or_create](#get_or_create)), session and `post_generation` behave as before, and `persist_with` doesn't apply.
+- A trait name turns on that `Params` trait: `"admin"` passes `admin=True`.
+- Overrides pass through, `author__name=` included, but a factory_bot factory refuses a deep override, so write `author=association(author, name="Bea")` to survive the move. A Faker method or `association()` passed in is resolved first.
+- `attributes_for()` takes only factory_bot factories.
+- A class written `Factory[User]` gives `User`-typed results. Import it with `from factory.base import Factory`, since type checkers don't see `factory.Factory` as exported.
 
 In a module that uses both, alias one import: factory_bot's `factory` and factory_boy's package share a name. Mind `import factory.fuzzy` ([Names that collide](#names-that-collide)).
 
@@ -580,7 +565,13 @@ assert build(AuthorFactory, name="Bea").name == "Bea"
 assert build(paperback, author_id=7).author is None
 ```
 
-A factory_boy parent reaches a moved factory through `as_factory_boy()`: a factory_boy class, `BookFactory` for `book`, with `Book` as its model and the same class on every call. Its `build` and `create` run factory_bot's, to match the parent, so `create` saves through `persist_with`. It reads keywords the way factory_boy writes them: `book__author__name=` becomes `author=association(author, name=...)`, at any depth, and a trait name with `True` turns that trait on, `False` leaves it off. `build_batch` and `create_batch` work, and for a factory whose model is a class, `factory.build(dict, FACTORY_CLASS=...)` gives `attributes_for`.
+### as_factory_boy
+
+A factory_boy parent reaches a moved factory through `as_factory_boy()`, which returns a factory_boy class (`BookFactory` for `book`, with `Book` as its model, the same class on every call):
+
+- Its `build` and `create` run factory_bot's, to match the parent, so `create` saves through `persist_with`.
+- It reads keywords the way factory_boy writes them: `book__author__name=` becomes `author=association(author, name=...)`, at any depth. A trait name with `True` turns that trait on; `False` leaves it off.
+- `build_batch` and `create_batch` work. For a factory whose model is a class, `factory.build(dict, FACTORY_CLASS=...)` gives `attributes_for`.
 
 ```python
 from factory_bot import as_factory_boy
@@ -604,13 +595,22 @@ assert review.book.author.name == "Bea" and review.book.id is None
 assert ReviewFactory.create().book.id  # created, and saved, by factory_bot
 ```
 
-pytest-factoryboy's `register()` takes it and generates `book` and `book_factory`, and `book.author` is the test's `author` fixture. It generates no `book__<attr>` value fixture for a plain attribute, since factory_bot computes those, so pass values directly: `book_factory(title="Dune")`, or a hand-written fixture as in [pytest-factoryboy fixtures](#pytest-factoryboy-fixtures). A test that parametrizes `book__title` fails collection with `function uses no argument 'book__title'`. A keyword to `register()`, `register(as_factory_boy("book"), "dune", title="Dune")`, is dropped silently, as pytest-factoryboy drops any keyword its factory doesn't declare: write that fixture by hand too. An association does get one, so a test parametrizes `book__author` with an object. A factory_boy subclass's declaration that reads a plain attribute, `LazyAttribute(lambda o: o.title)`, fails with factory_boy's `AttributeError`: move it into the factory_bot factory.
+A factory_boy subclass's declaration that reads a plain attribute, `LazyAttribute(lambda o: o.title)`, fails with factory_boy's `AttributeError`: move it into the factory_bot factory.
 
-A bare association, `association(author)` or `association(AuthorFactory)`, needs only the fixture named after its target's model, so `author` may be registered, bridged or hand-written. When the target is a factory_boy class, a test parametrizes its value fixtures, `author__name`, as before. factory_bot builds the rest itself, unwired, since that fixture would build something else: an association with traits or overrides, `association(author, "famous")`; one to a factory not named after its model's fixture, `association(guest_author)`; one to the factory's own model, like a `parent`; and one to a model with no `__name__`, like a `functools.partial`. A string, `association("author")`, is looked up when `as_factory_boy(book)` first runs, including a module-level `BookFactory = as_factory_boy(book)`, so define or import `author` first: a bare one naming a factory not defined yet is an error saying so. With no `author` fixture, collection fails with `fixture 'author' not found`, as pytest-factoryboy fails for a `SubFactory` to a factory that isn't registered: register it, or write the fixture. A factory_boy parent's `SubFactory(as_factory_boy(book))` needs `book`'s fixtures as well, as for any `SubFactory`, so keep `register(as_factory_boy(book))` until its parents move, and override just the object fixture by defining `book` after it.
+### register() with as_factory_boy
 
-`register()` names the object fixture after the model, so a second factory for `Book` needs a name of its own, or it replaces `book`: `register(as_factory_boy(paperback), _name="paperback")`.
+pytest-factoryboy's `register(as_factory_boy(book))` generates `book` and `book_factory`, and `book.author` is the test's `author` fixture.
 
-The object fixtures `register()` generates create, so make the fixture that calls `persist_with` autouse, or it may run after them; a model with no `save()` (a dataclass, pydantic or attrs model) needs that `persist_with` before they work.
+- **Value fixtures.** It generates no `book__<attr>` fixture for a plain attribute, since factory_bot computes those: pass values directly, `book_factory(title="Dune")`, or hand-write a fixture as in [pytest-factoryboy fixtures](#pytest-factoryboy-fixtures). A test that parametrizes `book__title` fails collection with `function uses no argument 'book__title'`. An association does get one, so a test parametrizes `book__author` with an object.
+- **Keywords are dropped.** `register(as_factory_boy("book"), "dune", title="Dune")` drops `title` silently, as pytest-factoryboy drops any keyword its factory doesn't declare: hand-write that fixture too.
+- **Which associations are wired.** A bare association, `association(author)` or `association(AuthorFactory)`, uses the fixture named after its target's model, so `author` may be registered, bridged or hand-written; when the target is a factory_boy class, a test parametrizes `author__name` as before. factory_bot builds the rest itself, unwired, since that fixture would build something else: an association with traits or overrides (`association(author, "famous")`), one to a factory not named after its model's fixture (`association(guest_author)`), one to the factory's own model (a `parent`), and one to a model with no `__name__` (a `functools.partial`).
+- **Missing fixture.** With no `author` fixture, collection fails with `fixture 'author' not found`, as pytest-factoryboy fails for an unregistered `SubFactory`: register it, or write the fixture.
+- **Strings.** `association("author")` is looked up when `as_factory_boy(book)` first runs, a module-level `BookFactory = as_factory_boy(book)` included, so define or import `author` first; a bare one naming a factory not defined yet is an error saying so.
+- **factory_boy parents.** A parent's `SubFactory(as_factory_boy(book))` needs `book`'s fixtures, as for any `SubFactory`, so keep `register(as_factory_boy(book))` until its parents move. To override just the object fixture, define `book` after it.
+- **Two factories, one model.** `register()` names the object fixture after the model, so a second factory for `Book` needs its own name, or it replaces `book`: `register(as_factory_boy(paperback), _name="paperback")`.
+- **Saving.** The generated object fixtures create, so make the fixture that calls `persist_with` autouse, or it may run after them. A model with no `save()` (a dataclass, pydantic or attrs model) needs that `persist_with` before they work.
+
+### Seeding
 
 The two libraries seed separately: the factory_bot plugin doesn't reseed factory_boy's Faker, and `reseed_random` doesn't reach `fake`. Whatever seeds factory_boy today keeps doing so until its last factory goes.
 
