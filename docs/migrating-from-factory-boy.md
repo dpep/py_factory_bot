@@ -276,7 +276,7 @@ assert isinstance(build(user, first_name=fake.first_name).first_name, str)
 | You wrote | You see | Write instead |
 |---|---|---|
 | `SubFactory(post)`, `post` a factory_bot factory | `ValueError: A factory= argument must receive either a class or the fully qualified path to a Factory subclass; got <Factory 'post'> instead.` | `SubFactory(as_factory_boy(post))` ([Migrating gradually](#migrating-gradually)) |
-| `factory.build(dict, FACTORY_CLASS=post)` | `TypeError: issubclass() arg 1 must be a class` | `attributes_for(post)`, or `FACTORY_CLASS=as_factory_boy(post)` |
+| `factory.build(dict, FACTORY_CLASS=post)` | `TypeError: issubclass() arg 1 must be a class` | `attributes_for(post)`, or `FACTORY_CLASS=as_factory_boy(post)` when `post`'s model is a class |
 | `class Meta` in a body | `class Meta (...) does nothing inside def post` | `@factory(Post)`, and `persist_with(...)` for saving |
 | `class Params` in a body | `class Params (...) does nothing inside def post` | `f.x = transient(default)`, and `@trait` for each `Trait` |
 | a `post_generation` def in a body | `def tags (...) is never used inside def post` | `@after_create`, with its input as a transient ([post_generation](#post_generation)) |
@@ -488,7 +488,7 @@ assert build(AuthorFactory, name="Bea").name == "Bea"
 assert build(paperback, author_id=7).author is None
 ```
 
-A factory_boy parent reaches a moved factory through `as_factory_boy()`: a factory_boy class, `BookFactory` for `book`, with `Book` as its model and the same class on every call. Its `build` and `create` run factory_bot's, to match the parent, so `create` saves through `persist_with`. It reads keywords the way factory_boy writes them: `book__author__name=` becomes `author=association(author, name=...)`, at any depth, and a trait name with `True` turns that trait on, `False` leaves it off. `build_batch` and `create_batch` work, and `factory.build(dict, FACTORY_CLASS=...)` gives `attributes_for`.
+A factory_boy parent reaches a moved factory through `as_factory_boy()`: a factory_boy class, `BookFactory` for `book`, with `Book` as its model and the same class on every call. Its `build` and `create` run factory_bot's, to match the parent, so `create` saves through `persist_with`. It reads keywords the way factory_boy writes them: `book__author__name=` becomes `author=association(author, name=...)`, at any depth, and a trait name with `True` turns that trait on, `False` leaves it off. `build_batch` and `create_batch` work, and for a factory whose model is a class, `factory.build(dict, FACTORY_CLASS=...)` gives `attributes_for`.
 
 ```python
 from factory_bot import as_factory_boy

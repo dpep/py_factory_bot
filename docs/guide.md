@@ -392,7 +392,7 @@ import factories  # noqa: F401  # registers every factory
 
 Tests then use `build("user")`, or `from factories import user` for types.
 
-`import factories` works with pytest's default import mode when `tests/` has no `__init__.py`. If `tests/` is a package, write `from . import factories`. Under `--import-mode=importlib`, add `pythonpath = ["tests"]` to your pytest config.
+`import factories` works with pytest's default import mode when `tests/` has no `__init__.py`. If `tests/` is a package, write `from . import factories` in the conftest, and `from tests.factories import user` in tests. Under `--import-mode=importlib`, add `pythonpath = ["tests"]` to your pytest config.
 
 Define factories at module level, not in tests or fixtures, since names are global. In a REPL, or before reloading the module, call `clear_factories()`.
 
@@ -688,7 +688,7 @@ Some point at a section here:
 
 | | |
 |---|---|
-| `@factory(Model)`, `@factory(parent=f)`, `@factory(Model, parent=f)` | Register a factory named after the function, returning a `Factory`. |
+| `@factory(Model)`, `@factory(parent=user)`, `@factory(Model, parent=user)` | Register a factory named after the function, returning a `Factory`. |
 | `@trait` | A named set of attributes inside a factory. |
 | `f.name = value` | Declare an attribute: see [the value rule](#the-value-rule). |
 | `sequence(fn)` | `fn(n, **dependencies)` for n = 1, 2, 3... |
