@@ -206,6 +206,23 @@ def transient(value: object) -> object:
     return _Transient(value)
 
 
+def as_factory_boy(factory: str | Factory[Any], /) -> type[Any]:
+    """A factory_boy factory class that builds and creates through this factory, for factory_boy parents.
+
+    Named after the factory (PostFactory for post), with its model as Meta.model, and the same
+    class on every call. Keywords arrive the way factory_boy writes them: admin=True turns on
+    a trait, author__name= overrides an association.
+    """
+    definition = _lookup(_name_of(factory))
+    try:
+        from . import _factory_boy
+    except ImportError as e:
+        raise FactoryError(
+            "as_factory_boy() needs factory_boy: pip install factory_boy"
+        ) from e
+    return _factory_boy.factory_class(definition)
+
+
 def clear_factories() -> None:
     _registry.clear()
 
@@ -227,6 +244,10 @@ class _Definition:
 
     def lineage(self):
         return [*(self.parent.lineage() if self.parent else []), self]
+
+    def resolved_model(self):
+        """The model this factory builds: its own, else the nearest parent's."""
+        return next(d.model for d in reversed(self.lineage()) if d.model is not None)
 
     def visible_traits(self):
         """Every trait this factory can apply, its own winning over a parent's of the same name."""
@@ -298,7 +319,7 @@ class _Definition:
                 and key[:-3] not in passed
                 and isinstance(_unwrap(definitions.get(key[:-3])), _Association)
             },
-            model=next(d.model for d in reversed(lineage) if d.model is not None),
+            model=self.resolved_model(),
             callbacks={
                 kind: [cb for layer in layers for cb in layer.callbacks[kind]]
                 for kind in self.callbacks
@@ -361,9 +382,11 @@ class _Sequence(_Marker):
 
 
 class _Association(_Marker):
-    def __init__(self, factory, traits, overrides):
+    def __init__(self, factory, traits, overrides, declarations=None):
         # A factory_bot factory's name, or a factory_boy class.
         self.factory, self.traits, self.overrides = factory, traits, overrides
+        # A given association's overrides from a body, evaluated as declarations.
+        self.declarations = declarations
 
     def __repr__(self):
         return f"<association {_shown(self.factory)}>"
@@ -523,7 +546,7 @@ class _Evaluator:
                     f"circular association: {' -> '.join([*chain, label])}"
                 )
         overrides, declarations = (
-            (assoc.overrides, None) if given else ({}, assoc.overrides)
+            (assoc.overrides, assoc.declarations) if given else ({}, assoc.overrides)
         )
         return _run(
             strategy, assoc.factory, assoc.traits, overrides, (label, key), declarations

@@ -1,0 +1,219 @@
+"""as_factory_boy(): a factory_bot factory as a factory_boy class, for factory_boy parents."""
+
+import sys
+from dataclasses import dataclass
+
+import factory
+import pytest
+from support.models import Post, User
+
+import factory_bot
+from factory_bot import (
+    FactoryError,
+    as_factory_boy,
+    association,
+    build,
+    clear_factories,
+    f,
+    persist_with,
+    trait,
+)
+from factory_bot import factory as bot_factory
+
+pytest_plugins = ["pytester"]
+
+
+@dataclass
+class Comment:
+    body: str = ""
+    post: Post | None = None
+
+
+@pytest.fixture
+def user():
+    @bot_factory(User)
+    def user():
+        f.first_name = "Ann"
+
+        @trait
+        def admin():
+            f.admin = True
+
+    return user
+
+
+@pytest.fixture
+def post(user):
+    @bot_factory(Post)
+    def post():
+        f.title = "Hello"
+        f.author = association(user, last_name=lambda: "Lee")
+
+    return post
+
+
+@pytest.fixture
+def comment_factory(post):
+    class CommentFactory(factory.Factory):
+        class Meta:
+            model = Comment
+
+        body = "Nice"
+        post = factory.SubFactory(
+            as_factory_boy("post")
+        )  # the class body sees the fixture
+
+    return CommentFactory
+
+
+def test_the_class_is_named_and_modelled_after_the_factory(post):
+    cls = as_factory_boy(post)
+    assert (cls.__name__, cls._meta.model) == ("PostFactory", Post)
+    assert as_factory_boy("post") is cls
+
+
+def test_a_redefined_factory_gets_a_new_class(post):
+    old = as_factory_boy(post)
+    clear_factories()
+
+    @bot_factory(Post)
+    def post():
+        f.title = "Again"
+
+    assert as_factory_boy(post) is not old
+
+
+def test_build_and_create_follow_the_parent(comment_factory):
+    built = comment_factory.build()
+    assert (built.post.title, built.post.author.last_name) == ("Hello", "Lee")
+    assert not (built.post.saved or built.post.author.saved)
+
+    created = comment_factory.create()
+    assert created.post.saved and created.post.author.saved
+
+
+def test_create_saves_through_persist_with(comment_factory):
+    saved = []
+    persist_with(saved.append)
+    made = comment_factory.create()
+    assert saved == [made.post.author, made.post]
+
+
+def test_overrides_reach_the_factory(comment_factory):
+    assert comment_factory.build(post__title="Hi").post.title == "Hi"
+
+
+def test_deep_keys_become_associations(comment_factory):
+    made = comment_factory.build(post__author__first_name="Bea")
+    # The body's association overrides still apply, evaluated as the body wrote them.
+    assert (made.post.author.first_name, made.post.author.last_name) == ("Bea", "Lee")
+
+
+def test_deep_keys_nest_and_name_traits(post):
+    @bot_factory(Comment)
+    def comment():
+        f.post = association(post)
+
+    made = as_factory_boy(comment).build(post__author__admin=True)
+    assert made.post.author.admin
+
+
+def test_a_deep_key_into_a_factory_boy_association_passes_through(user):
+    class AuthorFactory(factory.Factory):
+        class Meta:
+            model = User
+
+        first_name = "Boy"
+
+    @bot_factory(Post)
+    def post():
+        f.author = association(AuthorFactory, last_name="Lee")
+
+    author = as_factory_boy(post).build(author__first_name="Bea").author
+    assert (author.first_name, author.last_name) == ("Bea", "Lee")
+
+
+@pytest.mark.parametrize(("flag", "admin"), [(True, True), (False, False)])
+def test_a_trait_is_a_flag(user, flag, admin):
+    assert as_factory_boy(user).build(admin=flag).admin is admin
+
+
+def test_batches_follow_the_strategy(post):
+    cls = as_factory_boy(post)
+    assert [p.saved for p in cls.build_batch(2)] == [False, False]
+    assert [p.saved for p in cls.create_batch(2, title="Hi")] == [True, True]
+
+
+def test_a_dict_build_gives_its_attributes(post):
+    attributes = factory.build(dict, FACTORY_CLASS=as_factory_boy(post), title="Hi")
+    assert attributes == {"title": "Hi"}
+
+
+def test_factory_bot_builds_the_class_too(post):
+    assert build(as_factory_boy(post), title="Hi").title == "Hi"
+
+
+def test_it_needs_factory_boy(post, monkeypatch):
+    for name in ("factory", "factory.base"):
+        monkeypatch.setitem(sys.modules, name, None)
+    monkeypatch.delitem(sys.modules, "factory_bot._factory_boy", raising=False)
+    monkeypatch.delattr(factory_bot, "_factory_boy", raising=False)
+    with pytest.raises(FactoryError, match="pip install factory_boy"):
+        as_factory_boy(post)
+
+
+def test_it_takes_a_factory_bot_factory():
+    with pytest.raises(FactoryError, match="pass a factory_bot factory"):
+        as_factory_boy(factory.DictFactory)
+
+
+REGISTERED = """
+import factory
+from dataclasses import dataclass
+from pytest_factoryboy import register
+
+from factory_bot import as_factory_boy, f
+from factory_bot import factory as bot_factory
+
+
+@dataclass
+class Post:
+    title: str = ""
+
+    def save(self):
+        self.saved = True
+
+
+@dataclass
+class Comment:
+    body: str = ""
+    post: Post | None = None
+
+
+@bot_factory(Post)
+def post():
+    f.title = "Hello"
+
+
+@register
+class CommentFactory(factory.Factory):
+    class Meta:
+        model = Comment
+
+    body = "Nice"
+    post = factory.SubFactory(as_factory_boy(post))
+
+
+register(as_factory_boy(post))
+
+
+def test_fixtures(comment, post, post_factory):
+    assert comment.post is post and post.saved
+    assert post_factory is as_factory_boy("post")
+"""
+
+
+def test_pytest_factoryboy_registers_it(pytester):
+    pytest.importorskip("pytest_factoryboy")
+    pytester.makepyfile(test_registered=REGISTERED)
+    pytester.runpytest("-p", "no:randomly").assert_outcomes(passed=1)
