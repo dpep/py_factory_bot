@@ -13,6 +13,7 @@
 ### Fixed
 
 - A `TypedDict` model takes its own keys as overrides, `NotRequired` ones included.
+- `association(AuthorFactory, name=lambda: ...)` in a body calls the function, as it does for a factory_bot factory, instead of handing factory_boy the function. One that takes parameters is an error: there are no factory_boy attributes to fill them from.
 - A deep override, `author__name=`, of an association declared only in a trait you didn't apply names the override to write, instead of reaching the model.
 
 ### What you must do

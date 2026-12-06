@@ -266,3 +266,29 @@ def test_nothing_is_a_factory_boy_declaration_until_factory_boy_is_imported(
 ):
     monkeypatch.delitem(sys.modules, "factory.declarations")
     assert build(shelf, label=factory.Faker("word")).label is not None
+
+
+def test_association_overrides_in_a_body_are_evaluated_for_a_factory_boy_class():
+    @bot_factory(Shelf)
+    def shelf():
+        f.post = association(
+            PostFactory, title=lambda: "Fresh", author=association(UserFactory)
+        )
+
+    post = build(shelf).post
+    assert post.title == "Fresh" and isinstance(post.author, User)
+
+
+def test_a_factory_boy_association_override_that_takes_parameters_is_an_error():
+    @bot_factory(Shelf)
+    def shelf():
+        f.label = "top"
+        f.post = association(PostFactory, title=lambda label: label)
+
+    with pytest.raises(
+        FactoryError,
+        match=r"'post' is an association to factory_boy's PostFactory, so title= can't take"
+        r" parameters: factory_bot has no PostFactory attributes to fill them from\."
+        r" Use factory\.LazyAttribute\(lambda o: \.\.\.\), or move PostFactory to factory_bot\.",
+    ):
+        build(shelf)

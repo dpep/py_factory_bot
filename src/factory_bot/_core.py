@@ -590,6 +590,16 @@ class _Evaluator:
             )
         return result
 
+    def declared_for_factory_boy(self, name, cls, key, value):
+        """A body's association override, evaluated before factory_boy's class gets it."""
+        if _is_lazy(value) and any(_dependencies(value, 0)[:2]):
+            raise self.error(
+                f"{name!r} is an association to factory_boy's {cls.__name__}, so {key}= can't take"
+                f" parameters: factory_bot has no {cls.__name__} attributes to fill them from."
+                f" Use factory.LazyAttribute(lambda o: ...), or move {cls.__name__} to factory_bot.{_where(value)}"
+            )
+        return self.evaluate(name, value)
+
     def missing_hint(self, dep, kind):
         """What to write instead of a parameter that names no attribute."""
         traits = _registry[self.plan.factory].visible_traits()
@@ -614,9 +624,13 @@ class _Evaluator:
         # attributes_for omits associations, but a dependent attribute may still need the object.
         strategy = "create" if self.strategy == "create" else "build"
         if not isinstance(assoc.factory, str):
-            return _run_factory_boy(
-                strategy, assoc.factory, assoc.traits, assoc.overrides
-            )
+            overrides = assoc.overrides
+            if not given:  # written in a body: evaluated like this factory's attributes
+                overrides = {
+                    key: self.declared_for_factory_boy(name, assoc.factory, key, value)
+                    for key, value in overrides.items()
+                }
+            return _run_factory_boy(strategy, assoc.factory, assoc.traits, overrides)
         if assoc.factory not in _registry:
             what = f"{name!r} is an association" if name else "an association"
             raise self.error(
