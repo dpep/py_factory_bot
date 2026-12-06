@@ -233,10 +233,11 @@ def test_a_double_underscore_override_of_an_association_names_the_override_to_wr
 
     message = (
         "Factory 'post': 'author__first_name': deep overrides aren't supported."
-        ' Override the association instead: author=association("author", first_name=...)'
+        " Override the association instead:"
+        " author=association(\"author\", first_name='Bea', last_name=<value>)"
     )
     with pytest.raises(FactoryError) as excinfo:
-        build("post", author__first_name="Bea")
+        build("post", author__first_name="Bea", author__last_name=object())
     assert str(excinfo.value) == message
 
 
@@ -280,7 +281,9 @@ def test_a_deep_override_hint_names_the_associations_factory_not_the_attribute()
         FactoryError, match=r"'writer__first_name': deep overrides"
     ) as excinfo:
         build("article", writer__first_name="Bea")
-    assert str(excinfo.value).endswith(' writer=association("author", first_name=...)')
+    assert str(excinfo.value).endswith(
+        " writer=association(\"author\", first_name='Bea')"
+    )
 
 
 def test_a_double_underscore_key_that_is_no_association_gets_no_deep_override_hint():

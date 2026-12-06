@@ -8,7 +8,8 @@ import sys
 import time
 import types
 import uuid
-from datetime import UTC, date, datetime
+import warnings
+from datetime import UTC, date, datetime, timedelta
 from uuid import uuid4
 
 import pytest
@@ -59,6 +60,39 @@ def test_a_call_with_arguments_is_wrapped_in_a_lambda():
     )
 
 
+def test_a_call_inside_a_larger_expression_warns_with_the_lambda():
+    with pytest.warns(FactoryWarning) as record:
+
+        @factory(dict)
+        def account():
+            f.expires = datetime.now() + timedelta(days=30)
+
+    assert str(record[0].message) == (
+        "Factory 'account': datetime.now() runs once, when the factory is defined,"
+        " so every build shares its result. Wrap the expression in a lambda:"
+        " f.expires = lambda: datetime.now() + timedelta(days=30)."
+        " To use one fixed value on purpose, compute it outside the body."
+    )
+    line = linecache.getline(record[0].filename, record[0].lineno)
+    assert line.strip() == "f.expires = datetime.now() + timedelta(days=30)"
+
+
+def test_a_call_that_decides_something_else_warns():
+    with pytest.warns(FactoryWarning) as record:
+
+        @factory(dict)
+        def coin():
+            if random.random() < 2:
+                f.heads = True
+
+    assert str(record[0].message) == (
+        "Factory 'coin': random.random() runs once, when the factory is defined,"
+        " so every build shares its result. Move what uses it into a lambda,"
+        " f.name = lambda: <expression>, so it runs per build."
+        " To use one fixed value on purpose, compute it outside the body."
+    )
+
+
 def define(call, **names):
     """Define factory 'thing' whose body is f.x = call, compiled with no source file."""
     namespace = {"f": f, "dt": dt, "UTC": UTC, "date": date, "datetime": datetime}
@@ -92,6 +126,22 @@ def define(call, **names):
 def test_known_clock_and_random_calls_warn(call, monkeypatch):
     monkeypatch.setitem(sys.modules, "django.utils.timezone", timezone)
     with pytest.warns(FactoryWarning, match=r"^Factory 'thing': f\.x = "):
+        define(call)
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        "str(uuid4())",
+        "uuid.uuid4().hex",
+        "date.today().year",
+        "[random.random() for _ in range(2)]",
+        "{'n': random.randint(1, 9)}",
+        "list(random.random() for _ in range(2))",
+    ],
+)
+def test_a_known_call_anywhere_in_the_expression_warns(call):
+    with pytest.warns(FactoryWarning, match=r"^Factory 'thing': .* runs once"):
         define(call)
 
 
@@ -135,6 +185,8 @@ api_key.__module__ = "myapp.secrets"
         ("random.pick()", {"random": module("myapp.random", pick=api_key)}),
         ("time.time()", {"time": module("myapp.time", time=api_key)}),
         ("timezone.now()", {}),  # Django isn't loaded, so this isn't its timezone
+        ("random.setstate(random.getstate())", {}),  # makes no value
+        ("secrets.compare_digest('a', 'a')", {}),
     ],
 )
 def test_a_lookalike_of_a_clock_or_random_call_passes_quietly(call, names):
@@ -151,7 +203,6 @@ def test_values_that_are_not_frozen_calls_pass_quietly():
         f.fixed = datetime(2024, 1, 1)
         f.later = lambda: datetime.now()
         f.other = clock.now()
-        f.day = datetime.now().isoformat()  # only direct stores are checked
         f.stamp = datetime.now
 
         def stamp_id():
@@ -165,3 +216,44 @@ def test_values_that_are_not_frozen_calls_pass_quietly():
         f.at = datetime.now()  # a local, not the datetime class
 
     assert build(event)["created"] == NOW
+
+
+class LazyProxy:
+    """Evaluates itself when anything reads its __class__, as Django's settings do."""
+
+    @property
+    def __class__(self):
+        raise RuntimeError("proxy evaluated at definition")
+
+    def __call__(self):
+        return "called"
+
+    def __eq__(self, other):
+        raise RuntimeError("proxy compared at definition")
+
+    __hash__ = None  # type: ignore[assignment]
+
+    def label(self):
+        return "label"
+
+
+@pytest.mark.filterwarnings("error")
+@pytest.mark.parametrize("call", ["proxy.label()", "proxy()"])
+def test_a_lazy_proxy_is_never_evaluated_by_the_check(call):
+    assert define(call, proxy=LazyProxy())
+
+
+@pytest.mark.filterwarnings("error")
+def test_a_call_it_cannot_resolve_passes_quietly(monkeypatch):
+    def broken(*args):
+        raise RuntimeError("unexpected")
+
+    monkeypatch.setattr("inspect.getattr_static", broken)
+    assert define("datetime.now()")
+
+
+def test_a_script_with_no_loader_gets_only_the_factory_warning():
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        define("datetime.now()", __spec__=None, __name__="__main__")
+    assert [w.category for w in record] == [FactoryWarning]
