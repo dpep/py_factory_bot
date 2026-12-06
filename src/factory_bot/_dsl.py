@@ -396,15 +396,12 @@ def _warn_frozen(body, instructions, i, callee):
         # warnings.warn's fallback name; an explicit module=None drops the warning
         module=globals_.get("__name__", "<string>"),
         registry=globals_.setdefault("__warningregistry__", {}),
-        # A script's __main__ has no __spec__: 3.14 warns, or raises, at globals without a loader.
-        module_globals=globals_
-        if getattr(globals_.get("__spec__"), "loader", None)
-        else None,
     )
 
 
 def _assignment_to_f(line):
-    """(name, expression source) when the line is one f.name = expression, else None."""
+    """(name, expression source) when the line is one f.name = expression that moves into a
+    lambda's body unchanged, else None."""
     line = line.strip()
     try:
         tree = ast.parse(line)
@@ -416,6 +413,11 @@ def _assignment_to_f(line):
                 targets=[ast.Attribute(value=ast.Name(id="f"), attr=name)], value=value
             )
         ]:
+            # Wrapped, a lambda would store a function, and a walrus would bind in the lambda.
+            if isinstance(value, ast.Lambda) or any(
+                isinstance(node, ast.NamedExpr) for node in ast.walk(value)
+            ):
+                return None
             return name, ast.get_source_segment(line, value)
     return None
 

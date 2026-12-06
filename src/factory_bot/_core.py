@@ -43,10 +43,6 @@ _stack: ContextVar[tuple["_Definition", ...]] = ContextVar(
 _building: ContextVar[tuple["_Evaluator", ...]] = ContextVar(
     "factory_bot_building", default=()
 )
-# (definition, object) for each as_factory_boy() build while the pytest plugin sets up a fixture.
-_fixture_builds: ContextVar[list[tuple["_Definition", object]] | None] = ContextVar(
-    "factory_bot_fixture_builds", default=None
-)
 _logger = logging.getLogger("factory_bot")
 
 

@@ -2,10 +2,6 @@
 fixture's own scope; tell persist_with which test or fixture is running, so its hook ends with
 it; optionally reset sequences. Disable with -p no:factory_bot."""
 
-import os
-import sys
-from contextvars import ContextVar
-
 import pytest
 
 from factory_bot import _core, _fake, fake, reset_sequences
@@ -41,16 +37,6 @@ def pytest_runtest_setup(item):
     fake.seed(f"{_seed(item.config)}:{item.nodeid}")
     if item.config.getini("factory_bot_reset_sequences"):
         reset_sequences()
-    _setup.set(_Setup(item))
-
-
-# trylast: after pytest has set up the test's fixtures. pytest skips names without the prefix.
-@pytest.hookimpl(trylast=True, specname="pytest_runtest_setup")
-def pytest_runtest_setup_refuse_unread_params(item):
-    setup = _setup.get()
-    _setup.set(None)
-    if setup and (unread := setup.unread()):
-        pytest.fail(unread, pytrace=False)
 
 
 # hookwrapper, not wrapper: pluggy < 1.2 rejects wrapper= at import, breaking every run.
@@ -65,88 +51,13 @@ def pytest_fixture_setup(fixturedef, request):
     key = f"{_seed(request.config)}:{request.node.nodeid}::{fixturedef.baseid}::{fixturedef.argname}"
     if hasattr(request, "param"):
         key += f"[{_param_id(request)}]"
-    setup = _setup.get()
-    if setup:
-        setup.entering(fixturedef)
-    builds = []
-    token = _core._fixture_builds.set(builds)
     with _fake.scoped(key, outlives_test=fixturedef.scope != "function"):
         _core._enter_owner(owner)
         outcome = yield
         _core._leave_owner(owner)
-    _core._fixture_builds.reset(token)
-    if setup:
-        setup.stack.pop()
     if outcome.excinfo is None:
         # Runs before the fixture's teardown, so a persist_with there is the fixture's too.
         request.addfinalizer(lambda: _core._enter_owner(owner))
-        if setup and _defined_in(fixturedef, "pytest_factoryboy"):
-            value = outcome.get_result()
-            for definition, built in builds:
-                if built is value:
-                    setup.bridged[fixturedef.argname] = definition.name
-
-
-class _Setup:
-    """One test's fixture setup, watched for a parametrized `<fixture>__<attr>` that reaches
-    nothing: pytest-factoryboy's fixture for an as_factory_boy() class reads no such value."""
-
-    def __init__(self, item):
-        self.item = item
-        self.params = getattr(getattr(item, "callspec", None), "params", {})
-        self.stack = []  # fixtures setting up, innermost last
-        self.read = set()  # params that some fixture takes, requests, or is
-        self.taken = set()  # params the test itself asked for first
-        self.bridged = {}  # pytest-factoryboy fixture -> the factory its object came from
-
-    def entering(self, fixturedef):
-        name = fixturedef.argname
-        user_code = not (
-            _defined_in(fixturedef, "pytest_factoryboy")
-            or _defined_in(fixturedef, "_pytest")
-        )
-        self.read.update(p for p in self.params if p in fixturedef.argnames)
-        if user_code and "request" in fixturedef.argnames:
-            # It may request a param the test already asked for, from pytest's cache.
-            self.read |= self.taken
-        if name in self.params:
-            if self.stack or user_code:  # requested by a fixture, or indirect
-                self.read.add(name)
-            else:
-                self.taken.add(name)
-        self.stack.append(fixturedef)
-
-    def unread(self):
-        for name, value in self.params.items():
-            fixture, _, attr = name.partition("__")
-            factory = self.bridged.get(fixture)
-            if not factory or not attr or "__" in attr or name in self.read:
-                continue
-            return (
-                f"@pytest.mark.parametrize({name!r}, ...) in {self.item.name} sets nothing:"
-                f" the {fixture} fixture builds with as_factory_boy({factory!r}), which never"
-                f" reads {name}, so {fixture} gets its default {attr}. Pass the value where the"
-                f" object is built: create({factory!r}, {attr}={value!r}), or"
-                f" association({factory!r}, {attr}={value!r}) in another factory's call."
-                f" Or hand-write the fixture: @pytest.fixture def {fixture}({name}):"
-                f" return create({factory!r}, {attr}={name})."
-                " See docs/migrating-from-factory-boy.md#register-with-as_factory_boy"
-            )
-        return None
-
-
-_setup: ContextVar[_Setup | None] = ContextVar("factory_bot_setup", default=None)
-
-
-def _defined_in(fixturedef, package):
-    """Is the fixture's function written in this package? Read from its code object, since
-    pytest-factoryboy wraps a partial, whose __module__ is functools."""
-    module = sys.modules.get(package)
-    code = getattr(fixturedef.func, "__code__", None)
-    path = getattr(module, "__file__", None)
-    if not (code and path):
-        return False
-    return code.co_filename.startswith(os.path.dirname(path) + os.sep)
 
 
 @pytest.hookimpl(hookwrapper=True)

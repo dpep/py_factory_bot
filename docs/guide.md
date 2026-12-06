@@ -237,7 +237,7 @@ assert w.task.account is w.account
 assert len(w.items) == 2
 ```
 
-`association()` called during a build, from a lambda or a callback, builds or creates right away with the parent's strategy. That's how an association takes overrides from other attributes (`task` above), and how the parent gets a list of them (`items`). Its overrides are used as given, as `build()`'s are: `name=fake.first_name` gives a name, but any other function is stored.
+`association()` called during a build, from a lambda or a callback, builds or creates right away with the parent's strategy. That's how an association takes overrides from other attributes (`task` above), and how the parent gets a list of them (`items`). Each child in such a list makes its own associations, so a child that points back at its parent gets a new one: use [Has-many](#has-many) there. Its overrides are used as given, as `build()`'s are: `name=fake.first_name` gives a name, but any other function is stored.
 
 To replace one at build time:
 
@@ -634,13 +634,13 @@ assert Note.objects.get(pk=old.pk).created_at.year == 2020
 
 ### SQLAlchemy fixtures
 
-This fixture joins the test's session to an outer transaction that's rolled back, SQLAlchemy's own recipe, plus one line:
+This fixture joins the test's session to an outer transaction that's rolled back, SQLAlchemy's own recipe plus one `persist_with` line. A test that calls `session.commit()` is rolled back too. On SQLite, that takes SQLAlchemy's [pysqlite savepoint workaround](https://docs.sqlalchemy.org/en/20/dialects/sqlite.html#serializable-isolation-savepoints-transactional-ddl), `sqlite_savepoints` below; other databases skip it.
 
 <!-- doctest: sqlalchemy-fixtures -->
 ```python
 # tests/conftest.py
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session
 
 from factory_bot import persist_with
@@ -650,9 +650,21 @@ from myapp.models import Base
 @pytest.fixture(scope="session")
 def engine():
     engine = create_engine("sqlite://")  # your test database
+    if engine.dialect.name == "sqlite":
+        sqlite_savepoints(engine)
     Base.metadata.create_all(engine)
     yield engine
     engine.dispose()
+
+
+def sqlite_savepoints(engine):
+    @event.listens_for(engine, "connect")
+    def no_implicit_begin(dbapi_connection, connection_record):
+        dbapi_connection.isolation_level = None
+
+    @event.listens_for(engine, "begin")
+    def explicit_begin(connection):
+        connection.exec_driver_sql("BEGIN")
 
 
 @pytest.fixture
