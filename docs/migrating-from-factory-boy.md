@@ -126,12 +126,15 @@ FactoryError: Factory 'user': 'email' depends on 'usrname', which is not defined
 | `Faker("name", locale="ja_JP")` | `fake["ja_JP"].name`, seeded with `fake` |
 | `fuzzy.FuzzyChoice(xs)`, `fuzzy.FuzzyInteger(1, 9)` | `lambda: fake.random_element(xs)`, `lambda: fake.random_int(1, 9)` |
 | `Dict({...})`, `List([...])` | a plain dict or list |
+| `List([SubFactory(AddressFactory)])` | `lambda: [association(address)]`: an association inside a container builds only in a function |
+| `django.FileField(data=b"...")` | `lambda: ContentFile(b"...", name="example.dat")`. For `file__data=` call sites, `f.file_data = transient(b"...")` and `f.file = lambda file_data: ContentFile(file_data, name="example.dat")`, then pass `file_data=` |
 | `class Params` values, `Meta.exclude` | `transient(value)` |
 | `Params` with `Trait(...)` | `@trait` |
 | `Meta.rename = {"from_": "from"}` | `setattr(f, "from", ...)` |
 | `SubFactory(AuthorFactory, name="Ann")` | `association(author, name="Ann")` |
 | `post_generation`, `RelatedFactory`, `RelatedFactoryList`, `Iterator`, `Maybe` | [Recipes](#recipes) |
 | `UserFactory()`, `UserFactory.create()` | `create(user)` |
+| `PayloadFactory()` on a plain `Factory` or `DictFactory`, which never saves | `build(payload)` |
 | `UserFactory.build()` | `build(user)` |
 | `UserFactory.stub()`, `factory.build(dict, FACTORY_CLASS=UserFactory)` | `attributes_for(user)` |
 | `build_batch`, `create_batch` | `build_list`, `create_list` |
@@ -270,6 +273,7 @@ assert isinstance(build(user, first_name=fake.first_name).first_name, str)
 | A model named like a DSL function, as `Build` | `def build():` names the factory `build`, which hides factory_bot's `build`. | The factory takes the function's name, so pick another: `@factory(Build)` on `def ci_build():`. |
 | A pytest fixture named like a factory | The fixture hides the factory in its module. | The same. In a class body, `as_factory_boy("post")`. |
 | `post_generation`'s `create` parameter | It hides factory_bot's `create`. | Rename it: `def groups(obj, creating, extracted, **kwargs)`, then `(create if creating else build)(...)`. |
+| `import factory` and `from factory_bot import factory` in one module | The later import rebinds `factory`, breaking the old classes or the new decorator. | `import factory as factory_boy` while both live there, and `factory_boy.Factory` in the old classes. |
 | `import factory as factory_boy`, then `import factory.fuzzy` | The second import binds `factory` to factory_boy again. | `from factory import fuzzy`, or alias factory_bot instead: `import factory_bot as fb`. |
 | A module-level `fake = Faker()` | It hides factory_bot's `fake`. | Delete it: factory_bot's is seeded per test. |
 
