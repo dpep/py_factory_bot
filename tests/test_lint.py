@@ -6,6 +6,7 @@ import pytest
 from factory_bot import (
     FactoryError,
     LintError,
+    _core,
     after_create,
     build,
     clear_factories,
@@ -177,8 +178,8 @@ def test_lint_uses_up_sequence_numbers_like_any_build():
     assert build("post") == {"n": 2}
 
 
-def test_lint_with_nothing_registered_says_to_import_the_factories():
-    clear_factories()  # on an empty registry: it removes nothing
+def test_lint_with_nothing_registered_says_to_import_the_factories(monkeypatch):
+    monkeypatch.setattr(_core._cleared, "names", set())  # never cleared
     with pytest.raises(FactoryError) as excinfo:
         lint()
     assert str(excinfo.value) == (
@@ -193,6 +194,7 @@ def test_lint_after_clear_factories_says_where_they_were_removed():
         pass
 
     clear_factories()  # cleared here
+    clear_factories()  # an autouse fixture clears again, with nothing left
     with pytest.raises(FactoryError) as excinfo:
         lint()
     assert str(excinfo.value) == (
