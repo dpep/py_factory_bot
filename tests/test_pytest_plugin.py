@@ -94,6 +94,40 @@ def test_setting_up_a_module_fixture_leaves_the_tests_own_data_alone(scoped):
     assert alone == names(run(scoped))["test_c"]
 
 
+LOCALES = """
+import pytest
+from factory_bot import fake
+
+ja = fake["ja_JP"]
+
+@pytest.fixture(scope="module")
+def shared():
+    return ja.unique.name()
+
+def test_a(shared):
+    print(f"test_a={shared}|{ja.unique.name()}|{fake.name()}")
+
+def test_b():
+    print(f"test_b={fake['ja_JP'].unique.name()}|{fake.name()}")
+
+def test_c(shared):
+    print(f"test_c={shared}|{ja.unique.name()}|{fake.name()}")
+"""
+
+
+def test_another_locales_data_is_the_same_alone_and_in_any_order(pytester):
+    pytester.makepyfile(test_locales=LOCALES)
+    together = names(run(pytester))
+    reversed_order = names(
+        run(pytester, *(f"test_locales.py::test_{t}" for t in "cba"))
+    )
+    alone = names(run(pytester, "test_locales.py::test_c"))
+
+    assert reversed_order == together
+    assert alone["test_c"] == together["test_c"]
+    assert len(set(together.values())) == 3
+
+
 def test_the_seed_and_sequence_reset_are_in_the_header(suite):
     run(suite).stdout.fnmatch_lines(["factory_bot: seed=0, reset_sequences=off"])
 

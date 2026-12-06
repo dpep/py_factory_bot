@@ -213,3 +213,61 @@ def test_generator_helpers_and_unique_settings_are_not_provider_calls():
     item_ = build("item")
     assert item_["sku"] == "SKU-1"
     assert isinstance(item_["flag"], bool)
+
+
+# Other locales: fake["ja_JP"] is a Faker for that locale, drawing from fake's seeded stream.
+
+
+def test_fake_of_a_locale_is_a_cached_faker_for_it():
+    ja = fake["ja_JP"]
+    assert ja.locales == ["ja_JP"]
+    assert fake["ja-JP"] is ja  # kept, so a provider added to it stays
+    assert fake.locales == ["en_US"] and fake["en_US"] is fake
+
+
+def test_seed_makes_other_locales_reproducible_too():
+    def draw():
+        ja = fake["ja_JP"]
+        return [
+            fake.name(),
+            ja.name(),
+            ja.unique.random_int(1, 3),
+            fake.uuid4(),
+            ja.uuid4(),
+        ]
+
+    seed(1)
+    first = draw()
+    seed(1)
+    assert draw() == first
+    # One stream: two locales seeded alike would hand out the same uuid.
+    assert first[3] != first[4]
+
+
+def test_a_locale_taken_before_the_first_seed_still_follows_it():
+    local = _Fake()
+    ja = local["ja_JP"]
+    local.seed_instance(1)
+    first = ja.name()
+    local.seed_instance(1)
+    assert ja.name() == first
+
+
+def test_unique_values_are_shared_across_locales_and_cleared_together():
+    seed(1)
+    ja = fake["ja_JP"]
+    drawn = {ja.unique.random_int(1, 2), fake.unique.random_int(1, 2)}
+    assert drawn == {1, 2}  # as with Faker's own fake.unique["ja_JP"]
+    fake.unique.clear()
+    assert ja.unique.random_int(1, 2)  # cleared too, or it would raise
+
+
+def test_calling_a_locales_fake_in_a_body_names_the_call_written():
+    with pytest.raises(
+        FactoryError,
+        match=r"""^Factory 'user': fake\["ja_JP"\]\.name\(\) was called .* without parentheses: fake\["ja_JP"\]\.name \(or""",
+    ):
+
+        @factory(dict)
+        def user():
+            f.name = fake["ja_JP"].name()
