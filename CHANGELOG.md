@@ -9,6 +9,7 @@
 
 ### Added
 
+- `association()`, `build()`, `create()`, `build_list()` and `create_list()` take a factory_boy factory class, so a suite can move factories and call sites to factory_bot in any order. factory_boy makes the object its own way, `F.build()` or `F.create()` to match the strategy, so its `SubFactory`s, `django_get_or_create`, session and `post_generation` behave as before, and `persist_with` doesn't apply. A trait name passes `name=True`, turning on that `Params` trait; overrides pass through, `author__name=` included. factory_bot never imports factory_boy.
 - `fake["ja_JP"]`, or any other locale Faker knows, is a Faker for that locale. It draws from `fake`'s seeded stream and shares `fake.unique`'s values, so `fake.seed()` and the pytest plugin make its data reproducible per test and per fixture, and a call in a body is the same error, naming `fake["ja_JP"].name`. It's kept, so a provider added to it stays.
 
 ### Changed
