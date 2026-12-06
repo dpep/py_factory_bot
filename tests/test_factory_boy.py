@@ -95,7 +95,7 @@ def test_a_factory_boy_deep_override_passes_through(shelf):
 
 def test_a_factory_bot_parent_still_refuses_deep_overrides(shelf):
     with pytest.raises(
-        FactoryError, match=r"post=association\(PostFactory, title=\.\.\.\)"
+        FactoryError, match=r"post=association\(PostFactory, title='Hi'\)"
     ):
         build(shelf, post__title="Hi")
 

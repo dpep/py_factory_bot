@@ -154,6 +154,11 @@ def test_a_factory_boy_method_on_a_factory_points_at_the_function():
         user.create()  # type: ignore[attr-defined]
     assert type(excinfo.value) is AttributeError
     assert not hasattr(user, "create")
+    with pytest.raises(
+        AttributeError,
+        match=r"^Call create_list\(user, n\), not user\.create_batch\(\)",
+    ):
+        user.create_batch(3)  # type: ignore[attr-defined]
     with pytest.raises(AttributeError):
         user.nonsense  # type: ignore[attr-defined]  # noqa: B018
 

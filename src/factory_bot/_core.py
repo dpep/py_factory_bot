@@ -136,8 +136,9 @@ class Factory(Generic[T_co]):
             function = _STRATEGY_METHODS.get(name)
             if function is None:
                 raise AttributeError(f"'Factory' object has no attribute {name!r}")
+            count = ", n" if function.endswith("_list") else ""
             raise AttributeError(
-                f"Call {function}({self.name}), not {self.name}.{name}(): factory_bot's functions take the factory."
+                f"Call {function}({self.name}{count}), not {self.name}.{name}(): factory_bot's functions take the factory."
             )
 
 
@@ -438,9 +439,14 @@ class _Definition:
                     if isinstance(target.factory, str)
                     else target.factory.__name__
                 )
+                given = ", ".join(
+                    f"{k.partition('__')[2]}={_pasteable(v)}"
+                    for k, v in passed.items()
+                    if k.startswith(f"{head}__")
+                )
                 raise FactoryError(
                     f"{key!r}: deep overrides aren't supported."
-                    f" Override the association instead: {head}=association({shown}, {rest}=...)",
+                    f" Override the association instead: {head}=association({shown}, {given})",
                     factory=self.name,
                 )
         return _Plan(
@@ -1302,6 +1308,14 @@ def _never_evaluated(name, marker, value):
             " and take that attribute as a parameter"
         )
     return f"{marker!r} is inside a container, which never evaluates it: {fix}."
+
+
+def _pasteable(value):
+    """value as code to paste: its repr when that's a short literal, else a placeholder."""
+    text = repr(value)
+    if type(value) in (str, int, float, bool, type(None)) and len(text) <= 40:
+        return text
+    return "<value>"
 
 
 def _is_lazy(value):
