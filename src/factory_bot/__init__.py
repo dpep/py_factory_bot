@@ -3,6 +3,7 @@ from typing import TYPE_CHECKING
 from ._core import (
     Factory,
     FactoryError,
+    FactoryWarning,
     LintError,
     _missing_module_name,
     as_factory_boy,
@@ -29,6 +30,7 @@ __version__ = "0.1.0"
 __all__ = [
     "Factory",
     "FactoryError",
+    "FactoryWarning",
     "LintError",
     "after_build",
     "after_create",

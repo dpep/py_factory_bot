@@ -191,11 +191,12 @@ To see every object a test built, run `pytest --log-level=DEBUG`: the `factory_b
 
 ## Mistakes it refuses
 
-Each raises at definition or build, with a message that shows the fix. Details: [Gotchas](guide.md#gotchas), [Error messages](guide.md#error-messages).
+Each raises at definition or build, with a message that shows the fix; a frozen clock or random call warns instead. Details: [Gotchas](guide.md#gotchas), [Error messages](guide.md#error-messages).
 
 | Mistake | Write instead |
 |---|---|
 | `f.name = fake.name()` | `f.name = fake.name`, or `lambda: fake.name(...)` |
+| `f.created = datetime.now()` or `f.id = uuid4()` | `f.created = datetime.now`, or `lambda: ...` for arguments |
 | `f.author = build(author)` in a body | `f.author = association(author)` |
 | `f.email = f.name + "@x.com"` | `f.email = lambda name: name + "@x.com"` |
 | `build(book, author__name="Bea")` | `build(book, author=association(author, name="Bea"))` |

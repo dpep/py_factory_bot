@@ -12,12 +12,14 @@ above a fence takes a block out of that run:
 import re
 import sys
 import types
+import warnings
+from datetime import datetime
 from pathlib import Path
 
 import factory as factory_boy
 import pytest
 
-from factory_bot import build, f, factory, lint, trait
+from factory_bot import FactoryWarning, build, f, factory, lint, trait
 
 pytest_plugins = ["pytester"]
 
@@ -329,6 +331,15 @@ def _unused_helper():
             pass
 
 
+def _frozen_clock():
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FactoryWarning)
+
+        @factory(dict)
+        def event():
+            f.created = datetime.now()
+
+
 def _returns():
     @factory(dict)
     def user():
@@ -406,6 +417,7 @@ TRIGGERS = {
         "'tags' is a many-to-many field: declare it transient(()) and set it in @after_create": _m2m,
         "def helper (...) is never used inside def user": _unused_helper,
         "def user returned ...": _returns,
+        "f.created = datetime.now() runs once, when the factory is defined": _frozen_clock,
         "'frist_name' is not an attribute of this factory. Did you mean 'first_name'?": _typo,
         "... is a factory_boy declaration, which factory_bot would store as the value": _faker_declaration,
     },

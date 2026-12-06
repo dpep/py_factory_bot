@@ -147,11 +147,9 @@ def test_a_module_imported_under_two_names_says_so(tmp_path):
 
 
 def test_model_must_be_callable():
-    with pytest.raises(
-        FactoryError, match=r"Factory 'user': model 'User' is not callable"
-    ):
+    with pytest.raises(FactoryError, match=r"Factory 'user': model 42 is not callable"):
 
-        @factory("User")
+        @factory(42)
         def user():
             pass
 
