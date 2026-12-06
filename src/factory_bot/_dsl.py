@@ -222,6 +222,7 @@ def _check_nothing_dead(definition, body):
         if (
             not isinstance(nested, types.CodeType)
             or nested.co_name.startswith("<")  # a lambda or comprehension
+            or nested.co_name == "__annotate__"  # 3.14+: compiled from an annotated nested def
             or nested.co_name in used
             or nested in registered
         ):
