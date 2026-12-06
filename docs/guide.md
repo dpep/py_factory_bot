@@ -329,7 +329,7 @@ fake.seed(1234)
 assert build(profile) == first
 ```
 
-`fake.seed(value)` makes the data reproducible outside pytest; it also clears `fake.unique`. Under pytest, the plugin seeds for you. A test or function-scoped fixture that calls `fake.seed()` keeps that seed for the rest of the test; in a module- or session-scoped fixture, the seed covers that fixture only, so whichever test sets it up gets the same data alone and in the suite. `Faker.seed()`, on the class, seeds Faker's shared generator, not `fake`. The plugin seeds only `fake`, so prefer `fake.random_element(...)` to `random.choice(...)`.
+`fake.seed(value)` makes the data reproducible outside pytest; it also clears `fake.unique`. Under pytest, the plugin seeds for you. A test or function-scoped fixture that calls `fake.seed()` keeps that seed for the rest of the test; in a module- or session-scoped fixture, the seed covers that fixture only, so whichever test sets it up gets the same data alone and in the suite. Reseeding resets the stream, so `fake.unique` values drawn in such a fixture may repeat in its tests. `Faker.seed()`, on the class, seeds Faker's shared generator, not `fake`. The plugin seeds only `fake`, so prefer `fake.random_element(...)` to `random.choice(...)`.
 
 `fake` speaks `en_US`. For another locale, ask for it by name: `fake["ja_JP"]` is a Faker for that locale that draws from `fake`'s seeded stream and shares `fake.unique`'s values, so seeding `fake` seeds it too. It's made once and kept, so a provider added to it stays.
 
