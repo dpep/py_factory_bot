@@ -82,7 +82,8 @@ def _flatten(kwargs):
 def _translate(definition, kwargs):
     """factory_boy keywords as a factory_bot call, (traits, overrides).
 
-    admin=True applies trait admin and admin=False leaves it off. author__name= becomes
+    admin=True applies trait admin and admin=False leaves it off; when admin is also an
+    attribute, it is set to the flag as well. author__name= becomes
     author=association(<author's factory>, name=), translated in turn, when author is an
     association; any other deep key is left for factory_bot to refuse.
     """
@@ -100,6 +101,8 @@ def _translate(definition, kwargs):
         elif key in traits and isinstance(value, bool):
             if value:
                 chosen.append(key)
+            if key in attributes:
+                overrides[key] = value
         else:
             overrides[key] = value
     for head, context in deep.items():

@@ -217,3 +217,22 @@ def test_pytest_factoryboy_registers_it(pytester):
     pytest.importorskip("pytest_factoryboy")
     pytester.makepyfile(test_registered=REGISTERED)
     pytester.runpytest("-p", "no:randomly").assert_outcomes(passed=1)
+
+
+@pytest.mark.parametrize("flag", [True, False])
+def test_a_trait_flag_that_is_also_an_attribute_sets_it(flag):
+    @bot_factory(User)
+    def user():
+        f.admin = True
+
+        @trait
+        def admin():
+            f.last_name = "Root"
+
+    @bot_factory(Post)
+    def post():
+        f.author = association(user)
+
+    made = as_factory_boy(user).build(admin=flag)
+    assert (made.admin, made.last_name == "Root") == (flag, flag)
+    assert as_factory_boy(post).build(author__admin=flag).author.admin is flag
