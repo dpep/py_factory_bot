@@ -366,6 +366,31 @@ def test_seed_in_a_fixture_pins_the_data_after_it(pytester, autouse):
     assert data["test_seeded"] == data["test_expected"]
 
 
+SEEDED_MODULE = """
+import pytest
+from factory_bot import fake
+
+@pytest.fixture(scope="__SCOPE__")
+def pinned():
+    fake.seed(42)
+    return fake.name()
+
+def test_a(pinned):
+    print(f"test_a={fake.name()}")
+
+def test_b(pinned):
+    print(f"test_b={pinned}|{fake.name()}")
+"""
+
+
+@pytest.mark.parametrize("scope", ["module", "session"])
+def test_a_wider_fixtures_seed_covers_only_the_fixture(pytester, scope):
+    pytester.makepyfile(test_pinned=SEEDED_MODULE.replace("__SCOPE__", scope))
+    together = names(run(pytester))
+    alone = {t: names(run(pytester, f"test_pinned.py::{t}"))[t] for t in together}
+    assert alone == together
+
+
 # persist_with: one case per lifecycle, for the plugin's finalizer choreography; the rule
 # itself is test_persist_owners' table.
 

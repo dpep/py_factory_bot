@@ -1,6 +1,10 @@
 """The definition DSL: `f`, `@factory` and `@trait` act on the body executing right now."""
 
+import dis
 import inspect
+import os
+import reprlib
+import types
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, TypeVar, overload
 
@@ -76,7 +80,15 @@ def _define(body, model, parent):
         raise FactoryError(f"model {model!r} is not callable", factory=name)
     definition = _Definition(name, model, body, parent=parent)
     _run_body(definition, body)  # a body that raises registers nothing
-    _register(definition)
+    try:
+        _register(definition)
+    except FactoryError as e:
+        if "<locals>" not in body.__qualname__:
+            raise
+        raise FactoryError(
+            f"{e} Define factories at module level: one inside a test or fixture"
+            " is defined again each time it runs."
+        ) from None
     return Factory(name)
 
 
@@ -120,6 +132,14 @@ class _F:
     if not TYPE_CHECKING:  # reads stay a type error rather than Any
 
         def __getattr__(self, name):
+            # Imported here: the package imports this module, and has finished by now.
+            from . import __all__ as exports
+
+            if name in exports:
+                raise _ReadError(
+                    f"can't read f.{name}: {name} isn't on f;"
+                    f" import it: from factory_bot import {name}"
+                )
             raise _ReadError(
                 f"can't read f.{name}: f only declares attributes."
                 f" To use another attribute, take it as a parameter: lambda {name}: ...",
@@ -163,12 +183,69 @@ def _check_body(body, kind):
 def _run_body(definition, body):
     token = _stack.set((*_stack.get(), definition))
     try:
-        body()
+        if (returned := body()) is not None:
+            raise FactoryError(
+                f"def {body.__name__} returned {reprlib.repr(returned)}: a body returns nothing,"
+                " and declares attributes with f.name = value"
+            )
+        _check_nothing_dead(definition, body)
     except FactoryError as e:
         e.factory = e.factory or _defining_factory()  # the innermost frame wins
         raise
     finally:
         _stack.reset(token)
+
+
+# factory_boy class-body members that a factory_bot body runs and drops.
+_IGNORED = {
+    "Meta": "name the model in @factory(Model), and save with persist_with(...)",
+    "Params": "declare a transient with f.name = transient(default), and a trait with @trait",
+    "_create": "save with persist_with(...)",
+}
+
+
+def _check_nothing_dead(definition, body):
+    """Refuse a def or class in the body that nothing uses: a body runs once and keeps only what
+    it declared, so a factory_boy Meta, Params or post_generation hook there would be dropped."""
+    registered = {t.body.__code__ for t in definition.traits.values()} | {
+        getattr(fn, "__code__", None)
+        for fns in definition.callbacks.values()
+        for fn in fns
+    }
+    code = body.__code__
+    used = set(code.co_cellvars)  # captured by a nested lambda or def
+    for instruction in dis.get_instructions(code):
+        if instruction.opname.startswith(_LOADS):
+            value = instruction.argval  # a tuple for the combined LOAD_FAST_LOAD_FAST
+            used.update(value if isinstance(value, tuple) else [value])
+    for nested in code.co_consts:
+        if (
+            not isinstance(nested, types.CodeType)
+            or nested.co_name.startswith("<")  # a lambda or comprehension
+            or nested.co_name == "__annotate__"  # 3.14+: an annotated nested def
+            or nested.co_name in used
+            or nested in registered
+        ):
+            continue
+        name = nested.co_name
+        # A class body's code is the one that stores __qualname__.
+        what = f"class {name}" if "__qualname__" in nested.co_names else f"def {name}"
+        where = (
+            f"{what} ({os.path.basename(nested.co_filename)}:{nested.co_firstlineno})"
+        )
+        if name in _IGNORED:
+            raise FactoryError(
+                f"{where} does nothing inside def {body.__name__}: {_IGNORED[name]}"
+            )
+        raise FactoryError(
+            f"{where} is never used inside def {body.__name__}:"
+            " decorate it with @after_build or @after_create (or @trait),"
+            f" or use it, as in f.{name} = {name}"
+        )
+
+
+# Instructions that read a local variable, across 3.11's LOAD_CLOSURE and 3.14's LOAD_FAST_BORROW.
+_LOADS = ("LOAD_FAST", "LOAD_DEREF", "LOAD_CLOSURE", "LOAD_NAME")
 
 
 def _current(what, kinds=("factory",)):

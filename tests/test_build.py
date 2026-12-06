@@ -164,7 +164,7 @@ def test_duplicate_factory_names_are_rejected():
     with pytest.raises(
         FactoryError,
         match=rf"^Factory 'user' is already defined \({re.escape(__file__)}:\d+\)\."
-        r" To redefine it, e\.g\. in a REPL or after a reload, call clear_factories\(\) first\.$",
+        r" To redefine it, e\.g\. in a REPL or after a reload, call clear_factories\(\) first\.",
     ):
 
         @factory(User)
