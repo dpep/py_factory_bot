@@ -409,3 +409,51 @@ def test_a_factory_error_keeps_the_steps_that_led_to_it():
     assert [n.split(" (")[0] for n in notes(excinfo)] == [
         "while building factory 'outer', attribute 'j'"
     ]
+
+
+def test_a_factory_boy_style_lambda_says_parameters_are_attribute_names():
+    @factory(dict)
+    def user():
+        f.name = "Ann"
+        f.email = lambda o: o.name
+
+    with pytest.raises(
+        FactoryError,
+        match=r"'email' depends on 'o', which is not defined\. Parameters are attribute names,"
+        r" not the object: lambda o: o\.title becomes lambda title: title\.",
+    ):
+        build(user)
+
+
+def test_a_post_generation_style_callback_says_what_a_callback_takes():
+    @factory(dict)
+    def user():
+        @after_build
+        def hello(user, create, extracted):
+            pass
+
+    with pytest.raises(
+        FactoryError,
+        match=r"'hello' depends on 'create', which is not defined\. A callback takes the instance"
+        r" first, then attributes by name; factory_boy's create and extracted aren't passed\.",
+    ):
+        build(user)
+
+
+def test_a_parameter_declared_only_in_another_trait_names_that_trait():
+    @factory(dict)
+    def user():
+        @trait
+        def one():
+            f.t = transient(1)
+
+        @trait
+        def two():
+            f.v = lambda t: t
+
+    with pytest.raises(
+        FactoryError,
+        match=r"'v' depends on 't', which is not defined\. 't' is declared only in trait 'one':"
+        r" apply it, or declare it on the factory\.",
+    ):
+        build(user, "two")

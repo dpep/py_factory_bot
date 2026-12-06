@@ -150,3 +150,19 @@ def test_a_missing_sequence_dependency_names_the_factory():
     message = "Factory 'page': 'slug' depends on 'ttle', which is not defined. Did you mean 'title'?"
     with pytest.raises(FactoryError, match=f"^{re.escape(message)}"):
         build("page")
+
+
+def test_a_sequence_whose_first_parameter_names_an_attribute_is_an_error():
+    @factory(dict)
+    def page():
+        f.title = "Hello"
+        f.slug = sequence(lambda title, n: title)
+
+    with pytest.raises(FactoryError) as excinfo:
+        build(page)
+    assert re.fullmatch(
+        r"Factory 'page': 'slug' is a sequence, whose first parameter is the counter,"
+        r" so 'title' gets the number, not the attribute\. Put the counter first:"
+        r" sequence\(lambda n, title: \.\.\.\) \(test_sequences\.py:\d+\)",
+        str(excinfo.value),
+    )

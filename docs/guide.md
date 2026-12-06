@@ -46,7 +46,7 @@ When several places set the same attribute, the most specific wins: overrides pa
 
 ## The value rule
 
-- **Calling:** functions (defs, lambdas, methods, builtins like `datetime.now`, `functools.partial`) are called on every build, with each parameter that has no default filled from the attribute of the same name. Every other object is stored, classes, `Mock()` and callable instances included.
+- **Calling:** functions (defs, lambdas, methods, builtins like `datetime.now`, `functools.partial`) are called on every build, with each parameter that has no default filled from the attribute of the same name; a default on a def's or lambda's parameter that names an attribute is an error, since it would never be filled. Every other object is stored, classes, `Mock()` and callable instances included.
 - **Copying:** lists, dicts, sets and tuples written in a body, their subclasses included, plus deques and bytearrays, are copied per build, nested ones too. Anything you pass at build time is used exactly as given, and never called unless it's a Faker method like `fake.name`.
 - **Markers:** a `sequence()`, `association()` or `transient()`, in a body or as an override, works only as an attribute's whole value, never inside a container or returned from a function; an `association()` called during a build isn't a marker, it builds right away.
 - **factory_boy declarations:** `factory.Faker`, `SubFactory`, `LazyAttribute`, `post_generation`, `Trait` and the rest are an error wherever factory_bot takes a value, naming the factory_bot form to write instead. A factory_boy factory passed to `association()` still gets them, since factory_boy evaluates its own.
@@ -85,7 +85,7 @@ Each attribute is worked out at most once per build, so everything that depends 
 
 ## Declaring attributes
 
-**Sequences** count from 1, one step per build. The function gets the number first, then any attributes it names. Each sequence keeps its own count, an override doesn't use one up, and `reset_sequences()` restarts them all.
+**Sequences** count from 1, one step per build. The function gets the number first, then any attributes it names; a first parameter named after another attribute is an error, since it would get the number. Each sequence keeps its own count, an override doesn't use one up, and `reset_sequences()` restarts them all.
 
 ```python
 @factory(dict)

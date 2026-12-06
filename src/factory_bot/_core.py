@@ -427,6 +427,10 @@ class _Marker:
 class _Sequence(_Marker):
     def __init__(self, fn):
         self.fn = fn
+        try:
+            self.counter_name = next(iter(_signature(fn).parameters))
+        except (ValueError, StopIteration):  # sequence() checked it takes the counter
+            self.counter_name = None
         self.reset()
         _sequences.add(self)
 
@@ -521,6 +525,13 @@ class _Evaluator:
         if isinstance(value, _Transient):
             return self.evaluate(name, value.value, given)
         if isinstance(value, _Sequence):
+            first = value.counter_name
+            if first != name and first in self.plan.definitions:
+                raise self.error(
+                    f"{name!r} is a sequence, whose first parameter is the counter,"
+                    f" so {first!r} gets the number, not the attribute."
+                    f" Put the counter first: sequence(lambda n, {first}: ...){_where(value.fn)}"
+                )
             return self.call(name, value.fn, next(value.counter))
         if isinstance(value, _Association):
             return self.associate(value, name, given)
@@ -539,7 +550,8 @@ class _Evaluator:
             e.add_note(f"while {verb} factory {self.plan.factory!r}{detail}")
             self.noted = e
 
-    def call(self, name, fn, *leading):
+    def call(self, name, fn, *leading, kind="attribute"):
+        """kind: "callback" when fn is one, taking the instance first."""
         if _is_async(fn):
             raise self.error(
                 f"{name!r} is an async def, so calling it gives a coroutine, not a value."
@@ -550,7 +562,13 @@ class _Evaluator:
                 f"{name!r} is a generator function, so calling it gives a generator, not a value."
                 f" Return a list instead, or wrap it in a lambda to store the generator.{_where(fn)}"
             )
-        positional, keyword = _dependencies(fn, len(leading))
+        positional, keyword, defaulted = _dependencies(fn, len(leading))
+        for dep in defaulted:
+            if dep in self.plan.definitions:
+                raise self.error(
+                    f"{name!r} gives parameter {dep!r} a default, so it's never filled from the attribute."
+                    f" Drop the default: lambda {dep}: ...{_where(fn)}"
+                )
         for dep in [*positional, *keyword]:
             if dep in self.plan.replaced:
                 raise self.error(
@@ -560,7 +578,7 @@ class _Evaluator:
             if dep not in self.plan.definitions:
                 raise self.error(
                     f"{name!r} depends on {dep!r}, which is not defined."
-                    f"{_suggest(dep, self.plan.definitions)}{_where(fn)}"
+                    f"{self.missing_hint(dep, kind)}{_where(fn)}"
                 )
         args = [self.get(dep) for dep in positional]
         result = fn(*leading, *args, **{dep: self.get(dep) for dep in keyword})
@@ -571,6 +589,25 @@ class _Evaluator:
                 f" Await it outside the build and pass the result.{_where(fn)}"
             )
         return result
+
+    def missing_hint(self, dep, kind):
+        """What to write instead of a parameter that names no attribute."""
+        traits = _registry[self.plan.factory].visible_traits()
+        if owner := next((t for t in traits.values() if dep in t.attributes), None):
+            return f" {dep!r} is declared only in trait {owner.name!r}: apply it, or declare it on the factory."
+        if hint := _suggest(dep, self.plan.definitions):
+            return hint
+        if dep in _FACTORY_BOY_PARAMETERS and kind == "callback":
+            return (
+                " A callback takes the instance first, then attributes by name;"
+                " factory_boy's create and extracted aren't passed."
+            )
+        if dep in _FACTORY_BOY_PARAMETERS:
+            return (
+                " Parameters are attribute names, not the object:"
+                f" lambda {dep}: {dep}.title becomes lambda title: title."
+            )
+        return ""
 
     def associate(self, assoc, name=None, given=True):
         name = name or (self.resolving[-1] if self.resolving else None)
@@ -607,6 +644,10 @@ class _Evaluator:
         return _run(
             strategy, assoc.factory, assoc.traits, overrides, (label, key), declarations
         )
+
+
+# What factory_boy's LazyAttribute and post_generation functions take.
+_FACTORY_BOY_PARAMETERS = {"o", "obj", "self", "instance", "create", "extracted"}
 
 
 def _run(strategy, factory, traits, overrides, via=None, declarations=None):
@@ -749,7 +790,7 @@ def _run_callbacks(evaluator, callbacks, obj):
     for callback in callbacks:
         name = getattr(callback, "__name__", repr(callback))
         try:
-            evaluator.call(name, callback, obj)
+            evaluator.call(name, callback, obj, kind="callback")
         except Exception as e:
             _locate(e, callback)
             evaluator.note(e, f", callback {name!r}{_where(callback)}")
@@ -1053,7 +1094,10 @@ _dependency_cache: weakref.WeakKeyDictionary[Any, dict[int, Any]] = (
 
 
 def _dependencies(fn, skip):
-    """Names of fn's required parameters: (positional-only, the rest)."""
+    """Names of fn's parameters: (required positional-only, the other required, those with a default).
+
+    The defaulted ones are a def's or lambda's own: a library function's, like a Faker method's, aren't read.
+    """
     try:
         by_skip = _dependency_cache.setdefault(fn, {})
     except TypeError:  # unhashable, or no weak reference (most builtins)
@@ -1075,12 +1119,15 @@ def _read_dependencies(fn, skip):
     try:
         params = list(_signature(fn).parameters.values())[skip:]
     except (TypeError, ValueError):  # some builtins (dict, str) have no signature
-        return (), ()
+        return (), (), ()
     required = [p for p in params if p.default is p.empty]
     keyword = (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
     return (
         tuple(p.name for p in required if p.kind is inspect.Parameter.POSITIONAL_ONLY),
         tuple(p.name for p in required if p.kind in keyword),
+        tuple(p.name for p in params if p.default is not p.empty)
+        if inspect.isfunction(fn)
+        else (),
     )
 
 
