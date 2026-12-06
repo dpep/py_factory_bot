@@ -121,6 +121,7 @@ FactoryError: Factory 'user': 'email' depends on 'usrname', which is not defined
 | `SelfAttribute("..language")` inside a `SubFactory` | the parent passes it: `f.author = lambda language: association(author, country=language)` |
 | `Faker("name")` | `fake.name` |
 | `Faker("email", domain="corp.example")` | `lambda: fake.email(domain="corp.example")` |
+| `Faker("name", locale="ja_JP")` | `fake["ja_JP"].name`, seeded with `fake` |
 | `fuzzy.FuzzyChoice(xs)`, `fuzzy.FuzzyInteger(1, 9)` | `lambda: fake.random_element(xs)`, `lambda: fake.random_int(1, 9)` |
 | `Dict({...})`, `List([...])` | a plain dict or list |
 | `class Params` values, `Meta.exclude` | `transient(value)` |
