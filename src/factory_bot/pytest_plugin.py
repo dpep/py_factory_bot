@@ -51,13 +51,44 @@ def pytest_fixture_setup(fixturedef, request):
     key = f"{_seed(request.config)}:{request.node.nodeid}::{fixturedef.baseid}::{fixturedef.argname}"
     if hasattr(request, "param"):
         key += f"[{_param_id(request)}]"
+    builds = []
+    token = _core._fixture_builds.set(builds)
     with _fake.scoped(key, outlives_test=fixturedef.scope != "function"):
         _core._enter_owner(owner)
         outcome = yield
         _core._leave_owner(owner)
+    _core._fixture_builds.reset(token)
     if outcome.excinfo is None:
         # Runs before the fixture's teardown, so a persist_with there is the fixture's too.
         request.addfinalizer(lambda: _core._enter_owner(owner))
+        value = outcome.get_result()
+        for definition, built in builds:
+            if built is value and (
+                unread := _unread_param(request, fixturedef, definition.name)
+            ):
+                outcome.force_exception(pytest.fail.Exception(unread, pytrace=False))
+
+
+def _unread_param(request, fixturedef, factory):
+    """A parametrized `<fixture>__<attr>` that an as_factory_boy() fixture doesn't take reaches
+    nothing: pytest-factoryboy's object fixture reads only the value fixtures it depends on."""
+    fixture = fixturedef.argname
+    params = getattr(getattr(request.node, "callspec", None), "params", {})
+    for name, value in params.items():
+        head, _, attr = name.partition("__")
+        if head != fixture or not attr or "__" in attr or name in fixturedef.argnames:
+            continue
+        return (
+            f"@pytest.mark.parametrize({name!r}, ...) in {request.node.name} sets nothing:"
+            f" the {fixture} fixture builds with as_factory_boy({factory!r}), which never"
+            f" reads {name}, so {fixture} gets its default {attr}. Pass the value where the"
+            f" object is built: create({factory!r}, {attr}={value!r}), or"
+            f" association({factory!r}, {attr}={value!r}) in another factory's call."
+            f" Or hand-write the fixture: @pytest.fixture def {fixture}({name}):"
+            f" return create({factory!r}, {attr}={name})."
+            " See docs/migrating-from-factory-boy.md#register-with-as_factory_boy"
+        )
+    return None
 
 
 @pytest.hookimpl(hookwrapper=True)
