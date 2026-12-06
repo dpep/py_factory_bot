@@ -8,6 +8,7 @@ import sys
 import time
 import types
 import uuid
+import warnings
 from datetime import UTC, date, datetime, timedelta
 from uuid import uuid4
 
@@ -249,3 +250,10 @@ def test_a_call_it_cannot_resolve_passes_quietly(monkeypatch):
 
     monkeypatch.setattr("inspect.getattr_static", broken)
     assert define("datetime.now()")
+
+
+def test_a_script_with_no_loader_gets_only_the_factory_warning():
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        define("datetime.now()", __spec__=None, __name__="__main__")
+    assert [w.category for w in record] == [FactoryWarning]
