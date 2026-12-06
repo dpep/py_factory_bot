@@ -1,11 +1,21 @@
 """The factory_boy class as_factory_boy() returns. Importing this module imports factory_boy."""
 
 import weakref
+from contextvars import ContextVar
 
 from factory.base import Factory
 from factory.declarations import BaseDeclaration
 
-from ._core import _Association, _Definition, _lookup, _run, _unwrap
+from ._core import (
+    FactoryError,
+    _Association,
+    _building,
+    _Definition,
+    _lookup,
+    _registry,
+    _run,
+    _unwrap,
+)
 
 _classes: weakref.WeakKeyDictionary[_Definition, type] = weakref.WeakKeyDictionary()
 
@@ -14,6 +24,27 @@ def factory_class(definition: _Definition) -> type:
     if definition not in _classes:
         _classes[definition] = _make_class(definition)
     return _classes[definition]
+
+
+# The delegate calls running right now, outermost first: (definition, keywords, builds below it).
+# factory_bot's own cycle check can't see a loop that passes through a factory_boy class.
+_entered: ContextVar[tuple[tuple[_Definition, dict, int], ...]] = ContextVar(
+    "factory_bot_factory_boy_entered", default=()
+)
+
+
+def _refuse_cycle(definition, kwargs):
+    """The same factory with the same keywords, inside itself, never ends."""
+    for entered, given, depth in _entered.get():
+        if entered is definition and given == kwargs:
+            chain = [
+                f"{e.plan.factory}.{e.resolving[-1]}"
+                for e in _building.get()[depth:]
+                if e.resolving
+            ]
+            raise FactoryError(
+                f"circular association through factory_boy: {' -> '.join([*chain, definition.name])}"
+            )
 
 
 class _Context:
@@ -33,15 +64,40 @@ class _Deep(BaseDeclaration):
 def _make_class(definition):
     model = definition.resolved_model()
     attributes = _attributes(definition)
+    associations = [n for n, v in attributes.items() if isinstance(v, _Association)]
+    # Each association is declared on the class under its own name, so factory_boy hands it
+    # its deep keys; renaming it would lose them.
+    for name in associations:
+        if name in ("Meta", "Params") or hasattr(Factory, name):
+            raise FactoryError(
+                f"as_factory_boy({definition.name!r}): association {name!r} has a name"
+                " factory_boy's Factory class uses itself, so it can't be declared there."
+                " Rename the attribute."
+            )
 
     def delegate(default):
         def run(cls, model_class, *args, **kwargs):
+            # Its Meta.model and declarations came from this definition, so it can't follow a new one.
+            if _registry.get(definition.name) is not definition:
+                raise FactoryError(
+                    f"{cls.__name__} was made for an earlier {definition.name!r},"
+                    " since redefined or removed by clear_factories()."
+                    f" Use as_factory_boy({definition.name!r}) for the current one."
+                )
             strategy = default
             # factory.build(dict, FACTORY_CLASS=...) swaps the model to ask for attributes.
             if model_class is dict and model is not dict:
                 strategy = "attributes_for"
-            traits, overrides = _translate(definition, _flatten(kwargs))
-            return _run(strategy, definition.name, traits, overrides)
+            flat = _flatten(kwargs)
+            _refuse_cycle(definition, flat)
+            traits, overrides = _translate(definition, flat)
+            token = _entered.set(
+                (*_entered.get(), (definition, flat, len(_building.get())))
+            )
+            try:
+                return _run(strategy, definition.name, traits, overrides)
+            finally:
+                _entered.reset(token)
 
         return classmethod(run)
 
@@ -55,9 +111,7 @@ def _make_class(definition):
             "Meta": type("Meta", (), {"model": model}),
             "_build": delegate("build"),
             "_create": delegate("create"),
-            **{
-                n: _Deep() for n, v in attributes.items() if isinstance(v, _Association)
-            },
+            **{n: _Deep() for n in associations},
         },
     )
 
@@ -82,7 +136,8 @@ def _flatten(kwargs):
 def _translate(definition, kwargs):
     """factory_boy keywords as a factory_bot call, (traits, overrides).
 
-    admin=True applies trait admin and admin=False leaves it off. author__name= becomes
+    admin=True applies trait admin and admin=False leaves it off; when admin is also an
+    attribute, it is set to the flag as well. author__name= becomes
     author=association(<author's factory>, name=), translated in turn, when author is an
     association; any other deep key is left for factory_bot to refuse.
     """
@@ -100,6 +155,8 @@ def _translate(definition, kwargs):
         elif key in traits and isinstance(value, bool):
             if value:
                 chosen.append(key)
+            if key in attributes:
+                overrides[key] = value
         else:
             overrides[key] = value
     for head, context in deep.items():

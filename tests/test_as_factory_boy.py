@@ -1,6 +1,7 @@
 """as_factory_boy(): a factory_bot factory as a factory_boy class, for factory_boy parents."""
 
 import sys
+import types
 from dataclasses import dataclass
 
 import factory
@@ -81,6 +82,11 @@ def test_a_redefined_factory_gets_a_new_class(post):
         f.title = "Again"
 
     assert as_factory_boy(post) is not old
+    with pytest.raises(
+        FactoryError,
+        match=r"PostFactory was made for an earlier 'post'.*as_factory_boy\('post'\)",
+    ):
+        old.build()
 
 
 def test_build_and_create_follow_the_parent(comment_factory):
@@ -217,3 +223,84 @@ def test_pytest_factoryboy_registers_it(pytester):
     pytest.importorskip("pytest_factoryboy")
     pytester.makepyfile(test_registered=REGISTERED)
     pytester.runpytest("-p", "no:randomly").assert_outcomes(passed=1)
+
+
+@pytest.mark.parametrize("flag", [True, False])
+def test_a_trait_flag_that_is_also_an_attribute_sets_it(flag):
+    @bot_factory(User)
+    def user():
+        f.admin = True
+
+        @trait
+        def admin():
+            f.last_name = "Root"
+
+    @bot_factory(Post)
+    def post():
+        f.author = association(user)
+
+    made = as_factory_boy(user).build(admin=flag)
+    assert (made.admin, made.last_name == "Root") == (flag, flag)
+    assert as_factory_boy(post).build(author__admin=flag).author.admin is flag
+
+
+@pytest.mark.parametrize("name", ["build", "_meta", "Params"])
+def test_an_association_named_like_a_factory_boy_member_is_refused(user, name):
+    @bot_factory(Post)
+    def post():
+        setattr(f, name, association(user))
+
+    with pytest.raises(
+        FactoryError, match=f"association '{name}'.*factory_boy's Factory class"
+    ):
+        as_factory_boy(post)
+
+
+def test_a_cycle_through_factory_boy_is_one_error(monkeypatch):
+    bridge = types.ModuleType("bridge")
+    monkeypatch.setitem(sys.modules, "bridge", bridge)
+
+    class AuthorFactory(factory.Factory):
+        class Meta:
+            model = Post
+
+        author = factory.SubFactory("bridge.PostFactory")
+
+    @bot_factory(Post)
+    def post():
+        f.author = association(AuthorFactory)
+
+    bridge.PostFactory = as_factory_boy(post)
+    with pytest.raises(
+        FactoryError,
+        match=r"circular association through factory_boy: post\.author -> post\n",
+    ) as caught:
+        build(post)
+    # One note for the outer build, one for the build it repeats.
+    assert len(caught.value.__notes__) == 2
+
+
+def test_a_factory_boy_class_may_reenter_with_other_keywords(monkeypatch):
+    bridge = types.ModuleType("bridge")
+    monkeypatch.setitem(sys.modules, "bridge", bridge)
+
+    class AuthorFactory(factory.Factory):
+        class Meta:
+            model = Post
+
+        author = factory.SubFactory("bridge.PostFactory", author=None)
+
+    @bot_factory(Post)
+    def post():
+        f.author = association(AuthorFactory)
+
+    bridge.PostFactory = as_factory_boy(post)
+    assert build(post).author.author.author is None
+
+
+def test_a_plain_attribute_named_like_a_factory_boy_member_works():
+    @bot_factory(dict)
+    def row():
+        f.create = "yes"
+
+    assert as_factory_boy(row).build(create="no") == {"create": "no"}
