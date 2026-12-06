@@ -176,7 +176,7 @@ def test_a_function_that_takes_only_factory_bot_factories_says_so():
 
 def test_nothing_is_a_factory_boy_class_until_factory_boy_is_imported(monkeypatch):
     monkeypatch.delitem(sys.modules, "factory.base")
-    with pytest.raises(FactoryError, match="Expected a factory"):
+    with pytest.raises(FactoryError, match="UserFactory is a model, not a factory"):
         build(UserFactory)
 
 

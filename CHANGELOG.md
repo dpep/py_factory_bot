@@ -14,6 +14,7 @@
 
 - A `TypedDict` model takes its own keys as overrides, `NotRequired` ones included.
 - `association(AuthorFactory, name=lambda: ...)` in a body calls the function, as it does for a factory_bot factory, instead of handing factory_boy the function. One that takes parameters is an error: there are no factory_boy attributes to fill them from.
+- Errors say what to write instead: an unknown factory lists the registered ones, says when none are (import the factories module), or names the `clear_factories()` call that removed it; an association to an unregistered factory asks whether its module is imported; `build_list(user, "admin", 3)` says the count comes first; a rejected `count=` suggests `build_list`; `user.build()` and `factory_bot.create_batch` name factory_bot's function; `build(User)` names the model's factory; a parameter declared only in another trait, or named like factory_boy's `o` or `create`, says why it isn't filled; a model rejecting a declared attribute names its `f.x =` line; a Django many-to-many in a body points at the recipe; a failed save names the `persist_with` call.
 - A deep override, `author__name=`, of an association declared only in a trait you didn't apply names the override to write, instead of reaching the model.
 
 ### What you must do

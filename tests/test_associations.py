@@ -63,7 +63,7 @@ def test_an_association_to_an_unknown_factory_names_the_attribute():
     def user():
         pass
 
-    message = r"^Factory 'post': 'author' is an association to 'usr', which is not a factory\. Did you mean 'user'\?$"
+    message = r"^Factory 'post': 'author' is an association to 'usr', but no factory named 'usr' is registered\. Did you mean 'user'\?$"
     with pytest.raises(FactoryError, match=message):
         build("post")
 
@@ -143,7 +143,7 @@ def test_an_unknown_association_called_while_building_names_the_attribute():
     def tag():
         pass
 
-    message = r"^Factory 'user': 'tags' is an association to 'tga', which is not a factory\. Did you mean 'tag'\?$"
+    message = r"^Factory 'user': 'tags' is an association to 'tga', but no factory named 'tga' is registered\. Did you mean 'tag'\?$"
     with pytest.raises(FactoryError, match=message):
         build("user")
 
@@ -293,7 +293,7 @@ def test_an_unknown_association_called_from_a_callback_names_no_attribute():
         def add_author(post):
             post.author = association("usr")
 
-    message = r"^Factory 'post': an association to 'usr', which is not a factory\. Did you mean 'user'\?$"
+    message = r"^Factory 'post': an association to 'usr', but no factory named 'usr' is registered\. Did you mean 'user'\?$"
     with pytest.raises(FactoryError, match=message):
         build("post")
 

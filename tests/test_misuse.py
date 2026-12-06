@@ -1,0 +1,211 @@
+"""Mistakes developers make, and the message that gets them back on track."""
+
+import re
+from dataclasses import dataclass
+
+import pytest
+from support.models import User
+from support.sa_models import Author as SaAuthor
+
+import factory_bot
+from factory_bot import (
+    FactoryError,
+    as_factory_boy,
+    association,
+    build,
+    build_list,
+    clear_factories,
+    create_list,
+    f,
+    factory,
+)
+
+
+def test_an_empty_registry_says_to_import_the_factories():
+    with pytest.raises(FactoryError) as excinfo:
+        build("invoice_line")
+    assert str(excinfo.value) == (
+        "No factory named 'invoice_line', and none are registered:"
+        " import the module that defines it, e.g. `import factories` in tests/conftest.py."
+    )
+
+
+def test_an_unknown_name_with_no_near_match_lists_the_factories():
+    @factory(dict)
+    def user():
+        pass
+
+    @factory(dict)
+    def post():
+        pass
+
+    with pytest.raises(
+        FactoryError, match=r"^No factory named 'ledger_row'\. Factories: user, post$"
+    ):
+        build("ledger_row")
+
+
+def test_as_factory_boy_names_the_factories_too():
+    @factory(dict)
+    def user():
+        pass
+
+    with pytest.raises(
+        FactoryError, match=r"^No factory named 'nope'\. Factories: user$"
+    ):
+        as_factory_boy("nope")
+
+
+def test_a_factory_removed_by_clear_factories_says_where():
+    @factory(dict)
+    def thing():
+        pass
+
+    clear_factories()
+    with pytest.raises(FactoryError) as excinfo:
+        build("thing")
+    assert re.fullmatch(
+        r"No factory named 'thing': clear_factories\(\) \(test_misuse\.py:\d+\) removed it\."
+        r" Define factories at module level, so every test sees them\.",
+        str(excinfo.value),
+    )
+
+
+def test_an_association_to_an_unregistered_factory_asks_whether_it_is_imported():
+    @factory(dict)
+    def ping():
+        f.pong = association("pong")
+
+    with pytest.raises(FactoryError) as excinfo:
+        build(ping)
+    assert str(excinfo.value) == (
+        "Factory 'ping': 'pong' is an association to 'pong', but no factory named 'pong'"
+        " is registered. Is the module that defines it imported?"
+    )
+
+
+@pytest.mark.parametrize("make", [build_list, create_list])
+def test_traits_before_the_count_say_the_count_comes_first(make):
+    @factory(dict)
+    def user():
+        pass
+
+    with pytest.raises(FactoryError) as excinfo:
+        make(user, "admin", 3)
+    assert str(excinfo.value) == (
+        f"{make.__name__}() takes the count before any traits:"
+        f" {make.__name__}(user, 3, \"admin\"), not 'admin'"
+    )
+
+
+def test_a_rejected_count_override_suggests_build_list():
+    @factory(User)
+    def user():
+        pass
+
+    with pytest.raises(TypeError) as excinfo:
+        build(user, count=3)
+    assert "To make 3, use build_list(user, 3)." in excinfo.value.__notes__
+
+
+def test_a_factory_boy_method_on_a_factory_points_at_the_function():
+    @factory(dict)
+    def user():
+        pass
+
+    with pytest.raises(
+        FactoryError, match=r"^Call create\(user\), not user\.create\(\)"
+    ):
+        user.create()  # type: ignore[attr-defined]
+    with pytest.raises(AttributeError):
+        user.nonsense  # type: ignore[attr-defined]  # noqa: B018
+
+
+@pytest.mark.parametrize(
+    ("name", "fix"),
+    [
+        ("create_batch", "create_list(factory, n, ...)"),
+        ("build_batch", "build_list(factory, n, ...)"),
+        ("seed", "fake.seed(x)"),
+        ("reset_sequence", "reset_sequences()"),
+    ],
+)
+def test_a_factory_boy_name_on_the_module_names_factory_bot_s(name, fix):
+    with pytest.raises(AttributeError, match=re.escape(f"Use {fix}")):
+        getattr(factory_bot, name)
+    with pytest.raises(AttributeError, match="has no attribute 'nope'"):
+        factory_bot.nope  # type: ignore[attr-defined]  # noqa: B018
+
+
+def test_a_model_class_passed_as_a_factory_names_its_factory():
+    @factory(User)
+    def author():
+        pass
+
+    with pytest.raises(FactoryError) as excinfo:
+        build(User)  # type: ignore[call-overload]
+    assert str(excinfo.value) == (
+        "User is a model, not a factory: pass its factory, e.g. build(author)."
+    )
+
+
+def test_a_django_many_to_many_in_a_body_points_at_the_recipe():
+    def article(**kwargs):  # Django's wording
+        if "tags" in kwargs:
+            raise TypeError(
+                "Direct assignment to the forward side of a many-to-many set is prohibited."
+                " Use tags.set() instead."
+            )
+
+    @factory(article)
+    def art():
+        f.tags = []
+
+    with pytest.raises(TypeError) as excinfo:
+        build(art)
+    assert excinfo.value.__notes__[-1] == (
+        "'tags' is a many-to-many field: declare it transient(()) and set it in @after_create"
+        " (guide: Django many-to-many)."
+    )
+
+
+def test_a_declared_attribute_the_model_rejects_names_its_line():
+    @dataclass
+    class Person:
+        first_name: str = ""
+
+    @factory(Person)
+    def someone():
+        f.first_name = "Ann"
+        f.frist_name = "Bea"
+
+    with pytest.raises(TypeError) as excinfo:
+        build(someone)
+    assert re.fullmatch(
+        r"'frist_name' is declared by f\.frist_name = \.\.\. \(test_misuse\.py:\d+\),"
+        r" and Person doesn't take it\. Did you mean 'first_name'\?",
+        excinfo.value.__notes__[-1],
+    )
+
+
+def test_a_declared_attribute_sqlalchemy_rejects_names_its_line_and_column():
+    @factory(SaAuthor)
+    def writer():
+        f.nmae = "Bea"
+
+    with pytest.raises(TypeError) as excinfo:
+        build(writer)
+    assert re.fullmatch(
+        r"'nmae' is declared by f\.nmae = \.\.\. \(test_misuse\.py:\d+\),"
+        r" and Author doesn't take it\. Did you mean 'name'\?",
+        excinfo.value.__notes__[-1],
+    )
+
+
+def test_a_near_miss_override_on_sqlalchemy_is_refused_before_it_reaches_the_model():
+    @factory(SaAuthor)
+    def writer():
+        f.name = "Ann"
+
+    with pytest.raises(FactoryError, match="Did you mean 'name'"):
+        build(writer, nmae="Bea")

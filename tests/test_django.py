@@ -116,3 +116,18 @@ def test_django_checks_its_own_keywords():
     define_factories()
     with pytest.raises(TypeError, match="nmae"):
         build("author", nmae="Bea")
+
+
+def test_a_declared_attribute_django_rejects_names_its_line_and_field():
+    @factory(Author)
+    def writer():
+        f.nmae = "Bea"
+
+    with pytest.raises(TypeError) as excinfo:
+        build(writer)
+    assert excinfo.value.__notes__[-1].startswith(
+        "'nmae' is declared by f.nmae = ... (test_django.py:"
+    )
+    assert excinfo.value.__notes__[-1].endswith(
+        ", and Author doesn't take it. Did you mean 'name'?"
+    )

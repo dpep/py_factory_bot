@@ -371,7 +371,8 @@ def test_a_factory_error_raised_in_a_build_names_the_factory():
         f.book = lambda: build("nope")
 
     with pytest.raises(
-        FactoryError, match=r"^Factory 'shelf': No factory named 'nope'\.\n"
+        FactoryError,
+        match=r"^Factory 'shelf': No factory named 'nope'\. Factories: shelf\n",
     ):
         build("shelf")
 

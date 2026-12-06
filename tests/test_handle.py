@@ -75,7 +75,10 @@ def test_a_stale_handle_after_clear_factories_names_the_factory():
         f.a = 1
 
     clear_factories()
-    with pytest.raises(FactoryError, match=r"^No factory named 'thing'\.$"):
+    with pytest.raises(
+        FactoryError,
+        match=r"^No factory named 'thing': clear_factories\(\) \(test_handle\.py:\d+\) removed it\.",
+    ):
         build(thing)
 
 

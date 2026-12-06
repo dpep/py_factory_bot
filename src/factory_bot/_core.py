@@ -78,6 +78,36 @@ class LintError(FactoryError):
         self.failures = failures
 
 
+class _MissingName(FactoryError, AttributeError):
+    """An AttributeError too, so hasattr() and getattr(obj, name, default) still work."""
+
+
+# factory_boy's and factory_bot's (Ruby) names, as the method or module name someone reaches for.
+_STRATEGY_METHODS = {
+    "build": "build",
+    "create": "create",
+    "attributes_for": "attributes_for",
+    "build_list": "build_list",
+    "create_list": "create_list",
+    "build_batch": "build_list",
+    "create_batch": "create_list",
+}
+_MOVED = {
+    "create_batch": "create_list(factory, n, ...)",
+    "build_batch": "build_list(factory, n, ...)",
+    "seed": "fake.seed(x)",
+    "reset_sequence": "reset_sequences()",
+}
+
+
+def _missing_module_name(name: str) -> AttributeError:
+    """What `factory_bot.<name>` raises for a name it doesn't have."""
+    message = f"module 'factory_bot' has no attribute {name!r}"
+    if fix := _MOVED.get(name):
+        return _MissingName(f"{message}. Use {fix}")
+    return AttributeError(message)
+
+
 T = TypeVar("T")
 T_co = TypeVar("T_co", covariant=True)
 
@@ -92,6 +122,16 @@ class Factory(Generic[T_co]):
 
     def __repr__(self) -> str:
         return f"<Factory {self.name!r}>"
+
+    if not TYPE_CHECKING:  # a method stays a type error
+
+        def __getattr__(self, name):
+            function = _STRATEGY_METHODS.get(name)
+            if function is None:
+                raise AttributeError(f"'Factory' object has no attribute {name!r}")
+            raise _MissingName(
+                f"Call {function}({self.name}), not {self.name}.{name}(): factory_bot's functions take the factory."
+            )
 
 
 class _FactoryBoy(Protocol[T_co]):
@@ -142,6 +182,7 @@ def build_list(
     factory: type[_FactoryBoy[T]], count: int, /, *traits: str, **overrides: Any
 ) -> list[T]: ...
 def build_list(factory: Any, count: int, /, *traits: str, **overrides: Any) -> Any:
+    _check_count("build_list", factory, count)
     return [build(factory, *traits, **overrides) for _ in range(count)]
 
 
@@ -158,7 +199,19 @@ def create_list(
     factory: type[_FactoryBoy[T]], count: int, /, *traits: str, **overrides: Any
 ) -> list[T]: ...
 def create_list(factory: Any, count: int, /, *traits: str, **overrides: Any) -> Any:
+    _check_count("create_list", factory, count)
     return [create(factory, *traits, **overrides) for _ in range(count)]
+
+
+def _check_count(function, factory, count):
+    if isinstance(count, str):  # factory_boy's and Ruby's order: traits, then the count
+        shown = (
+            factory.name if isinstance(factory, Factory) else _shown(_target(factory))
+        )
+        raise FactoryError(
+            f'{function}() takes the count before any traits: {function}({shown}, 3, "{count}"),'
+            f" not {count!r}"
+        )
 
 
 def lint(
@@ -268,7 +321,20 @@ def as_factory_boy(factory: str | Factory[Any], /) -> type[Any]:
 
 
 def clear_factories() -> None:
+    _cleared.names = set(_registry)
+    _cleared.site = _caller_site()
     _registry.clear()
+
+
+@dataclass
+class _Cleared:
+    """What the last clear_factories() removed, and where it was called, for 'No factory named'."""
+
+    names: set[str]
+    site: str = ""
+
+
+_cleared = _Cleared(set())
 
 
 def reset_sequences() -> None:
@@ -285,6 +351,7 @@ class _Definition:
         self.attributes = {}
         self.traits: dict[str, _Definition] = {}
         self.callbacks = {"after_build": [], "after_create": []}
+        self.sites: dict[str, str] = {}  # attribute -> file:line of its f.name = ...
 
     def lineage(self):
         return [*(self.parent.lineage() if self.parent else []), self]
@@ -633,9 +700,14 @@ class _Evaluator:
             return _run_factory_boy(strategy, assoc.factory, assoc.traits, overrides)
         if assoc.factory not in _registry:
             what = f"{name!r} is an association" if name else "an association"
+            hint = _unknown_factory_hint(
+                assoc.factory,
+                exclude=self.plan.factory,
+                otherwise=". Is the module that defines it imported?",
+            )
             raise self.error(
-                f"{what} to {assoc.factory!r}, which is not a factory."
-                f"{_suggest(assoc.factory, _registry)}"
+                f"{what} to {assoc.factory!r}, but no factory named {assoc.factory!r}"
+                f" is registered{hint}"
             )
         # The same association with the same overrides, inside itself, never ends. The
         # key is the marker's own overrides: a per-build copy would never repeat.
@@ -813,14 +885,53 @@ def _run_callbacks(evaluator, callbacks, obj):
 
 def _note_unknown_keywords(e, evaluator, attributes):
     # Models word it differently (dataclass, Django, SQLAlchemy), but all quote the name.
+    plan = evaluator.plan
+    if m2m := re.search(r"many-to-many set is prohibited\. Use (\w+)\.set\(\)", str(e)):
+        e.add_note(
+            f"{m2m[1]!r} is a many-to-many field: declare it transient(()) and set it in"
+            " @after_create (guide: Django many-to-many)."
+        )
+        return
     rejected = [n for n in re.findall(r"'(\w+)'", str(e)) if n in attributes]
+    fields = _fields(plan.model)
     for name in dict.fromkeys(rejected):
-        if name not in evaluator.plan.declared and (
-            hint := _suggest(name, evaluator.plan.declared)
-        ):
+        if name in fields:  # a suggestion in the model's own message
+            continue
+        if name in plan.declared:
+            site = _declared_at(plan.factory, name)
+            model = getattr(plan.model, "__name__", "the model")
             e.add_note(
-                f"{name!r} is not an attribute of factory {evaluator.plan.factory!r}.{hint}"
+                f"{name!r} is declared by f.{name} = ...{f' ({site})' if site else ''},"
+                f" and {model} doesn't take it.{_suggest(name, fields)}"
             )
+        elif name == "count" and isinstance(count := attributes[name], int):
+            function = "create_list" if evaluator.strategy == "create" else "build_list"
+            e.add_note(f"To make {count}, use {function}({plan.factory}, {count}).")
+        elif hint := _suggest(name, plan.declared):
+            e.add_note(
+                f"{name!r} is not an attribute of factory {plan.factory!r}.{hint}"
+            )
+
+
+def _declared_at(factory, name):
+    """Where a body assigned f.name, the most specific layer first."""
+    definition = _registry[factory]
+    layers = [*definition.lineage(), *definition.visible_traits().values()]
+    return next((d.sites[name] for d in reversed(layers) if name in d.sites), None)
+
+
+def _fields(model):
+    """The keywords a model takes, as far as its signature, Django or SQLAlchemy say."""
+    if meta := getattr(model, "_meta", None):  # Django
+        return [field.name for field in meta.get_fields()]
+    if mapper := getattr(model, "__mapper__", None):  # SQLAlchemy
+        return list(mapper.attrs.keys())
+    try:
+        params = _signature(model).parameters.values()
+    except (TypeError, ValueError):
+        return []
+    named = (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
+    return [p.name for p in params if p.kind in named]
 
 
 class _Session(Protocol):
@@ -852,9 +963,8 @@ def persist_with(hook, /):
             "persist_with() sets the save hook, so call it outside any factory body, e.g. in a fixture."
         )
     maker = getattr(hook, "class_", None)
-    caller = sys._getframe(1)
     shown = getattr(hook, "__name__", type(hook).__name__)
-    site = f"persist_with({shown}) ({os.path.basename(caller.f_code.co_filename)}:{caller.f_lineno})"
+    site = f"persist_with({shown}) ({_caller_site()})"
     if _is_session(hook):
         if _is_async(hook.flush):
             raise FactoryError(
@@ -1276,6 +1386,12 @@ def _name_of(factory):
             f"factory_boy's {factory.__name__} works with association(), build(), create(),"
             " build_list() and create_list(); here, pass a factory_bot factory."
         )
+    if isinstance(factory, type):
+        made_by = [d.name for d in _registry.values() if d.resolved_model() is factory]
+        example = f", e.g. build({made_by[0]})" if made_by else ""
+        raise FactoryError(
+            f"{factory.__name__} is a model, not a factory: pass its factory{example}."
+        )
     raise FactoryError(
         f"Expected a factory or a factory's name, not {factory!r}."
         " If a fixture or variable shadows the factory, use its name or its module: factories.user"
@@ -1301,13 +1417,43 @@ def _takes_leading_argument(fn):
 
 def _lookup(name):
     if name not in _registry:
-        raise FactoryError(f"No factory named {name!r}.{_suggest(name, _registry)}")
+        raise FactoryError(f"No factory named {name!r}{_unknown_factory_hint(name)}")
     return _registry[name]
+
+
+def _unknown_factory_hint(name, exclude=None, otherwise=None):
+    """Why no factory has this name, and what to do: completes 'No factory named ...'.
+
+    exclude: a name never to suggest, like the factory asking. otherwise: the hint when
+    nothing was cleared and nothing is close.
+    """
+    if name in _cleared.names:
+        return (
+            f": clear_factories() ({_cleared.site}) removed it."
+            " Define factories at module level, so every test sees them."
+        )
+    candidates = [n for n in _registry if n != exclude]
+    if hint := _suggest(name, candidates):
+        return f".{hint}"
+    if otherwise:
+        return otherwise
+    if not _registry:
+        return (
+            ", and none are registered: import the module that defines it,"
+            " e.g. `import factories` in tests/conftest.py."
+        )
+    return f". Factories: {', '.join(_registry)}"
 
 
 def _suggest(name, options, cutoff=0.6):
     close = difflib.get_close_matches(name, list(options), n=1, cutoff=cutoff)
     return f" Did you mean {close[0]!r}?" if close else ""
+
+
+def _caller_site(depth=1):
+    """file:line of the code that called the function calling this, depth frames further out."""
+    frame = sys._getframe(depth + 1)
+    return f"{os.path.basename(frame.f_code.co_filename)}:{frame.f_lineno}"
 
 
 def _where(fn, full=False):
