@@ -4,6 +4,7 @@ import datetime as dt
 import linecache
 import random
 import secrets
+import subprocess
 import sys
 import time
 import types
@@ -257,3 +258,28 @@ def test_a_script_with_no_loader_gets_only_the_factory_warning():
         warnings.simplefilter("always")
         define("datetime.now()", __spec__=None, __name__="__main__")
     assert [w.category for w in record] == [FactoryWarning]
+
+
+@pytest.mark.parametrize(
+    "run", [["pkg/mod.py"], ["-m", "pkg.mod"]], ids=["script", "-m"]
+)
+def test_a_script_gets_the_warning_with_its_source_line(tmp_path, run):
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pkg" / "__init__.py").touch()
+    (tmp_path / "pkg" / "mod.py").write_text(
+        "import datetime\n"
+        "from factory_bot import f, factory\n"
+        "@factory(dict)\n"
+        "def thing():\n"
+        "    f.x = datetime.datetime.now()\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-W", "error::DeprecationWarning", *run],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "mod.py:5: FactoryWarning: Factory 'thing'" in result.stderr
+    assert "\n  f.x = datetime.datetime.now()\n" in result.stderr

@@ -396,10 +396,6 @@ def _warn_frozen(body, instructions, i, callee):
         # warnings.warn's fallback name; an explicit module=None drops the warning
         module=globals_.get("__name__", "<string>"),
         registry=globals_.setdefault("__warningregistry__", {}),
-        # A script's __main__ has no __spec__: 3.14 warns, or raises, at globals without a loader.
-        module_globals=globals_
-        if getattr(globals_.get("__spec__"), "loader", None)
-        else None,
     )
 
 
