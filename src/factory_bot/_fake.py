@@ -1,7 +1,9 @@
 import contextlib
+import difflib
 import functools
 
 from faker import Faker
+from faker.config import AVAILABLE_LOCALES
 from faker.generator import Generator
 from faker.proxy import UniqueProxy  # pyright: ignore[reportAttributeAccessIssue]  # not in the stub
 
@@ -32,7 +34,14 @@ class _Fake(Faker):
             pass
         locale = locale.replace("-", "_")
         if locale not in self._locale_fakes:
-            other = _Fake(locale, name=f'{self._name}["{locale}"]')
+            name = f'{self._name}["{locale}"]'
+            try:
+                other = _Fake(locale, name=name)
+            except AttributeError:  # Faker's "Invalid configuration for faker locale"
+                like = [f'{self._name}["{each}"]' for each in _locales_like(locale)]
+                raise _FakeError(
+                    f"{name}: Faker has no locale {locale!r}.{_did_you_mean(like)}"
+                ) from None
             other.random = super().random  # pyright: ignore[reportAttributeAccessIssue]
             other._root = self._root
             other._unique_proxy._seen = self._unique_proxy._seen
@@ -56,7 +65,18 @@ class _Fake(Faker):
     def __getattr__(self, attr):
         # Only reached for what Faker proxies to its Generator: provider methods and Generator
         # helpers. Faker's own members (unique, seed_instance, random, ...) are found first.
-        value = super().__getattr__(attr)
+        try:
+            value = super().__getattr__(attr)
+        except AttributeError:
+            if attr.startswith("_"):  # copy, pickle and friends probe for dunders
+                raise
+            names = {n for n in [*dir(self), *dir(self.factories[0])] if n[0] != "_"}
+            like = difflib.get_close_matches(attr, [*names, "seed"], n=1)
+            raise _FakeError(
+                f"{self._name} has no attribute {attr!r}."
+                + _did_you_mean([f"{self._name}.{each}" for each in like]),
+                factory=_defining_factory(),
+            ) from None
         if callable(value) and attr not in _HELPERS and _defining_factory():
             return _guard(f"{self._name}.{attr}", value)
         return value
@@ -82,6 +102,25 @@ class _Fake(Faker):
     @random.setter
     def random(self, value):
         Faker.random.__set__(self, value)  # pyright: ignore[reportAttributeAccessIssue]
+
+
+class _FakeError(FactoryError, AttributeError):
+    """An AttributeError too, so hasattr(fake, ...) and getattr(fake, x, default) still work."""
+
+
+def _did_you_mean(candidates):
+    return f" Did you mean {' or '.join(candidates)}?" if candidates else ""
+
+
+def _locales_like(locale):
+    """Locales whose language or country is the one written, "jp" -> ja_JP, else near spellings."""
+    key = locale.lower()
+    by_part = [
+        each
+        for each in AVAILABLE_LOCALES
+        if key in (each.split("_")[0].lower(), each.split("_")[-1].lower())
+    ]
+    return by_part[:3] or difflib.get_close_matches(locale, AVAILABLE_LOCALES, n=3)
 
 
 class _Unique(UniqueProxy):
@@ -126,21 +165,22 @@ fake: Faker = _instance
 
 
 @contextlib.contextmanager
-def scoped(key: str, *, own_unique: bool = False):
+def scoped(key: str, *, outlives_test: bool = False):
     """Draw from a stream seeded by key, then resume the stream it interrupted: unless the
-    scope called fake.seed(), which is the stream it chose. With own_unique, fake.unique's
-    values drawn inside are kept apart from those outside."""
+    scope called fake.seed(), which is the stream it chose for the test. A scope that outlives
+    the test setting it up keeps its fake.unique values and any fake.seed() to itself, so that
+    test's data doesn't depend on whether it was first."""
     state, generation = fake.random.getstate(), _instance._generation
     seen = fake.unique._seen
     outer = dict(seen)
-    if own_unique:
+    if outlives_test:
         seen.clear()
     fake.seed_instance(key)
     try:
         yield
     finally:
-        if own_unique:
+        if outlives_test:
             seen.clear()
             seen.update(outer)
-        if _instance._generation == generation:
+        if outlives_test or _instance._generation == generation:
             fake.random.setstate(state)

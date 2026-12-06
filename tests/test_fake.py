@@ -341,3 +341,45 @@ def test_a_function_that_is_no_faker_method_passed_at_build_time_is_stored(value
         f.name = "Ann"
 
     assert build(author, name=value)["name"] is value
+
+
+# Typos: an AttributeError still, so hasattr() and getattr(fake, x, default) keep working.
+
+
+@pytest.mark.parametrize(
+    ("typo", "suggestion"),
+    [
+        ("nmae", "name"),
+        ("Name", "name"),
+        ("sead", "seed"),
+        ("frist_name", "first_name"),
+    ],
+)
+def test_a_typo_on_fake_suggests_the_provider_meant(typo, suggestion):
+    message = rf"^fake has no attribute '{typo}'\. Did you mean fake\.{suggestion}\?$"
+    with pytest.raises(AttributeError, match=message):
+        getattr(fake, typo)
+    assert not hasattr(fake, typo)
+
+
+def test_a_typo_in_a_body_names_the_factory_and_the_locale():
+    message = (
+        r"^Factory 'user': fake\[\"ja_JP\"\] has no attribute 'nmae'\. Did you mean"
+    )
+    with pytest.raises(FactoryError, match=message):
+
+        @factory(dict)
+        def user():
+            f.name = fake["ja_JP"].nmae
+
+
+def test_an_unknown_locale_suggests_the_one_meant():
+    message = (
+        r'^fake\["jp"\]: Faker has no locale \'jp\'\. Did you mean fake\["ja_JP"\]\?$'
+    )
+    with pytest.raises(AttributeError, match=message):
+        fake["jp"]
+    with pytest.raises(
+        AttributeError, match=r"^fake\[\"xx_XX\"\]: Faker has no locale 'xx_XX'\.$"
+    ):
+        fake["xx_XX"]

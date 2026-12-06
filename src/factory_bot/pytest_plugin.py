@@ -51,9 +51,7 @@ def pytest_fixture_setup(fixturedef, request):
     key = f"{_seed(request.config)}:{request.node.nodeid}::{fixturedef.baseid}::{fixturedef.argname}"
     if hasattr(request, "param"):
         key += f"[{_param_id(request)}]"
-    # A higher-scope fixture outlives the test that sets it up, so its fake.unique values
-    # must not count against that test's.
-    with _fake.scoped(key, own_unique=fixturedef.scope != "function"):
+    with _fake.scoped(key, outlives_test=fixturedef.scope != "function"):
         _core._enter_owner(owner)
         outcome = yield
         _core._leave_owner(owner)
