@@ -1,6 +1,6 @@
 # Migrating from factory_boy
 
-factory_bot covers the ground factory_boy does: factories, sequences, traits, associations and callbacks. This page shows what you gain, how each factory_boy idea maps across, and how to move one factory at a time while both libraries run in the same suite.
+factory_bot covers the ground factory_boy does: factories, sequences, traits, associations and callbacks. This page shows what you gain, how each factory_boy idea maps across, and how to move factories and call sites in any order while both libraries run in the same suite.
 
 Its samples build on each other, as the [guide](https://github.com/dpep/py_factory_bot/blob/main/docs/guide.md)'s do.
 
@@ -409,12 +409,45 @@ A fixture named `author` shadows the `author` factory in the same module, so the
 
 ## Migrating gradually
 
-Both libraries run in one suite, so move a factory at a time:
+Both libraries run in one suite, and `association()`, `build()`, `create()`, `build_list()` and `create_list()` take a factory_boy class too. So factories and call sites move in any order, one change at a time:
 
-1. Move leaves first: the factories that others point at, like `AuthorFactory` before `BookFactory`.
-2. Have factory_boy parents reach a moved factory through a shim. `SubFactory(shim)` follows the strategy, and `author__name=` passes through.
-3. Move a parent once its children have moved. Run `lint()` as you go.
+1. Switch a call site: `UserFactory()` becomes `create(UserFactory)`, and `UserFactory.build(admin=True)` becomes `build(UserFactory, "admin")`.
+2. Point a factory_bot factory at one that hasn't moved: `f.account = association(AccountFactory)`.
+3. Move a factory. Each switched use then changes only its name: `create(UserFactory)` becomes `create(user)`. Run `lint()` as you go.
 4. Once the last factory_boy factory is gone, replace `mute_signals` and uninstall factory_boy.
+
+factory_boy still makes the object its own way: `create` calls `UserFactory.create()`, so its `SubFactory`s, `django_get_or_create`, session and `post_generation` behave as before, and `persist_with` doesn't apply. A trait name turns on that `Params` trait: `"admin"` passes `admin=True`. Overrides pass through, `author__name=` included, but a factory_bot factory refuses a deep override, so `author=association(author, name="Bea")` is the form that survives the move; a Faker method or `association()` passed in is resolved first. `attributes_for()` takes only factory_bot factories. A class written `Factory[User]` gives `User`-typed results.
+
+In a module that uses both, alias one import: factory_bot's `factory` and factory_boy's package share a name.
+
+```python
+import factory as factory_boy
+
+
+class AuthorFactory(factory_boy.Factory):
+    class Meta:
+        model = Author
+
+    name = factory_boy.Faker("name")
+    email = "ann@example.com"
+    tags = factory_boy.List([])
+
+    class Params:
+        retired = factory_boy.Trait(tags=["retired"])
+
+
+@factory(Book)
+def paperback():
+    f.title = fake.catch_phrase
+    f.author = association(AuthorFactory, "retired")
+
+
+assert build(paperback).author.tags == ["retired"]
+assert build(AuthorFactory, name="Bea").name == "Bea"
+assert build(paperback, author_id=7).author is None
+```
+
+A factory_boy parent reaches a moved factory through a shim. `SubFactory(shim)` follows the strategy, and `author__name=` passes through.
 
 <!-- skip-doctest -->
 ```python
@@ -448,8 +481,6 @@ class BookFactory(factory.django.DjangoModelFactory):
     author = factory.SubFactory(shim(author))
 ```
 
-Don't go the other way. A factory_bot factory wrapping a factory_boy one bypasses factory_boy's create path: `django_get_or_create`, the session, and its own `SubFactory`s' saves.
-
 The two libraries seed separately: the factory_bot plugin doesn't reseed factory_boy's Faker, and `reseed_random` doesn't reach `fake`. Whatever seeds factory_boy today keeps doing so until its last factory goes.
 
 
@@ -457,7 +488,7 @@ The two libraries seed separately: the factory_bot plugin doesn't reseed factory
 
 | factory_boy | Workaround |
 |---|---|
-| `django_get_or_create`, `sqlalchemy_get_or_create` | Pass a shared row in, or look it up in a model function: [get_or_create](#get_or_create). |
+| `django_get_or_create`, `sqlalchemy_get_or_create` | Pass a shared row in, or look it up in a model function: [get_or_create](#get_or_create). Until then, keep that factory in factory_boy: `association(AuthorFactory)` honors it. |
 | Deep overrides, `author__name=` | `author=association(author, name=...)`; nest for deeper levels. |
 | A child reading its parent, `SelfAttribute("..x")` | The parent passes the value in a lambda. That association no longer skips on `author_id=`. |
 | `reset_sequence(100)`, per factory | `reset_sequences()` restarts them all; write the offset in: `sequence(lambda n: n + 99)`. |

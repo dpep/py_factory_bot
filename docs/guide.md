@@ -624,7 +624,7 @@ Every `FactoryError` names the factory it happened in, and most say how to fix i
 | `association(factory, *traits, **overrides)` | Another factory's object. |
 | `transient(value)` | An input that never reaches the model. |
 | `@after_build`, `@after_create` | Callbacks: `fn(obj, **dependencies)`. |
-| `build`, `create`, `attributes_for` `(factory, *traits, **overrides)` | One object, one saved object, or one dict. `factory` is a `Factory` or its name. |
+| `build`, `create`, `attributes_for` `(factory, *traits, **overrides)` | One object, one saved object, or one dict. `factory` is a `Factory` or its name; while you migrate, `build` and `create` also take a factory_boy class. |
 | `build_list`, `create_list` `(factory, n, *traits, **overrides)` | A list of `n`. |
 | `persist_with(fn \| session \| None)` | How `create` saves. |
 | `lint(*factories, strategy="build")` | Build every factory and trait; report every failure. |
