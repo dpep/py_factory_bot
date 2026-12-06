@@ -119,7 +119,7 @@ The pytest plugin is on as soon as factory_bot is installed. It reseeds `fake` f
 factory_bot: seed=0, reset_sequences=off
 ```
 
-With [pytest-randomly](https://github.com/pytest-dev/pytest-randomly), its seed drives this one: each run gets new data, and `--randomly-seed=N` replays a run's. Sequences keep counting across tests; [test isolation](https://github.com/dpep/py_factory_bot/blob/main/docs/guide.md#test-isolation) shows how to restart them. To turn the plugin off, run `pytest -p no:factory_bot`.
+With [pytest-randomly](https://github.com/pytest-dev/pytest-randomly), its seed drives this one: each run gets new data, and `--randomly-seed=N` replays a run's. Sequences keep counting across tests; [test isolation](https://github.com/dpep/py_factory_bot/blob/main/docs/guide.md#test-isolation) shows how to restart them. To turn the plugin off, run `pytest -p no:factory_bot`. Fake data then changes from run to run, and a `persist_with` set in a fixture outlives the fixture.
 
 
 ## Learn more
