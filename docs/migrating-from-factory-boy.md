@@ -95,6 +95,7 @@ lint()
 
 A mistyped parameter name fails like this:
 
+<!-- doctest: usrname -->
 ```
 FactoryError: Factory 'user': 'email' depends on 'usrname', which is not defined. Did you mean 'username'? (factories.py:24)
 ```
@@ -359,9 +360,11 @@ assert create(maybe_anonymous).author.id
 
 Create the shared row once, in a fixture or at the top of the test, and pass it in: `create(user, account=acme)`. Where a factory must reuse a row, make the model a function that looks it up first. It queries on `build` too:
 
-<!-- skip-doctest -->
+<!-- doctest: get-or-create -->
 ```python
 from django.contrib.auth.models import Group
+
+from factory_bot import build, create, f, factory
 
 
 def group_or_existing(**kwargs):
@@ -371,6 +374,10 @@ def group_or_existing(**kwargs):
 @factory(group_or_existing)
 def group():
     f.name = "editors"
+
+
+editors = create(group)
+assert build(group).pk == editors.pk  # build finds the saved row
 ```
 
 ### mute_signals
@@ -413,10 +420,13 @@ session.flush()
 - **`book_factory`:** `partial(create, "book")`. Calling a factory_boy class created, so its call sites don't change.
 - **Values:** a fixture passed as an override, which a test parametrizes.
 
+<!-- doctest: pytest-fixtures -->
 ```python
 from functools import partial
 
 import pytest
+
+from factory_bot import create
 
 
 @pytest.fixture

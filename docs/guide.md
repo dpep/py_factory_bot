@@ -302,11 +302,29 @@ persist_with(None)
 
 Inside a `persist_with` function, `save(obj)` saves with the `persist_with` of the next test or fixture out, else `obj.save()`. So a test or fixture can wrap the saving it inherits, like `super()`:
 
-<!-- skip-doctest -->
+<!-- doctest: stamped -->
 ```python
+# tests/test_events.py
+import pytest
+
+from factory_bot import create, persist_with, save
+
+
 @pytest.fixture
-def stamped(session):  # session's fixture calls persist_with(session)
-    persist_with(lambda obj: (stamp(obj), save(obj)))
+def saved():  # stands in for your session fixture, which calls persist_with(session)
+    rows = []
+    persist_with(rows.append)
+    return rows
+
+
+@pytest.fixture
+def stamped(saved):
+    persist_with(lambda obj: (obj.update(stamped=True), save(obj)))
+
+
+def test_stamped(saved, stamped):
+    create("event")
+    assert saved == [{"name": "launch", "stamped": True}]
 ```
 
 Within one test or fixture, a later `persist_with` replaces the earlier one, so write a wrapper there as one function.
@@ -367,7 +385,7 @@ tests/
 └── test_users.py
 ```
 
-<!-- skip-doctest -->
+<!-- doctest: factories-module -->
 ```python
 # tests/factories.py
 from factory_bot import f, factory, fake, sequence, trait
@@ -384,7 +402,7 @@ def user():
         f.is_admin = True
 ```
 
-<!-- skip-doctest -->
+<!-- doctest: factories-conftest -->
 ```python
 # tests/conftest.py
 import factories  # noqa: F401  # registers every factory
@@ -523,7 +541,7 @@ assert len(create(author, "prolific").books) == 10
 
 Django won't take a many-to-many field in the constructor, or set one before the row has a primary key. Make it a transient, and set it after the save:
 
-<!-- skip-doctest -->
+<!-- doctest: django-m2m -->
 ```python
 from blog.models import Article, Tag
 
@@ -553,7 +571,7 @@ assert article_.tags.count() == 2
 
 Take the plain password as a transient and hash it in a lambda. The hash goes into the first INSERT, `build` gets it too, and the test still knows the password.
 
-<!-- skip-doctest -->
+<!-- doctest: django-passwords -->
 ```python
 from django.contrib.auth.hashers import make_password
 from django.contrib.auth.models import User
@@ -577,7 +595,7 @@ Django's hashers are slow on purpose. In test settings, use a fast one: `PASSWOR
 
 Django overwrites a `created_at` declared `auto_now_add` (or `auto_now`) on save, whatever you pass. Take it as a transient, and write it with an `update()` after the save, which skips them:
 
-<!-- skip-doctest -->
+<!-- doctest: django-auto-now -->
 ```python
 from datetime import UTC, datetime
 
@@ -599,13 +617,14 @@ def note():
 
 
 old = create(note, created_at=datetime(2020, 1, 1, tzinfo=UTC))
+assert Note.objects.get(pk=old.pk).created_at.year == 2020
 ```
 
 ### SQLAlchemy fixtures
 
 This fixture joins the test's session to an outer transaction that's rolled back, SQLAlchemy's own recipe, plus one line:
 
-<!-- skip-doctest -->
+<!-- doctest: sqlalchemy-fixtures -->
 ```python
 # tests/conftest.py
 import pytest
@@ -641,6 +660,7 @@ With `MappedAsDataclass` models, a field declared `init=False` isn't a construct
 
 `lint()` builds every factory once, then once with each of its traits, and returns the calls it made: `["build('user')", "build('user', 'admin')", ...]`. If any fail, it raises one `LintError` listing them:
 
+<!-- doctest: lint-error -->
 ```
 LintError: lint: 3 of 5 builds failed:
   build('guest', 'vip'): ZeroDivisionError: division by zero
@@ -654,7 +674,7 @@ A typo in a lambda or callback surfaces only when something runs it: one in a tr
 
 Its builds are real: they use up sequence numbers, and `strategy="create"` saves rows. Run it inside your rollback:
 
-<!-- skip-doctest -->
+<!-- doctest: lint-tests -->
 ```python
 # tests/test_factories.py
 from factory_bot import lint
@@ -665,7 +685,7 @@ def test_factories_build():
 
 
 def test_factories_create(session):  # or @pytest.mark.django_db
-    lint("user", "post", strategy="create")  # those with a table behind them
+    lint("user", strategy="create")  # the factories with a table behind them
 ```
 
 

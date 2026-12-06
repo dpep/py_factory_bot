@@ -10,8 +10,13 @@ def setup():
             DATABASES={
                 "default": {"ENGINE": "django.db.backends.sqlite3", "NAME": ":memory:"}
             },
-            INSTALLED_APPS=["support.django_app"],
+            INSTALLED_APPS=[
+                "django.contrib.auth",  # for the docs' recipes
+                "django.contrib.contenttypes",
+                "support.django_app",
+            ],
             DEFAULT_AUTO_FIELD="django.db.models.AutoField",
+            PASSWORD_HASHERS=["django.contrib.auth.hashers.MD5PasswordHasher"],
         )
     django.setup()
     call_command("migrate", run_syncdb=True, verbosity=0)

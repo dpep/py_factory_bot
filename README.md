@@ -88,7 +88,7 @@ An association follows the parent: `build` builds it, and `create` creates it fi
 
 For SQLAlchemy, hand `persist_with` the test's session. Each created object is added and flushed, so ids and foreign keys are set, but nothing is committed:
 
-<!-- skip-doctest -->
+<!-- doctest: sqlalchemy-conftest -->
 ```python
 # tests/conftest.py
 import pytest
