@@ -1,4 +1,4 @@
-"""Run every ```python block in the README and the guide, so the docs can't rot.
+"""Run every ```python block in the README and the docs, so the docs can't rot.
 
 A file's blocks run in order in one module, the way a reader follows along: a later block
 may use an earlier block's imports, models and factories. A block that needs setup this
@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
-DOCS = ["README.md", "docs/guide.md"]
+DOCS = ["README.md", "docs/guide.md", "docs/migrating-from-factory-boy.md"]
 BLOCK = re.compile(
     r"^(<!-- skip-doctest -->\n)?```python\n(.*?)^```$", re.MULTILINE | re.DOTALL
 )
