@@ -335,15 +335,15 @@ def test_name(name):
     assert collected() == collected()
 
 
-# A fixture's seed() is the fixture's own change: the plugin's restore must not undo it.
+# A fixture's fake.seed() is the fixture's own change: the plugin's restore must not undo it.
 
 SEEDED = """
 import pytest
-from factory_bot import fake, seed
+from factory_bot import fake
 
 @pytest.fixture(autouse=__AUTOUSE__)
 def pinned():
-    seed(42)
+    fake.seed(42)
 
 @pytest.fixture
 def plain():
@@ -353,7 +353,7 @@ def test_seeded(pinned, plain):
     print(f"test_seeded={fake.name()}")
 
 def test_expected():
-    seed(42)
+    fake.seed(42)
     print(f"test_expected={fake.name()}")
 """
 

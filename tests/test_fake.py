@@ -1,13 +1,23 @@
 import inspect
 import random
 import re
+from datetime import datetime
 
 import pytest
 from faker import Faker
 from faker.providers import BaseProvider
 from faker.proxy import UniqueProxy
 
-from factory_bot import FactoryError, after_build, build, f, factory, fake, seed, trait
+from factory_bot import (
+    FactoryError,
+    after_build,
+    association,
+    build,
+    f,
+    factory,
+    fake,
+    trait,
+)
 from factory_bot._fake import _Fake
 
 needs_exclude_types = pytest.mark.skipif(
@@ -32,25 +42,25 @@ def test_seed_makes_fake_values_reproducible():
     def user():
         f.first_name = fake.first_name
 
-    seed(1234)
+    fake.seed(1234)
     first = [build("user") for _ in range(3)]
-    seed(1234)
+    fake.seed(1234)
     assert [build("user") for _ in range(3)] == first
 
 
 def test_seed_resets_fake_unique_so_the_same_seed_gives_the_same_values():
-    seed(1234)
+    fake.seed(1234)
     first = [fake.unique.random_int(1, 5) for _ in range(4)]
-    seed(1234)
+    fake.seed(1234)
     assert [fake.unique.random_int(1, 5) for _ in range(4)] == first
 
 
 def test_faker_seed_does_not_seed_fake_once_seed_has():
     # Faker.seed seeds Faker's shared Random (and the random module); fake has its own from
-    # its first seed() on, which the pytest plugin makes before every test. The docs say so.
+    # its first fake.seed() on, which the pytest plugin makes before every test. The docs say so.
     state = random.getstate()
     try:
-        seed(1)
+        fake.seed(1)
         Faker.seed(0)
         first = [fake.name() for _ in range(5)]
         Faker.seed(0)
@@ -59,11 +69,14 @@ def test_faker_seed_does_not_seed_fake_once_seed_has():
         random.setstate(state)
 
 
-def test_fake_seed_points_at_factory_bot_seed():
-    # Faker's own error points at Faker.seed(), which doesn't seed fake.
-    message = r"^fake\.seed\(\) doesn't seed fake: call factory_bot\.seed\(\.\.\.\) instead\.$"
-    with pytest.raises(FactoryError, match=message):
-        fake.seed(0)
+def test_a_locales_seed_seeds_the_one_shared_stream():
+    def draw():
+        return [fake.name(), fake["ja_JP"].name(), fake.unique.random_int(1, 2)]
+
+    fake.seed(1)
+    first = draw()
+    fake["ja_JP"].seed(1)
+    assert draw() == first
 
 
 # Frozen calls: a provider called while a body runs would hand every build one value.
@@ -125,9 +138,9 @@ def test_the_uncalled_method_stays_lazy_and_keeps_its_signature():
     assert "nb_sentences" in inspect.signature(stored["bio"]).parameters
     assert "text" in inspect.signature(stored["parse"]).parameters
     assert "seq" in inspect.signature(stored["choice"]).parameters
-    seed(1)
+    fake.seed(1)
     first = [build("user") for _ in range(3)]
-    seed(1)
+    fake.seed(1)
     assert [build("user") for _ in range(3)] == first
     assert len({u["code"] for u in first}) == 3
 
@@ -149,7 +162,7 @@ def test_calls_at_build_time_and_outside_bodies_are_allowed():
 def test_fakers_own_members_still_work_in_a_body():
     @factory(dict)
     def user():
-        seed(3)  # touches fake.unique.clear()
+        fake.seed(3)  # touches fake.unique.clear()
         assert fake["en_US"] is fake
         f.n = lambda: fake.random.randint(1, 1)
 
@@ -236,9 +249,9 @@ def test_seed_makes_other_locales_reproducible_too():
             ja.uuid4(),
         ]
 
-    seed(1)
+    fake.seed(1)
     first = draw()
-    seed(1)
+    fake.seed(1)
     assert draw() == first
     # One stream: two locales seeded alike would hand out the same uuid.
     assert first[3] != first[4]
@@ -254,7 +267,7 @@ def test_a_locale_taken_before_the_first_seed_still_follows_it():
 
 
 def test_unique_values_are_shared_across_locales_and_cleared_together():
-    seed(1)
+    fake.seed(1)
     ja = fake["ja_JP"]
     drawn = {ja.unique.random_int(1, 2), fake.unique.random_int(1, 2)}
     assert drawn == {1, 2}  # as with Faker's own fake.unique["ja_JP"]
@@ -271,3 +284,60 @@ def test_calling_a_locales_fake_in_a_body_names_the_call_written():
         @factory(dict)
         def user():
             f.name = fake["ja_JP"].name()
+
+
+# A Faker method passed at build time is called, as it is in a body.
+
+
+class Shelf(BaseProvider):
+    def shelf(self):
+        return "B-2"
+
+
+def custom_provider():
+    local = _Fake()
+    local.add_provider(Shelf)
+    return local.shelf
+
+
+FAKER_METHODS = {
+    "fake.name": lambda: fake.name,
+    'fake["ja_JP"].name': lambda: fake["ja_JP"].name,
+    "fake.unique.name": lambda: fake.unique.name,
+    "fake.optional.name": lambda: fake.optional.name,  # a name or None
+    "add_provider": custom_provider,
+    "Faker().name": lambda: Faker().name,
+}
+
+
+@pytest.mark.parametrize("method", FAKER_METHODS.values(), ids=FAKER_METHODS.keys())
+def test_a_faker_method_passed_at_build_time_is_called(method):
+    @factory(dict)
+    def author():
+        f.name = "Ann"
+
+    assert isinstance(build(author, name=method())["name"], str | None)
+
+
+def test_a_faker_method_reaches_an_association_made_during_a_build_called():
+    @factory(dict)
+    def author():
+        f.name = "Ann"
+
+    @factory(dict)
+    def book():
+        f.author = lambda: association(author, name=fake.name)
+
+    fake.seed(1)
+    expected = fake.name()
+    fake.seed(1)
+    assert build(book)["author"]["name"] == expected
+
+
+@pytest.mark.parametrize("value", [datetime.now, lambda: "Bea"])
+def test_a_function_that_is_no_faker_method_passed_at_build_time_is_stored(value):
+    @factory(dict)
+    def author():
+        f.name = "Ann"
+
+    assert build(author, name=value)["name"] is value

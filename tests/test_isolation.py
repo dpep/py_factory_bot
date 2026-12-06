@@ -52,7 +52,7 @@ def from_transient():
 def from_association_override():
     @factory(dict)
     def user():
-        pass
+        f.settings = None
 
     @factory(dict)
     def post():
@@ -90,7 +90,7 @@ def from_override(value):
 def from_a_list_helper(value):
     @factory(dict)
     def user():
-        pass
+        f.settings = None
 
     return build_list("user", 2, settings=value)[1]["settings"]
 
@@ -107,7 +107,7 @@ def from_a_transient_override(value):
 def from_an_association_passed(value):
     @factory(dict)
     def user():
-        pass
+        f.settings = None
 
     @factory(dict)
     def post():
@@ -121,7 +121,7 @@ def from_an_association_passed(value):
 def from_an_association_made_during_a_build(value):
     @factory(dict)
     def user():
-        pass
+        f.settings = None
 
     @factory(dict)
     def post():

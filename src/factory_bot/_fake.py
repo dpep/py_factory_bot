@@ -14,11 +14,12 @@ _HELPERS = frozenset(dir(Generator)) - {"format", "parse"}
 class _Fake(Faker):
     """Faker that refuses a provider call made while a factory body runs: it would freeze one value.
     fake["ja_JP"] gives a Faker for another locale, sharing fake's random and fake.unique's values,
-    so seeding fake seeds it too."""
+    so seeding fake seeds it too. fake.seed(x) seeds that stream; Faker.seed stays Faker's."""
 
     def __init__(self, locale=None, *, name="fake"):
         super().__init__(locale)
         self._name, self._locale_fakes = name, {}
+        self._root, self._generation = self, 0  # _generation counts seeds, for scoped()
         self._unique_proxy = _Unique(self)
         # Its own random from the start: the first seed_instance swaps out Faker's shared one,
         # which would leave other locales behind.
@@ -33,18 +34,24 @@ class _Fake(Faker):
         if locale not in self._locale_fakes:
             other = _Fake(locale, name=f'{self._name}["{locale}"]')
             other.random = super().random  # pyright: ignore[reportAttributeAccessIssue]
+            other._root = self._root
             other._unique_proxy._seen = self._unique_proxy._seen
             other._unique_proxy._sentinel = self._unique_proxy._sentinel
             self._locale_fakes[locale] = other
         return self._locale_fakes[locale]
 
     def __getattribute__(self, attr):
-        # Faker's own error here points at Faker.seed(), which doesn't seed fake.
+        # On an instance only: Faker.seed, on the class, still seeds Faker's shared random.
         if attr == "seed":
-            raise FactoryError(
-                "fake.seed() doesn't seed fake: call factory_bot.seed(...) instead."
-            )
+            attr = "_reseed"
         return super().__getattribute__(attr)
+
+    def _reseed(self, seed=None):
+        """Seed the stream this fake and its locales share, and clear fake.unique."""
+        root = self._root
+        root._generation += 1
+        root.seed_instance(seed)
+        root.unique.clear()  # its seen-values would otherwise make output depend on history
 
     def __getattr__(self, attr):
         # Only reached for what Faker proxies to its Generator: provider methods and Generator
@@ -114,26 +121,16 @@ def _guard(name, method):
     return guarded
 
 
-fake: Faker = _Fake()
-
-
-_generation = 0  # counts seed() calls, so scoped() can tell its scope seeded
-
-
-def seed(value: float | str | bytes | None) -> None:
-    """Seed `fake` so a test's generated data is reproducible, `fake.unique` included."""
-    global _generation
-    _generation += 1
-    fake.seed_instance(value)
-    fake.unique.clear()  # its seen-values would otherwise make output depend on history
+_instance = _Fake()
+fake: Faker = _instance
 
 
 @contextlib.contextmanager
 def scoped(key: str, *, own_unique: bool = False):
     """Draw from a stream seeded by key, then resume the stream it interrupted: unless the
-    scope called seed(), which is the stream it chose. With own_unique, fake.unique's
+    scope called fake.seed(), which is the stream it chose. With own_unique, fake.unique's
     values drawn inside are kept apart from those outside."""
-    state, generation = fake.random.getstate(), _generation
+    state, generation = fake.random.getstate(), _instance._generation
     seen = fake.unique._seen
     outer = dict(seen)
     if own_unique:
@@ -145,5 +142,5 @@ def scoped(key: str, *, own_unique: bool = False):
         if own_unique:
             seen.clear()
             seen.update(outer)
-        if _generation == generation:
+        if _instance._generation == generation:
             fake.random.setstate(state)

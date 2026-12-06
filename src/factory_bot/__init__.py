@@ -15,7 +15,7 @@ from ._core import (
     transient,
 )
 from ._dsl import after_build, after_create, f, factory, trait
-from ._fake import fake, seed
+from ._fake import fake
 
 __author__ = "dpepper"
 __version__ = "0.1.0"
@@ -38,7 +38,6 @@ __all__ = [
     "lint",
     "persist_with",
     "reset_sequences",
-    "seed",
     "sequence",
     "trait",
     "transient",

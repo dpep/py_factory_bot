@@ -1,4 +1,5 @@
 import unittest
+from datetime import UTC, datetime
 
 import pytest
 from support.django_setup import setup
@@ -6,9 +7,17 @@ from support.django_setup import setup
 setup()
 
 from django.test import TestCase
-from support.django_app.models import Author, Book
+from support.django_app.models import Author, Book, Note
 
-from factory_bot import association, create, create_list, f, factory
+from factory_bot import (
+    after_create,
+    association,
+    create,
+    create_list,
+    f,
+    factory,
+    transient,
+)
 
 
 def define_factories():
@@ -43,6 +52,25 @@ class CreateTests(TestCase):
         book = create("book", author_id=ann.pk)
         assert Author.objects.count() == 1
         assert Book.objects.get(pk=book.pk).author == ann
+
+    def test_a_transient_and_after_create_backdate_an_auto_now_add_field(self):
+        @factory(Note)
+        def note():
+            f.body = "Hi"
+            f.created_at = transient(None)
+
+            @after_create
+            def backdate(note, created_at):
+                if created_at is not None:
+                    type(note).objects.filter(pk=note.pk).update(created_at=created_at)
+                    note.created_at = created_at
+
+        then = datetime(2020, 1, 1, tzinfo=UTC)
+        backdated = create(note, created_at=then)
+        assert (
+            backdated.created_at == Note.objects.get(pk=backdated.pk).created_at == then
+        )
+        assert create(note).created_at > then
 
     def test_create_list_saves_each(self):
         create_list("book", 3)

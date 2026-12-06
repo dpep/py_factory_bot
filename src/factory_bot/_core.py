@@ -14,6 +14,8 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, Generic, Literal, Protocol, TypeVar, overload
 
+from faker.providers import BaseProvider
+
 if sys.version_info >= (3, 14):
     import annotationlib
 
@@ -204,6 +206,14 @@ class _Definition:
         """Every trait this factory can apply, its own winning over a parent's of the same name."""
         return {name: t for d in self.lineage() for name, t in d.traits.items()}
 
+    def keys(self):
+        """The keys an override may name: every attribute of the lineage and its traits, and each association's `<name>_id`."""
+        layers = [*self.lineage(), *self.visible_traits().values()]
+        attributes = [item for d in layers for item in d.attributes.items()]
+        return {n for n, _ in attributes} | {
+            f"{n}_id" for n, v in attributes if isinstance(_unwrap(v), _Association)
+        }
+
     def _find_traits(self, names):
         traits = self.visible_traits()
         for name in names:
@@ -224,11 +234,17 @@ class _Definition:
         layers = [*lineage, *self._find_traits(trait_names)]
         declarations = declarations or {}
         values = [*(layer.attributes for layer in layers), declarations, overrides]
-        given = {n: _Given(v) for n, v in overrides.items()}
-        definitions = {
-            n: v for layer in [*values[:-1], given] for n, v in layer.items()
-        }
+        layered = {n: v for layer in values[:-1] for n, v in layer.items()}
+        definitions = {**layered, **{n: _Given(v) for n, v in overrides.items()}}
         passed = {**declarations, **overrides}
+        for key in passed:
+            head, _, rest = key.partition("__")
+            if rest and isinstance(target := _unwrap(layered.get(head)), _Association):
+                raise FactoryError(
+                    f"{key!r}: deep overrides aren't supported."
+                    f' Override the association instead: {head}=association("{target.name}", {rest}=...)',
+                    factory=self.name,
+                )
         return _Plan(
             factory=self.name,
             definitions=definitions,
@@ -330,7 +346,7 @@ class _Transient(_Marker):
 
 
 class _Given:
-    """A value passed at build time: never copied, and never called unless it is a marker."""
+    """A value passed at build time: never copied, and never called unless it is a marker or a Faker method."""
 
     def __init__(self, value):
         self.value = value
@@ -386,6 +402,8 @@ class _Evaluator:
 
     def evaluate(self, name, value, given=False):
         if isinstance(value, _Given):
+            if _is_faker_method(value.value):
+                return self.call(name, value.value)
             if not isinstance(value.value, _Marker):
                 return value.value
             value, given = value.value, True
@@ -483,8 +501,11 @@ def _run(strategy, factory, traits, overrides, via=None, declarations=None):
             f"{strategy}({name!r}) ran while a factory was being defined, so it would run once, at import."
             f" Use association({name!r}), which builds or creates to match the parent, or make it lazy: lambda: {strategy}({name!r})"
         )
-    # Outside the frame below: an unknown factory or trait is the caller's mistake.
-    plan = _lookup(name).resolve(traits, overrides, declarations)
+    # Outside the frame below: an unknown factory, trait or key is the caller's mistake.
+    definition = _lookup(name)
+    plan = definition.resolve(traits, overrides, declarations)
+    if isinstance(plan.model, type) and issubclass(plan.model, dict):
+        _reject_undeclared(strategy, definition, {**(declarations or {}), **overrides})
     evaluator = _Evaluator(strategy, plan, via)
     token = _building.set((*_building.get(), evaluator))
     try:
@@ -494,6 +515,18 @@ def _run(strategy, factory, traits, overrides, via=None, declarations=None):
         raise
     finally:
         _building.reset(token)
+
+
+def _reject_undeclared(strategy, definition, passed):
+    # A dict model takes any key, so nothing downstream would catch a typo.
+    keys = definition.keys()
+    for name in passed:
+        if name not in keys:
+            raise FactoryError(
+                f"{name!r} is not an attribute of this factory.{_suggest(name, keys)}"
+                f' To add a key it doesn\'t declare: {{**{strategy}({definition.name}), "{name}": ...}}',
+                factory=definition.name,
+            )
 
 
 def _construct(strategy, plan, evaluator):
@@ -537,15 +570,6 @@ def _note_unknown_keywords(e, evaluator, attributes):
         ):
             e.add_note(
                 f"{name!r} is not an attribute of factory {evaluator.plan.factory!r}.{hint}"
-            )
-    for name in attributes:
-        if "__" in name:
-            head, _, rest = name.partition("__")
-            target = evaluator.plan.definitions.get(head)
-            target = target.name if isinstance(target, _Association) else head
-            e.add_note(
-                f"{name!r}: deep overrides aren't supported."
-                f' Override the association instead: {head}=association("{target}", {rest}=...)'
             )
 
 
@@ -747,6 +771,14 @@ def _is_lazy(value):
     # callable: isroutine also counts descriptors, like a cached_property, that can't be called.
     return callable(value) and (
         inspect.isroutine(value) or isinstance(value, functools.partial)
+    )
+
+
+def _is_faker_method(value):
+    """A provider method however reached: fake.name, fake["ja_JP"].name, fake.unique.name, another Faker's."""
+    # unwrap: fake.unique and fake.optional hand back functools.wraps wrappers.
+    return callable(value) and isinstance(
+        getattr(inspect.unwrap(value), "__self__", None), BaseProvider
     )
 
 

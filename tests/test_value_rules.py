@@ -2,7 +2,7 @@
 
 - Calling: functions are called per build; every other object is stored.
 - Copying: containers written in a body are copied per build; anything passed at build time
-  is used as given.
+  is used as given, unless it's a Faker method.
 - Markers: they work only as an attribute's whole value.
 
 A value that slips past a rule is one more row.
@@ -128,10 +128,11 @@ def test_a_function_that_gives_no_value_is_an_error(value, message):
 
 
 ANY_CALLABLE = {**CALLED, **STORED, **{k: v for k, (v, _) in REJECTED.items()}}
+NO_FAKER = {k: v for k, v in ANY_CALLABLE.items() if not k.startswith("fake.")}
 
 
-@pytest.mark.parametrize("value", ANY_CALLABLE.values(), ids=ANY_CALLABLE)
-def test_a_callable_passed_at_build_time_is_never_called(value):
+@pytest.mark.parametrize("value", NO_FAKER.values(), ids=NO_FAKER)
+def test_a_callable_passed_at_build_time_is_never_called_unless_a_faker_method(value):
     _declare(None)
     assert build("thing", value=value)["value"] is value
 

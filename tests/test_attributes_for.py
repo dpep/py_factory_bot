@@ -46,6 +46,7 @@ def test_attributes_for_keeps_any_association_passed_and_omits_only_declared_one
         f.title = "t"
         f.account = association("account")
         f.owner = association("account")
+        f.reviewer = None
 
     assert attributes_for(
         "task",

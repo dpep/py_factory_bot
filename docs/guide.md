@@ -41,13 +41,13 @@ assert build("user", name="Bea") == {"name": "Bea", "username": "user2"}
 
 The model is anything that takes keyword arguments: a class, a dataclass, `dict`, a Django or SQLAlchemy model, a plain function. `@factory` returns the factory; its name works anywhere the factory does, and names are global.
 
-When several places set the same attribute, the most specific wins: overrides passed to `build`, then traits (the last listed wins), then a child factory, then its parent. An override may also name an attribute the factory never declared; it goes straight to the model.
+When several places set the same attribute, the most specific wins: overrides passed to `build`, then traits (the last listed wins), then a child factory, then its parent. On a `dict` model, an override must name an attribute the factory, its parents or its traits declare, since nothing else would catch a typo; to add another key, add it to the result: `{**build(user), "extra": 1}`. Other models get every override, and reject what they don't take.
 
 
 ## The value rule
 
 - **Calling:** functions (defs, lambdas, methods, builtins like `datetime.now`, `functools.partial`) are called on every build, with each parameter that has no default filled from the attribute of the same name. Every other object is stored, classes, `Mock()` and callable instances included.
-- **Copying:** lists, dicts, sets and tuples written in a body, their subclasses included, plus deques and bytearrays, are copied per build, nested ones too. Anything you pass at build time is used exactly as given, and never called.
+- **Copying:** lists, dicts, sets and tuples written in a body, their subclasses included, plus deques and bytearrays, are copied per build, nested ones too. Anything you pass at build time is used exactly as given, and never called unless it's a Faker method like `fake.name`.
 - **Markers:** a `sequence()`, `association()` or `transient()`, in a body or as an override, works only as an attribute's whole value, never inside a container or returned from a function; an `association()` called during a build isn't a marker, it builds right away.
 
 ```python
@@ -230,7 +230,7 @@ assert w.task.account is w.account
 assert len(w.items) == 2
 ```
 
-`association()` called during a build, from a lambda or a callback, simply builds or creates with the parent's strategy. That's how an association takes overrides from other attributes (`task` above), and how the parent gets a list of them (`items`). Its overrides are used as given, exactly as `build()`'s are, so write `name=fake.first_name()` there, or declare the attribute in the other factory's body.
+`association()` called during a build, from a lambda or a callback, simply builds or creates with the parent's strategy. That's how an association takes overrides from other attributes (`task` above), and how the parent gets a list of them (`items`). Its overrides are used as given, exactly as `build()`'s are, so `name=fake.first_name` gives a name but any other function is stored.
 
 To replace one at build time:
 
@@ -286,22 +286,19 @@ persist_with(None)
 `fake` is a shared [Faker](https://faker.readthedocs.io) instance. Assign a method without calling it, and you get a new value every build; for arguments, use a lambda. Calling one in a body is an error, because it would freeze one value for every build.
 
 ```python
-from factory_bot import seed
-
-
 @factory(dict)
 def profile():
     f.name = fake.name
     f.age = lambda: fake.random_int(min=18, max=90)
 
 
-seed(1234)
+fake.seed(1234)
 first = build(profile)
-seed(1234)
+fake.seed(1234)
 assert build(profile) == first
 ```
 
-`seed(value)` makes the data reproducible outside pytest; it also clears `fake.unique`. Under pytest, the plugin seeds for you; a test or fixture that calls `seed()` itself keeps that seed for the rest of the test. Use `factory_bot.seed`, not `Faker.seed()`: that seeds Faker's shared generator, which `fake` doesn't use. `fake` is the only randomness it seeds, so prefer `fake.random_element(...)` to `random.choice(...)`.
+`fake.seed(value)` makes the data reproducible outside pytest; it also clears `fake.unique`. Under pytest, the plugin seeds for you; a test or fixture that calls `fake.seed()` itself keeps that seed for the rest of the test. `Faker.seed()`, on the class, seeds Faker's shared generator, not `fake`. The plugin seeds only `fake`, so prefer `fake.random_element(...)` to `random.choice(...)`.
 
 `fake` speaks `en_US`. For another locale, ask for it by name: `fake["ja_JP"]` is a Faker for that locale that draws from `fake`'s seeded stream and shares `fake.unique`'s values, so seeding `fake` seeds it too. It's made once and kept, so a provider added to it stays.
 
@@ -312,9 +309,9 @@ def customer():
     f.address = fake["ja_JP"].address
 
 
-seed(1234)
+fake.seed(1234)
 first = build(customer)
-seed(1234)
+fake.seed(1234)
 assert build(customer) == first
 ```
 
@@ -519,6 +516,34 @@ assert create(user, raw_password="hunter2").check_password("hunter2")
 
 Django's hashers are slow on purpose. In test settings, use a fast one: `PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]`.
 
+### Django auto_now_add and auto_now
+
+Django overwrites a `created_at` declared `auto_now_add` (or `auto_now`) on save, whatever you pass. Take it as a transient, and write it with an `update()` after the save, which skips them:
+
+<!-- skip-doctest -->
+```python
+from datetime import UTC, datetime
+
+from blog.models import Note
+
+from factory_bot import after_create, create, f, factory, transient
+
+
+@factory(Note)
+def note():
+    f.body = "Hello"
+    f.created_at = transient(None)
+
+    @after_create
+    def backdate(note, created_at):
+        if created_at is not None:
+            type(note).objects.filter(pk=note.pk).update(created_at=created_at)
+            note.created_at = created_at
+
+
+old = create(note, created_at=datetime(2020, 1, 1, tzinfo=UTC))
+```
+
 ### SQLAlchemy fixtures
 
 This fixture joins the test's session to an outer transaction that's rolled back, SQLAlchemy's own recipe, plus one line:
@@ -603,5 +628,5 @@ Every `FactoryError` names the factory it happened in, and most say how to fix i
 | `build_list`, `create_list` `(factory, n, *traits, **overrides)` | A list of `n`. |
 | `persist_with(fn \| session \| None)` | How `create` saves. |
 | `lint(*factories, strategy="build")` | Build every factory and trait; report every failure. |
-| `fake`, `seed(value)` | The shared `Faker`, and its seed. |
+| `fake`, `fake.seed(value)` | The shared `Faker`, and its seed. |
 | `reset_sequences()`, `clear_factories()` | Restart every sequence; forget every factory. |

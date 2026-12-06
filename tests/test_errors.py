@@ -2,6 +2,7 @@
 
 import re
 from dataclasses import dataclass
+from typing import TypedDict
 
 import pytest
 from support.models import Post, User
@@ -10,11 +11,13 @@ from factory_bot import (
     FactoryError,
     after_build,
     association,
+    attributes_for,
     build,
     create,
     f,
     factory,
     sequence,
+    trait,
     transient,
 )
 
@@ -59,7 +62,72 @@ def test_an_unknown_keyword_suggests_an_attribute_of_the_factory():
     ]
 
 
-def test_a_double_underscore_override_says_deep_overrides_are_not_supported():
+@pytest.mark.parametrize("strategy", [build, attributes_for])
+def test_an_undeclared_key_on_a_dict_model_is_an_error_naming_the_fix(strategy):
+    @factory(dict)
+    def user():
+        f.name = "Ann"
+
+    message = (
+        "Factory 'user': 'nmae' is not an attribute of this factory. Did you mean 'name'?"
+        f' To add a key it doesn\'t declare: {{**{strategy.__name__}(user), "nmae": ...}}'
+    )
+    with pytest.raises(FactoryError) as excinfo:
+        strategy(user, nmae="Bea")
+    assert str(excinfo.value) == message
+
+
+def test_a_dict_subclass_model_checks_its_keys_too():
+    class Payload(TypedDict):
+        name: str
+
+    @factory(Payload)
+    def payload():
+        f.name = "Ann"
+
+    with pytest.raises(FactoryError, match=r"'extra' is not an attribute.*\}$"):
+        build(payload, extra=1)
+
+
+def test_an_association_in_a_body_checks_its_keys_against_its_factory():
+    @factory(dict)
+    def author():
+        f.name = "Ann"
+
+    @factory(dict)
+    def book():
+        f.author = association(author, nmae="Bea")
+
+    with pytest.raises(FactoryError, match=r"^Factory 'author': 'nmae' is not"):
+        build(book)
+
+
+def test_a_dict_model_takes_any_key_a_layer_declares():
+    @factory(dict)
+    def author():
+        pass
+
+    @factory(dict)
+    def member():
+        f.name = "Ann"
+
+    @factory(parent=member)
+    def poster():
+        f.loud = transient(False)
+        f.author = association(author)
+
+        @trait
+        def pinned():
+            f.pinned = True
+
+    assert build(poster, name="Bea", loud=True, pinned=False, author_id=7) == {
+        "name": "Bea",
+        "pinned": False,
+        "author_id": 7,
+    }
+
+
+def test_a_double_underscore_override_of_an_association_names_the_override_to_write():
     @factory(User)
     def author():
         pass
@@ -68,12 +136,13 @@ def test_a_double_underscore_override_says_deep_overrides_are_not_supported():
     def post():
         f.author = association("author")
 
-    with pytest.raises(TypeError) as excinfo:
-        build("post", author__first_name="Bea")
-    assert notes(excinfo)[-1] == (
-        "'author__first_name': deep overrides aren't supported."
+    message = (
+        "Factory 'post': 'author__first_name': deep overrides aren't supported."
         ' Override the association instead: author=association("author", first_name=...)'
     )
+    with pytest.raises(FactoryError) as excinfo:
+        build("post", author__first_name="Bea")
+    assert str(excinfo.value) == message
 
 
 def test_a_deep_override_hint_names_the_associations_factory_not_the_attribute():
@@ -81,20 +150,25 @@ def test_a_deep_override_hint_names_the_associations_factory_not_the_attribute()
     def author():
         pass
 
-    @dataclass
-    class Article:
-        writer: User
-
-    @factory(Article)
+    @factory(dict)  # the deep override is found before the undeclared key
     def article():
         f.writer = association("author")
 
-    with pytest.raises(TypeError) as excinfo:
+    with pytest.raises(
+        FactoryError, match=r"'writer__first_name': deep overrides"
+    ) as excinfo:
         build("article", writer__first_name="Bea")
-    assert notes(excinfo)[-1] == (
-        "'writer__first_name': deep overrides aren't supported."
-        ' Override the association instead: writer=association("author", first_name=...)'
-    )
+    assert str(excinfo.value).endswith(' writer=association("author", first_name=...)')
+
+
+def test_a_double_underscore_key_that_is_no_association_gets_no_deep_override_hint():
+    @factory(Post)
+    def post():
+        f.title = "Hi"
+
+    with pytest.raises(TypeError) as excinfo:
+        build("post", title__lower="hi")
+    assert notes(excinfo) == ["while building factory 'post'"]
 
 
 def test_an_error_in_a_lazy_attribute_names_the_factory_attribute_and_line():
