@@ -16,6 +16,7 @@ Fewer concepts beat more capability: if a change makes a rule longer to state, l
 
 - Gate before every commit: `script/check.sh` (pytest with coverage, pyright, ruff check, ruff format --check).
 - CI runs that gate on every Python version it supports, plus the test suite on the oldest version with the lowest dependency versions pyproject.toml allows. If a change inspects signatures or bytecode, run the suite on the oldest and newest CI versions locally.
+- docs/cheatsheet.md is the whole API on one page: read it first, and update it in the same change as anything that alters the public API or what gets refused.
 - Python code blocks in README.md and docs/ run as tests (tests/test_docs.py). A `<!-- doctest: NAME -->` line above a block hands it to a named test; `<!-- skip-doctest -->` leaves it unrun.
 - New behavior gets a test watched failing first.
 - User-facing changes get a CHANGELOG entry under `## Unreleased`, in "What you must do", "Added" or "Changed". Anything that newly raises on code that worked goes in "What you must do": lead with the fix, then "Applies if ..." to say who it affects.
