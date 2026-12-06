@@ -49,6 +49,7 @@ When several places set the same attribute, the most specific wins: overrides pa
 - **Calling:** functions (defs, lambdas, methods, builtins like `datetime.now`, `functools.partial`) are called on every build, with each parameter that has no default filled from the attribute of the same name. Every other object is stored, classes, `Mock()` and callable instances included.
 - **Copying:** lists, dicts, sets and tuples written in a body, their subclasses included, plus deques and bytearrays, are copied per build, nested ones too. Anything you pass at build time is used exactly as given, and never called unless it's a Faker method like `fake.name`.
 - **Markers:** a `sequence()`, `association()` or `transient()`, in a body or as an override, works only as an attribute's whole value, never inside a container or returned from a function; an `association()` called during a build isn't a marker, it builds right away.
+- **factory_boy declarations:** `factory.Faker`, `SubFactory`, `LazyAttribute`, `post_generation`, `Trait` and the rest are an error wherever factory_bot takes a value, naming the factory_bot form to write instead. A factory_boy factory passed to `association()` still gets them, since factory_boy evaluates its own.
 
 ```python
 from enum import Enum

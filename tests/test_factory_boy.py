@@ -178,3 +178,91 @@ def test_nothing_is_a_factory_boy_class_until_factory_boy_is_imported(monkeypatc
     monkeypatch.delitem(sys.modules, "factory.base")
     with pytest.raises(FactoryError, match="Expected a factory"):
         build(UserFactory)
+
+
+@pytest.mark.parametrize(
+    ("declaration", "fix"),
+    [
+        (factory.Faker("first_name"), "Write f.label = fake.first_name"),
+        (
+            factory.Faker("email", domain="x.example", locale="ja_JP"),
+            r"""Write f.label = lambda: fake\['ja_JP'\].email\(domain='x.example'\)""",
+        ),
+        (factory.Sequence(lambda n: n), r"Write f.label = sequence\(lambda n: ...\)"),
+        (
+            factory.LazyAttribute(lambda o: o.post),
+            r"Write f.label = lambda title: ..., taking each attribute it reads by name \(o.title becomes title\)",
+        ),
+        (factory.LazyFunction(str), "Write f.label = str"),
+        (
+            factory.SubFactory(UserFactory),
+            r"Write f.label = association\(UserFactory\)",
+        ),
+        (
+            factory.Iterator(["a", "b"]),
+            r"sequence\(lambda n: items\[\(n - 1\) % len\(items\)\]\)",
+        ),
+        (
+            factory.RelatedFactory(UserFactory),
+            r"Write @after_create def label\(shelf\): ...",
+        ),
+        (factory.Trait(label="x"), r"Write @trait def label\(\): ..."),
+        (factory.Dict({}), "Write a plain dict"),
+        (factory.SelfAttribute("post"), "migrating-from-factory-boy.md"),
+    ],
+)
+def test_a_factory_boy_declaration_in_a_body_names_its_replacement(declaration, fix):
+    with pytest.raises(FactoryError, match=fix):
+
+        @bot_factory(Shelf)
+        def shelf():
+            f.label = declaration
+
+
+def test_a_factory_boy_declaration_in_a_body_is_refused():
+    with pytest.raises(FactoryError) as excinfo:
+
+        @bot_factory(Shelf)
+        def shelf():
+            f.label = factory.Faker("first_name")
+
+    assert str(excinfo.value) == (
+        "Factory 'shelf': f.label = factory.Faker('first_name') is a factory_boy declaration,"
+        " which factory_bot would store as the value. Write f.label = fake.first_name"
+    )
+
+
+def test_a_factory_boy_declaration_override_is_refused(shelf):
+    with pytest.raises(FactoryError) as excinfo:
+        build(shelf, label=factory.Faker("first_name"))
+    assert str(excinfo.value) == (
+        "Factory 'shelf': label=factory.Faker('first_name') is a factory_boy declaration,"
+        " which factory_bot would pass to the model as is. Pass label=fake.first_name"
+    )
+
+
+def test_a_function_replacement_moves_an_override_into_the_body(shelf):
+    with pytest.raises(
+        FactoryError,
+        match=r"Declare it in the factory instead, f.label = str: an override is used as given",
+    ):
+        build(shelf, label=factory.LazyFunction(str))
+
+
+def test_a_factory_boy_declaration_in_association_overrides_is_refused(shelf):
+    with pytest.raises(
+        FactoryError, match=r"^Factory 'shelf': label=factory.Faker\('word'\) is a"
+    ):
+        association(shelf, label=factory.Faker("word"))
+
+
+def test_a_factory_boy_class_takes_its_own_declarations():
+    user = build(UserFactory, first_name=factory.Faker("first_name"))
+    assert user.first_name.isalpha()
+
+
+def test_nothing_is_a_factory_boy_declaration_until_factory_boy_is_imported(
+    monkeypatch, shelf
+):
+    monkeypatch.delitem(sys.modules, "factory.declarations")
+    assert build(shelf, label=factory.Faker("word")).label is not None

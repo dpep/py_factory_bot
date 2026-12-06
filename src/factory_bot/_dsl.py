@@ -16,6 +16,7 @@ from ._core import (
     _is_factory_boy,
     _lookup,
     _name_of,
+    _refuse_factory_boy_declaration,
     _register,
     _signature,
     _stack,
@@ -127,6 +128,7 @@ class _F:
                 f"f.{name} = {value.__name__} stores the factory_boy class itself, not an object it makes."
                 f" Did you mean f.{name} = association({value.__name__})?"
             )
+        _refuse_factory_boy_declaration(name, value, _defining_factory(), in_body=True)
         owner.attributes[name] = value
 
     if not TYPE_CHECKING:  # reads stay a type error rather than Any

@@ -4,6 +4,10 @@
 
 ### What you must do
 
+- Write factory_bot's form of a factory_boy declaration: `f.name = fake.name` for `factory.Faker("name")`, `association(F)` for `SubFactory(F)`, `@after_create` for `post_generation`, and so on. Applies if a body, an override or an `association()` to a factory_bot factory holds a factory_boy declaration: it was stored as the value, and is now an error naming the replacement.
+
+### What you must do
+
 - Declare the key in the factory, or add it to the result: `{**build(payload), "extra": 1}`. Applies if you pass an override the factory doesn't declare to a factory whose model is `dict`, or a subclass such as a `TypedDict`: it went into the dict silently, typos included, and is now an error suggesting the attribute you probably meant.
 - `factory_bot.seed(x)` becomes `fake.seed(x)`. It seeds `fake`, clears `fake.unique`, and seeds every `fake["ja_JP"]` with it, since they share one stream; so does `fake["ja_JP"].seed(x)`. `Faker.seed()`, on the class, still seeds only Faker's shared generator.
 - Translate or remove a `class Meta`, `class Params`, `_create` or undecorated def left in a factory or trait body: the model goes in `@factory(Model)`, saving in `persist_with(...)`, `Params` values become `f.x = transient(default)` and `@trait`s, and a `post_generation` hook becomes `@after_create`. Applies if a body defines a class or def that nothing uses: factory_bot dropped it silently, and it's now an error naming it and its line. A helper the body calls, or a lambda uses, is fine.

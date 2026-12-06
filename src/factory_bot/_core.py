@@ -229,8 +229,14 @@ def association(
 
     Called while a build is running (from a lazy attribute or callback), it builds now.
     """
-    marker = _Association(_target(factory), traits, overrides)
-    if building := _building.get():
+    target = _target(factory)
+    building = _building.get()
+    if isinstance(target, str):  # factory_boy evaluates its own declarations
+        in_body = not building and _defining_factory() is not None
+        for name, value in overrides.items():
+            _refuse_factory_boy_declaration(name, value, target, called=in_body)
+    marker = _Association(target, traits, overrides)
+    if building:
         return building[-1].associate(marker)
     return marker
 
@@ -603,6 +609,8 @@ def _run(strategy, factory, traits, overrides, via=None, declarations=None):
         return _run_factory_boy(strategy, target, traits, overrides)
     # Outside the frame below: an unknown factory, trait or key is the caller's mistake.
     definition = _lookup(target)
+    for name, value in overrides.items():
+        _refuse_factory_boy_declaration(name, value, target, called=False)
     plan = definition.resolve(traits, overrides, declarations)
     if isinstance(plan.model, type) and issubclass(plan.model, dict):
         _reject_undeclared(strategy, definition, {**(declarations or {}), **overrides})
@@ -1028,6 +1036,85 @@ def _is_factory_boy(obj: object) -> TypeGuard[type]:
     """A factory_boy factory class. Until factory_boy is imported, nothing can be one."""
     base = getattr(sys.modules.get("factory.base"), "BaseFactory", None)
     return base is not None and isinstance(obj, type) and issubclass(obj, base)
+
+
+def _is_factory_boy_declaration(obj: object) -> bool:
+    """A factory_boy declaration (Faker, SubFactory, post_generation...) or Trait."""
+    module = sys.modules.get("factory.declarations")
+    bases = tuple(
+        base
+        for base in (getattr(module, n, None) for n in ("BaseDeclaration", "Parameter"))
+        if base is not None
+    )
+    return bool(bases) and isinstance(obj, bases)
+
+
+def _refuse_factory_boy_declaration(
+    name, value, factory, *, in_body=False, called=True
+):
+    """Raise if value is a factory_boy declaration, naming the factory_bot way to write it.
+
+    in_body: given as `f.name = value`, else as `name=value`. called: a function given there
+    is called per build, as in a body, rather than used as given, as in an override.
+    """
+    if not _is_factory_boy_declaration(value):
+        return
+    kind = type(value).__name__
+    args = repr(value.provider) if kind == "Faker" else "..."
+    given = f"f.{name} = " if in_body else f"{name}="
+    stored = "store as the value" if in_body else "pass to the model as is"
+    fix, body_only = _factory_boy_fix(name, value, factory, in_body)
+    if body_only and not called:
+        fix, _ = _factory_boy_fix(name, value, factory, in_body=True)
+        advice = (
+            f"Declare it in the factory instead, {fix}: an override is used as given."
+        )
+    else:
+        advice = f"{'Write' if in_body else 'Pass'} {fix}"
+    raise FactoryError(
+        f"{given}factory.{kind}({args}) is a factory_boy declaration,"
+        f" which factory_bot would {stored}. {advice}",
+        factory=factory,
+    )
+
+
+def _factory_boy_fix(name, value, factory, in_body):
+    """The factory_bot form of a factory_boy declaration, and whether it needs a body to call it."""
+    lhs = f"f.{name} = " if in_body else f"{name}="
+    kinds = [c.__name__ for c in type(value).__mro__]  # most specific first
+    if "Faker" in kinds:
+        kwargs = dict(getattr(value, "_defaults", {}))
+        locale = kwargs.pop("locale", None)
+        method = f"fake{f'[{locale!r}]' if locale else ''}.{value.provider}"
+        if kwargs:
+            args = ", ".join(f"{k}={v!r}" for k, v in kwargs.items())
+            return f"{lhs}lambda: {method}({args})", True
+        return f"{lhs}{method}", False
+    if "Iterator" in kinds:
+        return f"{lhs}sequence(lambda n: items[(n - 1) % len(items)])", False
+    if "Sequence" in kinds:
+        return f"{lhs}sequence(lambda n: ...)", False
+    if "LazyAttribute" in kinds:
+        return (
+            f"{lhs}lambda title: ..., taking each attribute it reads by name (o.title becomes title)",
+            True,
+        )
+    if "LazyFunction" in kinds:
+        return f"{lhs}{getattr(value.function, '__qualname__', 'the function')}", True
+    if kinds[0] in ("Dict", "List"):
+        return f"a plain {kinds[0].lower()}", False
+    if "SubFactory" in kinds:
+        wrapped = value.factory_wrapper
+        target = wrapped.factory.__name__ if wrapped.factory else wrapped.name
+        return (
+            f"{lhs}association({target}), or association() of its factory_bot factory",
+            False,
+        )
+    if "PostGenerationDeclaration" in kinds:
+        return f"@after_create def {name}({factory}): ...", True
+    if "Trait" in kinds:
+        return f"@trait def {name}(): ...", True
+    return "the factory_bot form from docs/migrating-from-factory-boy.md", False
 
 
 def _target(factory):
