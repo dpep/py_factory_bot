@@ -1341,6 +1341,8 @@ def _refuse_factory_boy_declaration(
         return
     kind = type(value).__name__
     args = repr(value.provider) if kind == "Faker" else "..."
+    if type(value).__module__ == "factory.fuzzy":
+        kind = f"fuzzy.{kind}"
     given = f"f.{name} = " if in_body else f"{name}="
     stored = "store as the value" if in_body else "pass to the model as is"
     fix, body_only = _factory_boy_fix(name, value, factory, in_body)
@@ -1380,9 +1382,34 @@ def _factory_boy_fix(name, value, factory, in_body):
             True,
         )
     if "LazyFunction" in kinds:
-        return f"{lhs}{getattr(value.function, '__qualname__', 'the function')}", True
+        return f"{lhs}{_lazy_function_fix(value.function)}", True
     if kinds[0] in ("Dict", "List"):
-        return f"a plain {kinds[0].lower()}", False
+        items = value._defaults
+        if any(_is_factory_boy_declaration(v) for v in items.values()):
+            return f"a plain {kinds[0].lower()}", False
+        literal = items if kinds[0] == "Dict" else list(items.values())
+        return f"{lhs}{literal!r}", False
+    if "SelfAttribute" in kinds:
+        path = value.attribute_name
+        head = path.partition(".")[0]
+        if value.depth > 1:  # "..title" reads the parent's title
+            return (
+                f"lambda {head}: association({factory}, {name}={path}) in the parent factory",
+                True,
+            )
+        return f"{lhs}lambda {head}: {path}", True
+    if "Maybe" in kinds:
+        decider = getattr(value.decider, "attribute_name", "flag")
+        yes, no = (
+            "..." if _is_factory_boy_declaration(v) else repr(v)
+            for v in (value.yes, value.no)
+        )
+        head = decider.partition(".")[0]
+        return f"{lhs}lambda {head}: {yes} if {decider} else {no}", True
+    if "FuzzyChoice" in kinds:
+        choices = value.choices_generator
+        shown = repr(choices) if isinstance(choices, list | tuple) else "choices"
+        return f"{lhs}lambda: fake.random_element({shown})", True
     if "SubFactory" in kinds:
         wrapped = value.factory_wrapper
         target = wrapped.factory.__name__ if wrapped.factory else wrapped.name
@@ -1395,6 +1422,20 @@ def _factory_boy_fix(name, value, factory, in_body):
     if "Trait" in kinds:
         return f"@trait def {name}(): ...", True
     return "the factory_bot form from docs/migrating-from-factory-boy.md", False
+
+
+# A class would be stored, not called: LazyFunction(list) becomes the literal it makes.
+_EMPTY = {list: "[]", dict: "{}", set: "set()", tuple: "()"}
+
+
+def _lazy_function_fix(fn):
+    if isinstance(fn, type):
+        return _EMPTY.get(fn) or f"lambda: {fn.__name__}()"
+    name = getattr(fn, "__name__", "<lambda>")
+    if name == "<lambda>":
+        return "lambda: ..."
+    # A def local to a function is in scope by name; a module's is reached by its qualname.
+    return name if "<locals>" in fn.__qualname__ else fn.__qualname__
 
 
 def _target(factory):
