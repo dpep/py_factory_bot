@@ -329,7 +329,7 @@ fake.seed(1234)
 assert build(profile) == first
 ```
 
-`fake.seed(value)` makes the data reproducible outside pytest; it also clears `fake.unique`. Under pytest, the plugin seeds for you; a test or fixture that calls `fake.seed()` itself keeps that seed for the rest of the test. `Faker.seed()`, on the class, seeds Faker's shared generator, not `fake`. The plugin seeds only `fake`, so prefer `fake.random_element(...)` to `random.choice(...)`.
+`fake.seed(value)` makes the data reproducible outside pytest; it also clears `fake.unique`. Under pytest, the plugin seeds for you. A test or function-scoped fixture that calls `fake.seed()` keeps that seed for the rest of the test; in a module- or session-scoped fixture, the seed covers that fixture only, so whichever test sets it up gets the same data alone and in the suite. `Faker.seed()`, on the class, seeds Faker's shared generator, not `fake`. The plugin seeds only `fake`, so prefer `fake.random_element(...)` to `random.choice(...)`.
 
 `fake` speaks `en_US`. For another locale, ask for it by name: `fake["ja_JP"]` is a Faker for that locale that draws from `fake`'s seeded stream and shares `fake.unique`'s values, so seeding `fake` seeds it too. It's made once and kept, so a provider added to it stays.
 
@@ -350,6 +350,7 @@ assert build(customer) == first
 ## Gotchas
 
 - **A body runs once.** `f.at = datetime.now()` is frozen at import; `f.at = datetime.now` is called per build. Calling `fake.x()`, `build()` or `create()` in a body is an error for this reason.
+- **A body only declares.** Each `def` or `class` in it must be decorated (`@trait`, `@after_build`, `@after_create`), assigned (`f.email = email`), or used by the body or a lambda; anything else is an error naming it and its line, since it would be dropped. So is a body that returns a value.
 - **`f` is write-only.** To use another attribute, take it as a parameter: `f.email = lambda first_name: ...`, not `f.first_name + ...`.
 - **Objects are shared.** Only containers written in a body are copied. A model instance in a body is the same object in every build; build it in a lambda for a fresh one.
 - **Keyword names.** `setattr(f, "from", "ann@example.com")` declares an attribute named like a Python keyword, but no lambda can take it as a parameter.
@@ -409,8 +410,11 @@ The pytest plugin:
   ```
 
   The header shows the setting: `factory_bot: seed=0, reset_sequences=off`. Either way, don't assert on a sequence value; pass the value you assert on as an override.
+- **Ends each `persist_with`** with the test or fixture that set it.
 
 Database rows are your test framework's job: Django's `TestCase` and the SQLAlchemy fixture below roll back.
+
+`pytest -p no:factory_bot` turns the plugin off, and all three go with it: `fake` isn't reseeded, and a fixture's `persist_with` outlives the fixture, so later tests save through it. Without the plugin, undo it in the fixture's teardown with `persist_with(None)`.
 
 
 ## Type checkers
@@ -433,8 +437,30 @@ m: Member = build(typed_member)
 
 - Use a name where no handle is in reach: a factory defined later in the file.
 - A pytest fixture named `user` shadows an imported `user` factory. Import the module and write `build(factories.user)`.
-- mypy `--strict` wants a return type on bodies: `def user() -> None:`.
-- pyright strict reports a lambda's injected parameters as untyped. Where that matters, use an annotated `def`, injected the same way.
+- Overrides and injected parameters aren't type-checked: `build(typed_member, name=3)` and a lambda returning the wrong type pass the checker, and the model gets what it's given.
+- mypy `--strict` wants annotations on bodies, traits and callbacks: `def user() -> None:`, and each callback parameter typed.
+- pyright strict reports a lambda's injected parameters as untyped. Where that matters, use an annotated `def`, injected the same way:
+
+```python
+from typing import Any
+
+
+@factory(dict)
+def contact() -> None:
+    f.first_name = "Ann"
+
+    def email(first_name: str) -> str:
+        return f"{first_name.lower()}@example.com"
+
+    f.email = email
+
+    @after_build
+    def stamp(contact: dict[str, Any], first_name: str) -> None:
+        contact["greeting"] = f"Hi {first_name}"
+
+
+assert build(contact)["email"] == "ann@example.com"
+```
 
 
 ## Recipes
@@ -624,7 +650,9 @@ LintError: lint: 3 of 5 builds failed:
 
 A script can act on its `failures` instead of the text. Each has the `call`, its `factory` and `traits`, the `error`, and the `location`: the `file:line` of the attribute or callback that failed, or `None` when the model rejected the call.
 
-Its builds are real: they use up sequence numbers, and `strategy="create"` saves rows. Run it in a test, inside your rollback:
+A typo in a lambda or callback surfaces only when something runs it: one in a trait nobody applies never does, and one in an `after_create` callback waits for the first `create`. `lint()` runs them all, so keep it in a test.
+
+Its builds are real: they use up sequence numbers, and `strategy="create"` saves rows. Run it inside your rollback:
 
 <!-- skip-doctest -->
 ```python
@@ -644,6 +672,16 @@ def test_factories_create(session):  # or @pytest.mark.django_db
 ## Error messages
 
 Every `FactoryError` names the factory it happened in, and most say how to fix it. An exception from your model or your functions keeps its type and gains notes naming the factory, the attribute and its line.
+
+Some point at a section here:
+
+| You see | Read |
+|---|---|
+| `'tags' is a many-to-many field: declare it transient(()) and set it in @after_create` | [Django many-to-many](#django-many-to-many) |
+| A Django `created_at` holds the save time, not the value you passed | [Django auto_now_add and auto_now](#django-auto_now_add-and-auto_now) |
+| `def helper (...) is never used inside def user`, or `def user returned ...` | [Gotchas](#gotchas): a body only declares |
+| `'frist_name' is not an attribute of this factory. Did you mean 'first_name'?` | [How a factory works](#how-a-factory-works): which overrides a factory takes |
+| `... is a factory_boy declaration, which factory_bot would store as the value` | [Migrating from factory_boy](https://github.com/dpep/py_factory_bot/blob/main/docs/migrating-from-factory-boy.md#when-factory_boy-habits-error) |
 
 
 ## API at a glance
