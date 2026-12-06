@@ -1,5 +1,6 @@
 """The definition DSL: `f`, `@factory` and `@trait` act on the body executing right now."""
 
+import ast
 import datetime
 import dis
 import inspect
@@ -300,11 +301,19 @@ def _is_frozen(fn):
         time.monotonic,
         uuid.uuid1,
         uuid.uuid4,
-        *(getattr(m, name) for m in (random, secrets) for name in m.__all__),
+        *(
+            getattr(m, name)
+            for m in (random, secrets)
+            for name in m.__all__
+            if name not in _MAKES_NO_RANDOM_VALUE
+        ),
     ]
     if timezone := sys.modules.get("django.utils.timezone"):
         known.append(timezone.now)
     return not issubclass(type(fn), type) and any(fn is k for k in known)
+
+
+_MAKES_NO_RANDOM_VALUE = ("seed", "getstate", "setstate", "compare_digest")
 
 
 def _resolve(chain, globals_):
@@ -320,40 +329,92 @@ def _resolve(chain, globals_):
 
 
 def _warn_frozen_calls(body, instructions):
-    """Warn about f.x = datetime.now(): the body runs once, so every build shares the value."""
+    """Warn about a clock or random call in a body, as in f.x = datetime.now(): the body runs
+    once, so every build shares its result, wherever it flows."""
+    for listing in _with_comprehensions(body.__code__, instructions):
+        for i, call in enumerate(listing):
+            # Not CALL_FUNCTION_EX: f(*a, **k) has no argument count to walk back over.
+            if call.opname in ("CALL", "CALL_KW") and (
+                callee := _callee(listing, i, body.__globals__)
+            ):
+                _warn_frozen(body, listing, i, callee)
+
+
+def _with_comprehensions(code, instructions):
+    """The body's instructions, then those of each comprehension in it, which also run once.
+    3.12+ inlines list, set and dict comprehensions; a generator expression stays nested."""
+    yield instructions
+    for nested in code.co_consts:
+        if isinstance(nested, types.CodeType) and nested.co_name in _COMPREHENSIONS:
+            yield from _with_comprehensions(nested, list(dis.get_instructions(nested)))
+
+
+_COMPREHENSIONS = ("<listcomp>", "<setcomp>", "<dictcomp>", "<genexpr>")
+
+
+def _warn_frozen(body, instructions, i, callee):
     globals_ = body.__globals__
-    for i, store in enumerate(instructions):
-        if (
-            store.opname != "STORE_ATTR"
-            or i < 2
-            or globals_.get(instructions[i - 1].argval) is not f
-            or not instructions[i - 2].opname.startswith("CALL")
-            or not (callee := _callee(instructions, i - 2, globals_))
-        ):
-            continue
-        chain, argc = callee
-        call = _source(body.__code__, instructions[i - 2]) or (
-            f"{'.'.join(chain)}({'...' if argc else ''})"
-        )
-        name = store.argval
+    chain, argc = callee
+    call = _source(body.__code__, instructions[i]) or (
+        f"{'.'.join(chain)}({'...' if argc else ''})"
+    )
+    lineno = instructions[i].positions.lineno or body.__code__.co_firstlineno
+    stored = instructions[i + 1 : i + 3]
+    if (
+        len(stored) == 2
+        and stored[1].opname == "STORE_ATTR"
+        and globals_.get(stored[0].argval) is f
+    ):
+        name = stored[1].argval
         fix = (
             f"Pass the function instead: f.{name} = {call.removesuffix('()')}"
             if call.endswith("()")
             else f"Wrap it in a lambda: f.{name} = lambda: {call}"
         )
-        warnings.warn_explicit(
-            f"Factory {_defining_factory()!r}: f.{name} = {call} runs once,"
-            " when the factory is defined, so every build gets the same value."
-            f" {fix}. To use one fixed value on purpose, compute it outside the body:"
-            f" {name.upper()} = {call}, then f.{name} = {name.upper()}",
-            FactoryWarning,
-            body.__code__.co_filename,
-            store.positions.lineno or body.__code__.co_firstlineno,
-            # warnings.warn's fallback name; an explicit module=None drops the warning
-            module=globals_.get("__name__", "<string>"),
-            registry=globals_.setdefault("__warningregistry__", {}),
-            module_globals=globals_,
+        message = (
+            f"f.{name} = {call} runs once, when the factory is defined, so every build gets"
+            f" the same value. {fix}. To use one fixed value on purpose, compute it outside"
+            f" the body: {name.upper()} = {call}, then f.{name} = {name.upper()}"
         )
+    else:
+        line = linecache.getline(body.__code__.co_filename, lineno)
+        fix = (
+            f"Wrap the expression in a lambda: f.{assigned[0]} = lambda: {assigned[1]}."
+            if (assigned := _assignment_to_f(line))
+            else "Move what uses it into a lambda, f.name = lambda: <expression>,"
+            " so it runs per build."
+        )
+        message = (
+            f"{call} runs once, when the factory is defined, so every build shares its"
+            f" result. {fix} To use one fixed value on purpose, compute it outside the body."
+        )
+    warnings.warn_explicit(
+        f"Factory {_defining_factory()!r}: {message}",
+        FactoryWarning,
+        body.__code__.co_filename,
+        lineno,
+        # warnings.warn's fallback name; an explicit module=None drops the warning
+        module=globals_.get("__name__", "<string>"),
+        registry=globals_.setdefault("__warningregistry__", {}),
+        module_globals=globals_,
+    )
+
+
+def _assignment_to_f(line):
+    """(name, expression source) when the line is one f.name = expression, else None."""
+    line = line.strip()
+    try:
+        tree = ast.parse(line)
+    except SyntaxError:
+        return None
+    match tree.body:
+        case [
+            ast.Assign(
+                targets=[ast.Attribute(value=ast.Name(id="f"), attr=name)], value=value
+            )
+        ]:
+            return name, ast.get_source_segment(line, value)
+    return None
 
 
 def _callee(instructions, call_index, globals_):
@@ -363,9 +424,6 @@ def _callee(instructions, call_index, globals_):
     a load followed by attribute reads: dt.datetime.now is ("dt", "datetime", "now").
     """
     call = instructions[call_index]
-    # f(*a, **k) has no argument count to walk back over; from 3.14 no arg at all.
-    if call.opname == "CALL_FUNCTION_EX":
-        return None
     values = call.arg + (
         call.opname == "CALL_KW"
     )  # CALL_KW also pops the keyword names
@@ -386,6 +444,14 @@ def _callee(instructions, call_index, globals_):
         i -= 1
     base = instructions[i]
     if base.opname != "LOAD_GLOBAL":  # a local or closure can't be resolved here
+        return None
+    # The walk back is linear, so a branch among the arguments could land on the wrong load:
+    # the callee's expression starts where the call's does.
+    here, there = call.positions, base.positions
+    if not (here and there and here.col_offset is not None) or (
+        here.lineno,
+        here.col_offset,
+    ) != (there.lineno, there.col_offset):
         return None
     chain = [base.argval]
     for op in instructions[i + 1 : call_index]:

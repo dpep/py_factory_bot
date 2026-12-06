@@ -196,7 +196,7 @@ Each raises at definition or build, with a message that shows the fix; a frozen 
 | Mistake | Write instead |
 |---|---|
 | `f.name = fake.name()` | `f.name = fake.name`, or `lambda: fake.name(...)` |
-| `f.created = datetime.now()` or `f.id = uuid4()` | `f.created = datetime.now`, or `lambda: ...` for arguments |
+| `f.created = datetime.now()` or `f.id = str(uuid4())` | `f.created = datetime.now`, or `f.id = lambda: str(uuid4())` |
 | `f.author = build(author)` in a body | `f.author = association(author)` |
 | `f.email = f.name + "@x.com"` | `f.email = lambda name: name + "@x.com"` |
 | `build(book, author__name="Bea")` | `build(book, author=association(author, name="Bea"))` |

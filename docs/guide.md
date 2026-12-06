@@ -375,7 +375,7 @@ assert build(customer) == first
 
 ## Gotchas
 
-- **A body runs once.** `f.at = datetime.now()` is frozen at import; `f.at = datetime.now` is called per build. Calling `fake.x()`, `build()` or `create()` in a body is an error for this reason, and storing a clock or random call's result, as in `f.at = datetime.now()` or `f.id = uuid4()`, warns with `FactoryWarning`. For one fixed value on purpose, compute it outside the body: `AT = datetime.now()`, then `f.at = AT`.
+- **A body runs once.** `f.at = datetime.now()` is frozen at import; `f.at = datetime.now` is called per build. Calling `fake.x()`, `build()` or `create()` in a body is an error for this reason, and calling a clock or random function anywhere in a body outside a lambda or def, as in `f.at = datetime.now()`, `f.id = str(uuid4())` or `if random.random() < 0.5:`, warns with `FactoryWarning`. For one fixed value on purpose, compute it outside the body: `AT = datetime.now()`, then `f.at = AT`.
 - **A body only declares.** Each `def` or `class` in it must be decorated (`@trait`, `@after_build`, `@after_create`), assigned (`f.email = email`), or used by the body or a lambda; anything else is an error naming it and its line, since it would be dropped. So is a body that returns a value.
 - **`f` is write-only.** To use another attribute, take it as a parameter: `f.email = lambda first_name: ...`, not `f.first_name + ...`.
 - **Objects are shared.** Only containers written in a body are copied. A model instance in a body is the same object in every build; build it in a lambda for a fresh one.
