@@ -15,6 +15,7 @@ The manual. For the whole API on one page, read the [cheat sheet](https://github
 - [Test isolation](#test-isolation)
 - [Type checkers](#type-checkers)
 - [Recipes](#recipes)
+- [Logging](#logging)
 - [Error messages](#error-messages)
 
 
@@ -698,6 +699,26 @@ def test_factories_build():
 def test_factories_create(session):  # or @pytest.mark.django_db
     lint("user", strategy="create")  # the factories with a table behind them
 ```
+
+
+## Logging
+
+To see what a test built, turn on DEBUG logging:
+
+```
+pytest --log-level=DEBUG                         # in a failing test's "Captured log" section
+pytest -o log_cli=true --log-cli-level=DEBUG     # live, for every test
+```
+
+The `factory_bot` logger writes one line per object built, with associations indented under their parent:
+
+<!-- skip-doctest -->
+```
+create user ['admin'] overrides=[email] 60µs saved by persist_with(session) (conftest.py:12)
+  create account 9µs saved by persist_with(session) (conftest.py:12)
+```
+
+Each line gives the strategy, the factory, its traits, the names of overridden attributes (never their values), any sequence numbers, the time taken, and for `create`, what saved it: the `persist_with` call site, or `obj.save()`. A build that raises logs nothing; the exception's notes carry that context instead. It's standard `logging`, with no flag of its own, so `--log-level=DEBUG` shows other libraries' DEBUG lines too; add a logging filter if they get in the way.
 
 
 ## Error messages
