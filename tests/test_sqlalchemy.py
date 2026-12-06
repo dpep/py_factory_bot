@@ -147,8 +147,8 @@ def test_a_scoped_session_works_as_is(engine):
 
 def test_a_sessionmaker_is_rejected_with_the_fix():
     message = (
-        r"^persist_with\(\) takes a session, not a sessionmaker\. "
-        r"Pass the test's session, e.g\. persist_with\(session\)\.$"
+        r"^persist_with\(\) takes a session, not a sessionmaker: "
+        r"pass the test's session, e.g\. persist_with\(session\)\.$"
     )
     with pytest.raises(FactoryError, match=message):
         persist_with(sessionmaker())

@@ -174,3 +174,12 @@ def test_lint_uses_up_sequence_numbers_like_any_build():
 
     lint()
     assert build("post") == {"n": 2}
+
+
+def test_lint_with_nothing_registered_says_to_import_the_factories():
+    with pytest.raises(FactoryError) as excinfo:
+        lint()
+    assert str(excinfo.value) == (
+        "lint() found no factories to check: none are registered."
+        " Import the module that defines them, e.g. `import factories` in tests/conftest.py."
+    )
