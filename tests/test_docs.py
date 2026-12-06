@@ -22,7 +22,12 @@ from factory_bot import build, f, factory, lint, trait
 pytest_plugins = ["pytester"]
 
 ROOT = Path(__file__).resolve().parent.parent
-DOCS = ["README.md", "docs/guide.md", "docs/migrating-from-factory-boy.md"]
+DOCS = [
+    "README.md",
+    "docs/cheatsheet.md",
+    "docs/guide.md",
+    "docs/migrating-from-factory-boy.md",
+]
 BLOCK = re.compile(
     r"^(?:<!-- (skip-doctest|doctest: [\w-]+) -->\n)?```(\w*)\n(.*?)^```$",
     re.MULTILINE | re.DOTALL,

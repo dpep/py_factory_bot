@@ -1,0 +1,209 @@
+# factory_bot cheat sheet
+
+The whole API on one page, by example. Each section links to the [guide](guide.md) for the details. Coming from factory_boy? See the [migration guide](migrating-from-factory-boy.md). The samples run in order, top to bottom.
+
+
+## Define
+
+```python
+from dataclasses import dataclass
+
+from factory_bot import build, f, factory, fake
+
+
+@dataclass
+class User:
+    name: str
+    email: str
+    admin: bool = False
+
+    def save(self):  # create() calls it
+        pass
+
+
+@factory(User)
+def user():
+    f.name = fake.name  # no parens: a fresh name per build
+    f.email = lambda name: f"{name.split()[0].lower()}@example.com"  # reads name
+
+
+assert build(user, name="Ann Lee").email == "ann@example.com"
+```
+
+A factory is a function that assigns to `f`. Its body runs once, at definition; each build works out every attribute and calls the model with them as keyword arguments. The model is anything that takes keyword arguments: a class, dataclass, `dict`, Django or SQLAlchemy model, or a function. `@factory` returns a typed `Factory[User]`; its name, `"user"`, works too, and names are global. Details: [How a factory works](guide.md#how-a-factory-works).
+
+**The value rule.** A function (def, lambda, method, `datetime.now`) is called on every build, each parameter filled from the attribute of that name; anything else is stored, and lists, dicts and sets written in the body are copied per build. A value passed at build time is used as given, except a Faker method, which is called. Details: [The value rule](guide.md#the-value-rule).
+
+
+## Traits, sequences, transients, callbacks
+
+```python
+from factory_bot import after_build, after_create, sequence, trait, transient
+
+
+@factory(dict)
+def account():
+    f.login = sequence(lambda n: f"user{n}")  # 1, 2, 3...; the counter comes first
+    f.plan = "free"
+    f.shout = transient(False)  # an input the model never sees
+
+    @trait
+    def pro():
+        f.plan = "pro"
+
+    @after_build  # also @after_create, which runs after the save
+    def maybe_shout(account, shout):  # the object, then any attributes by name
+        if shout:
+            account["plan"] = account["plan"].upper()
+
+
+assert build(account, "pro", shout=True) == {"login": "user1", "plan": "PRO"}
+```
+
+Precedence: overrides, then traits (the last listed wins), then a child factory, then its parent. Callbacks run parent first, then the child, then each trait. Details: [Declaring attributes](guide.md#declaring-attributes).
+
+
+## Child factories
+
+```python
+@factory(parent=account)  # @factory(OtherModel, parent=account) switches the model
+def admin_account():
+    f.plan = "admin"
+
+
+assert build(admin_account)["plan"] == "admin"
+```
+
+A child inherits the model, attributes, traits, sequences and callbacks. Details: [Child factories](guide.md#child-factories).
+
+
+## Associations
+
+```python
+from factory_bot import association
+
+
+@factory(dict)
+def author():
+    f.name = "Ann"
+
+
+@factory(dict)
+def book():
+    f.title = "Dune"
+    f.author = association(author, name="Frank")  # factory, *traits, **overrides
+
+
+assert build(book)["author"] == {"name": "Frank"}
+assert build(book, author_id=7) == {"title": "Dune", "author_id": 7}  # makes none
+```
+
+An association follows the parent's strategy: `build` builds it, `create` creates it first, `attributes_for` leaves it out. Override it with an object (`author=ann`), another association (`author=association(author, name="Bea")`), `author_id=7`, or `author=None`. Inside a lambda or callback, `association()` builds right away: `f.items = lambda count: [association(book) for _ in range(count)]`. Details: [Associations](guide.md#associations), [Has-many](guide.md#has-many).
+
+
+## Strategies and overrides
+
+```python
+from factory_bot import attributes_for, build_list, create, create_list
+
+ann = create(user, name="Ann Lee")  # build, then save; associations are created
+users = build_list(user, 3, admin=True)  # same traits and overrides for each
+saved = create_list(user, 2)
+assert attributes_for(user, name="Bo") == {"name": "Bo", "email": "bo@example.com"}
+```
+
+Every strategy takes `(factory, *traits, **overrides)`; the list forms take `(factory, n, *traits, **overrides)`. `attributes_for` returns a dict of Python objects, without associations or transients. Callbacks: `build` runs `after_build`, `create` runs both, `attributes_for` neither. Details: [Strategies](guide.md#strategies).
+
+
+## Saving
+
+```python
+from factory_bot import persist_with, save
+
+rows = []
+persist_with(rows.append)  # create() now calls rows.append(obj)
+create(author)
+save({"name": "extra"})  # saves the way create() would
+assert len(rows) == 2
+persist_with(None)  # back to obj.save()
+```
+
+`persist_with(session)` adds each object to a SQLAlchemy session and flushes, never commits. Under pytest, a `persist_with` lasts until the test or fixture that set it ends. Details: [Saving](guide.md#saving), [SQLAlchemy fixtures](guide.md#sqlalchemy-fixtures).
+
+
+## Fake data and seeding
+
+```python
+@factory(dict)
+def profile():
+    f.name = fake.name  # called per build
+    f.age = lambda: fake.random_int(min=18, max=90)  # arguments need a lambda
+    f.city = fake["ja_JP"].city  # another locale, seeded with fake
+
+
+fake.seed(1234)
+first = build(profile)
+fake.seed(1234)
+assert build(profile) == first
+```
+
+`fake` is a shared `Faker`. Under pytest, the plugin seeds it for you; outside pytest, call `fake.seed()`. Prefer `fake.random_element(...)` to `random.choice(...)`, which nothing seeds. Details: [Faker](guide.md#faker).
+
+
+## Checking every factory
+
+```python
+from factory_bot import lint
+
+assert "build('account', 'pro')" in lint()  # every factory, then each trait
+```
+
+`lint()` raises one `LintError` listing every failing build; its `failures` hold them as data. Keep it in a test; `lint("user", strategy="create")` saves rows, so run it inside your rollback. Details: [Checking every factory](guide.md#checking-every-factory).
+
+
+## factory_boy, while you migrate
+
+```python
+import factory as factory_boy
+
+from factory_bot import as_factory_boy
+
+
+class ShelfFactory(factory_boy.Factory):
+    class Meta:
+        model = dict
+
+    book = factory_boy.SubFactory(as_factory_boy(book))  # or register() it
+
+
+assert ShelfFactory.build(book__title="Emma")["book"]["title"] == "Emma"
+```
+
+`build`, `create`, `association` and the list forms also take a factory_boy class. Details: [Migrating gradually](migrating-from-factory-boy.md#migrating-gradually).
+
+
+## The pytest plugin
+
+It's on once factory_bot is installed. It reseeds `fake` for every test and fixture, so a test gets the same data alone, in the suite, in any order, and under pytest-xdist; with pytest-randomly, `--randomly-seed=N` replays a run. It ends each `persist_with` with the test or fixture that set it. Sequences keep counting across tests unless you set `factory_bot_reset_sequences = true` in `[tool.pytest.ini_options]`, so don't assert on a sequence value. `pytest -p no:factory_bot` turns it off. Details: [Test isolation](guide.md#test-isolation), [Organizing factories](guide.md#organizing-factories).
+
+
+## Mistakes it refuses
+
+Each raises at definition or build, with a message that shows the fix. Details: [Gotchas](guide.md#gotchas), [Error messages](guide.md#error-messages).
+
+| Mistake | Write instead |
+|---|---|
+| `f.name = fake.name()` | `f.name = fake.name`, or `lambda: fake.name(...)` |
+| `f.author = build(author)` in a body | `f.author = association(author)` |
+| `f.email = f.name + "@x.com"` | `f.email = lambda name: name + "@x.com"` |
+| `build(book, author__name="Bea")` | `build(book, author=association(author, name="Bea"))` |
+| `f.tags = [sequence(...)]` (a marker in a container) | its own attribute, `transient()` if the model shouldn't get it, and a lambda that takes it |
+| `lambda name="x": ...` | `lambda name: ...` |
+| `sequence(lambda title: ...)` | `sequence(lambda n, title: ...)` |
+| A body that returns, or an unused `def` in it | `f.x = ...`, `@trait`, `@after_build` or `@after_create` |
+| `user()` or `user.build()` | `create(user)` or `build(user)` |
+| `build(user, nmae="Ann")` on a `dict` model | the declared name; to add a key, `{**build(user), "extra": 1}` |
+| `factory.Faker("name")` and other factory_boy declarations | `fake.name`; see the [concept map](migrating-from-factory-boy.md#concept-map) |
+| Defining a factory name twice | another name, or `clear_factories()` first in a REPL |
+
+Not refused: `f.at = datetime.now()` freezes one value at import. Write `f.at = datetime.now`.
