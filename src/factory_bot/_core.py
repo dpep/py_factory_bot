@@ -780,7 +780,7 @@ def _construct(strategy, plan, evaluator):
         try:
             _persist(evaluator, obj)
         except Exception as e:
-            evaluator.note(e, verb="saving")
+            evaluator.note(e, _saving_with(), verb="saving")
             raise
         _run_callbacks(evaluator, plan.callbacks["after_create"], obj)
     return obj
@@ -838,12 +838,15 @@ def persist_with(hook, /):
             "persist_with() sets the save hook, so call it outside any factory body, e.g. in a fixture."
         )
     maker = getattr(hook, "class_", None)
+    caller = sys._getframe(1)
+    shown = getattr(hook, "__name__", type(hook).__name__)
+    site = f"persist_with({shown}) ({os.path.basename(caller.f_code.co_filename)}:{caller.f_lineno})"
     if _is_session(hook):
         if _is_async(hook.flush):
             raise FactoryError(
                 f"persist_with() can't await an AsyncSession's flush(). {_ASYNC_FIX}"
             )
-        _set_persist_hook(lambda obj: _add_and_flush(hook, obj))
+        _set_persist_hook(lambda obj: _add_and_flush(hook, obj), site)
     elif _is_session(maker):  # callable, so it would pass as a hook
         fix = (
             _ASYNC_FIX
@@ -851,8 +854,17 @@ def persist_with(hook, /):
             else "Pass the test's session, e.g. persist_with(session)."
         )
         raise FactoryError(f"persist_with() takes a session, not a sessionmaker. {fix}")
+    elif isinstance(hook, type):
+        raise FactoryError(
+            f"persist_with() takes a function that saves obj, not the class {hook.__name__}:"
+            f" calling it would make a {hook.__name__} and save nothing. Write persist_with(lambda obj: ...)"
+        )
+    elif _is_async(hook):
+        raise FactoryError(
+            f"persist_with() can't await {getattr(hook, '__name__', repr(hook))}, an async def. Save with a plain def. For an AsyncSession: {_ASYNC_FIX}"
+        )
     elif hook is None or callable(hook):
-        _set_persist_hook(hook)
+        _set_persist_hook(hook, site)
     else:
         raise FactoryError(
             "persist_with() takes a function, a SQLAlchemy session, or None to restore obj.save();"
@@ -878,14 +890,27 @@ _Saver = Callable[[Any], object] | None
 _hooks: dict[object, _Saver] = {}  # by owner, most recent last
 
 
-def _set_persist_hook(fn):
+_sites: dict[
+    object, str | None
+] = {}  # by owner: the persist_with call that set its hook
+
+
+def _set_persist_hook(fn, site=None):
     owner = _owners[-1] if _owners else _BASE
     _hooks.pop(owner, None)
     _hooks[owner] = fn
+    _sites[owner] = site
 
 
 def _savers():
     return tuple(_hooks.values())
+
+
+def _saving_with():
+    """For a save's note: the persist_with call whose hook is saving, if any."""
+    owner = next(reversed(_hooks), None)
+    site = _hooks.get(owner) and _sites.get(owner)
+    return f" with {site}" if site else ""
 
 
 def _enter_owner(owner):
@@ -900,6 +925,7 @@ def _leave_owner(owner):
 def _end_owner(owner):
     _leave_owner(owner)
     _hooks.pop(owner, None)
+    _sites.pop(owner, None)
 
 
 def _is_session(obj):

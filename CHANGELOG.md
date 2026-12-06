@@ -8,6 +8,7 @@
 - Fix the typo, or declare the attribute to pass it anyway. Applies if you pass an override one typo from a declared attribute or transient (`frist_name` for `first_name`) to `attributes_for`, or to a factory whose model takes only `**kwargs`: it reached the result silently, and is now an error suggesting the name you meant.
 - Drop the default from a parameter named after an attribute: `lambda first_name: ...`. Applies if a def or lambda gives such a parameter a default: the default was always used, never the attribute, and it is now an error.
 - Put a sequence's counter first: `sequence(lambda n, title: ...)`. Applies if a sequence's first parameter is named after another attribute: it got the number, and is now an error.
+- Pass `persist_with` a function that saves, `persist_with(lambda obj: ...)`. Applies if you passed it a class or an `async def`: `create()` saved nothing, and that is now an error.
 
 ### Fixed
 

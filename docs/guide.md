@@ -262,7 +262,7 @@ To replace one at build time:
 - `persist_with(session)` adds each object to a SQLAlchemy `Session` or `scoped_session` and flushes, never commits.
 - `persist_with(None)` goes back to `obj.save()`.
 
-The most recent call wins. Under pytest, a `persist_with` set by a test or fixture lasts until that test or fixture ends.
+The most recent call wins. Under pytest, a `persist_with` set by a test or fixture lasts until that test or fixture ends. A class or an `async def` is an error, since calling it would save nothing; when a save fails, the error names the `persist_with` call that set it.
 
 ```python
 from factory_bot import persist_with
