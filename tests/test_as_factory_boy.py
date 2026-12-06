@@ -1,6 +1,7 @@
 """as_factory_boy(): a factory_bot factory as a factory_boy class, for factory_boy parents."""
 
 import sys
+import types
 from dataclasses import dataclass
 
 import factory
@@ -253,6 +254,48 @@ def test_an_association_named_like_a_factory_boy_member_is_refused(user, name):
         FactoryError, match=f"association '{name}'.*factory_boy's Factory class"
     ):
         as_factory_boy(post)
+
+
+def test_a_cycle_through_factory_boy_is_one_error(monkeypatch):
+    bridge = types.ModuleType("bridge")
+    monkeypatch.setitem(sys.modules, "bridge", bridge)
+
+    class AuthorFactory(factory.Factory):
+        class Meta:
+            model = Post
+
+        author = factory.SubFactory("bridge.PostFactory")
+
+    @bot_factory(Post)
+    def post():
+        f.author = association(AuthorFactory)
+
+    bridge.PostFactory = as_factory_boy(post)
+    with pytest.raises(
+        FactoryError,
+        match=r"circular association through factory_boy: post\.author -> post\n",
+    ) as caught:
+        build(post)
+    # One note for the outer build, one for the build it repeats.
+    assert len(caught.value.__notes__) == 2
+
+
+def test_a_factory_boy_class_may_reenter_with_other_keywords(monkeypatch):
+    bridge = types.ModuleType("bridge")
+    monkeypatch.setitem(sys.modules, "bridge", bridge)
+
+    class AuthorFactory(factory.Factory):
+        class Meta:
+            model = Post
+
+        author = factory.SubFactory("bridge.PostFactory", author=None)
+
+    @bot_factory(Post)
+    def post():
+        f.author = association(AuthorFactory)
+
+    bridge.PostFactory = as_factory_boy(post)
+    assert build(post).author.author.author is None
 
 
 def test_a_plain_attribute_named_like_a_factory_boy_member_works():
