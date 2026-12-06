@@ -4,6 +4,7 @@ import difflib
 import functools
 import inspect
 import itertools
+import logging
 import os
 import re
 import sys
@@ -12,6 +13,7 @@ import weakref
 from collections.abc import Callable
 from contextvars import ContextVar
 from dataclasses import dataclass
+from time import perf_counter
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -41,6 +43,7 @@ _stack: ContextVar[tuple["_Definition", ...]] = ContextVar(
 _building: ContextVar[tuple["_Evaluator", ...]] = ContextVar(
     "factory_bot_building", default=()
 )
+_logger = logging.getLogger("factory_bot")
 
 
 def _defining_factory() -> str | None:
@@ -552,10 +555,13 @@ class _Given:
 class _Evaluator:
     """Resolves one build's attributes, each at most once, in dependency order."""
 
-    def __init__(self, strategy, plan, via=None):
+    def __init__(self, strategy, plan, via=None, log=None):
         self.strategy = strategy
         self.plan = plan
         self.via = via  # (label, key) of the association that started this build
+        # The top-level build's debug lines, in build order, or None when DEBUG is off.
+        self.log = log
+        self.numbers = {}  # sequence numbers drawn, by attribute, while logging
         self.values = {}
         self.resolving = []
         self.noted = None  # the exception this build last annotated
@@ -614,7 +620,10 @@ class _Evaluator:
                     f" so {first!r} gets the number, not the attribute."
                     f" Put the counter first: sequence(lambda n, {first}: ...){_where(value.fn)}"
                 )
-            return self.call(name, value.fn, next(value.counter))
+            number = next(value.counter)
+            if self.log is not None:
+                self.numbers[name] = number
+            return self.call(name, value.fn, number)
         if isinstance(value, _Association):
             return self.associate(value, name, given)
         if _is_lazy(value):
@@ -777,15 +786,50 @@ def _run(strategy, factory, traits, overrides, via=None, declarations=None):
         _reject_undeclared(strategy, definition, passed)
     elif strategy == "attributes_for" or definition.takes_any_keyword:
         _reject_near_misses(strategy, definition, passed)
-    evaluator = _Evaluator(strategy, plan, via)
-    token = _building.set((*_building.get(), evaluator))
+    building = _building.get()
+    if building:
+        log = building[-1].log
+    else:
+        log = [] if _logger.isEnabledFor(logging.DEBUG) else None
+    if log is not None:
+        start, slot = perf_counter(), len(log)
+        log.append("")  # the parent's line goes above its associations'
+    else:
+        start = slot = 0
+    evaluator = _Evaluator(strategy, plan, via, log)
+    token = _building.set((*building, evaluator))
     try:
-        return _construct(strategy, plan, evaluator)
+        obj = _construct(strategy, plan, evaluator)
     except FactoryError as e:
         e.factory = e.factory or plan.factory  # the innermost frame wins
         raise
     finally:
         _building.reset(token)
+    if log is not None:
+        line = _describe(evaluator, traits, passed, perf_counter() - start)
+        log[slot] = "  " * len(building) + line
+        if not building:
+            for entry in log:
+                _logger.debug(entry)
+    return obj
+
+
+def _describe(evaluator, traits, passed, seconds):
+    """One build as a debug line. Override names only: values can be large or secret."""
+    parts = [evaluator.strategy, evaluator.plan.factory]
+    if traits:
+        parts.append(repr(list(traits)))
+    if passed:
+        parts.append(f"overrides=[{', '.join(passed)}]")
+    if evaluator.numbers:
+        numbers = ", ".join(f"{n}={i}" for n, i in evaluator.numbers.items())
+        parts.append(f"sequences=[{numbers}]")
+    ms = seconds * 1000
+    # One perf_counter interval is good to about a microsecond: two significant figures.
+    parts.append(f"{ms:.2g}ms" if ms < 10 else f"{ms:.0f}ms")
+    if evaluator.strategy == "create":
+        parts.append(f"saved by {_saved_by()}")
+    return " ".join(parts)
 
 
 def _run_factory_boy(strategy, cls, traits, overrides):
@@ -1067,6 +1111,12 @@ def _saving_with(e):
     raised = getattr(e, "_factory_bot_saver", None)
     site = next((_sites[o] for o, h in _hooks.items() if h is raised and h), None)
     return f" with {site}" if site else ""
+
+
+def _saved_by():
+    """For a create's debug line: the persist_with call that saved it, else obj.save()."""
+    owner = next(reversed(_hooks), None)
+    return _sites[owner] if owner is not None and _hooks[owner] else "obj.save()"
 
 
 def _enter_owner(owner):
