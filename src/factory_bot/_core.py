@@ -1227,10 +1227,22 @@ def _is_lazy(value):
 
 def _is_faker_method(value):
     """A provider method however reached: fake.name, fake["ja_JP"].name, fake.unique.name, another Faker's."""
-    # unwrap: fake.unique and fake.optional hand back functools.wraps wrappers.
-    return callable(value) and isinstance(
-        getattr(inspect.unwrap(value), "__self__", None), BaseProvider
+    # Every level: fake.unique wraps the bound method, and Faker wraps some (fake.email) in turn.
+    return callable(value) and any(
+        isinstance(getattr(fn, "__self__", None), BaseProvider)
+        for fn in _wrapped_chain(value)
     )
+
+
+def _wrapped_chain(fn):
+    """fn and every function it wraps: a functools.wraps decorator's, or a staticmethod's."""
+    seen = set()
+    while (
+        fn is not None and id(fn) not in seen
+    ):  # a cycle ends it, as in inspect.unwrap
+        seen.add(id(fn))
+        yield fn
+        fn = getattr(fn, "__wrapped__", None)
 
 
 def _code_is(fn, *checks):

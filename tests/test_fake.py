@@ -304,6 +304,8 @@ FAKER_METHODS = {
     "fake.name": lambda: fake.name,
     'fake["ja_JP"].name': lambda: fake["ja_JP"].name,
     "fake.unique.name": lambda: fake.unique.name,
+    "fake.email": lambda: fake.email,  # Faker wraps it with functools.wraps
+    "fake.unique.email": lambda: fake.unique.email,
     "fake.optional.name": lambda: fake.optional.name,  # a name or None
     "add_provider": custom_provider,
     "Faker().name": lambda: Faker().name,

@@ -23,6 +23,7 @@ from ._core import (
     _stack,
     _takes_leading_argument,
     _where,
+    _wrapped_chain,
 )
 
 Body = TypeVar("Body", bound=Callable[[], object])
@@ -252,13 +253,6 @@ def _check_nothing_dead(definition, body):
             " decorate it with @after_build or @after_create (or @trait),"
             f" or use it, as in f.{name} = {name}"
         )
-
-
-def _wrapped_chain(fn):
-    """fn and every function it wraps: a functools.wraps decorator's, or a staticmethod's."""
-    while fn is not None:
-        yield fn
-        fn = getattr(fn, "__wrapped__", None)
 
 
 # Instructions that read a local variable, across 3.11's LOAD_CLOSURE and 3.14's LOAD_FAST_BORROW.
