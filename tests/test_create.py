@@ -1,4 +1,4 @@
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock, NonCallableMock
 
 import pytest
 from support.models import Post, User
@@ -115,22 +115,6 @@ def test_persist_with_a_callable_session_treats_it_as_a_session():
 
     point_ = create("point")
     assert session.calls == [("add", point_), ("flush",)]
-
-
-def test_persist_with_a_mock_treats_it_as_a_session():
-    # Declined: a Mock has add and flush, so it reads as a session. A scoped_session is
-    # callable and session-like too, so "a session wins" must stay; a Mock is just ambiguous.
-    hook = Mock()
-    persist_with(hook)
-
-    @factory(dict)
-    def point():
-        f.x = 1
-
-    point_ = create("point")
-    hook.add.assert_called_once_with(point_)
-    hook.flush.assert_called_once_with()
-    hook.assert_not_called()
 
 
 class AsyncSession(Session):
@@ -261,4 +245,55 @@ def test_a_failing_persist_with_names_where_it_was_set():
     persist_with(None)
     assert excinfo.value.__notes__[-1].startswith(
         "while saving factory 'thing' with persist_with(broken) (test_create.py:"
+    )
+
+
+@pytest.mark.parametrize("make", [Mock, MagicMock, lambda: Mock(spec=Session)])
+def test_a_callable_mock_is_called_not_taken_for_a_session(make):
+    saver = make()
+
+    @factory(dict)
+    def thing():
+        pass
+
+    persist_with(saver)
+    obj = create(thing)
+    persist_with(None)
+    assert saver.call_args_list == [
+        ((obj,),)
+    ]  # spec=Session would bind it to Session(...)
+    assert not saver.add.called
+
+
+def test_a_non_callable_mock_session_is_a_session():
+    session = NonCallableMock(spec=Session)
+
+    @factory(dict)
+    def thing():
+        pass
+
+    persist_with(session)
+    obj = create(thing)
+    persist_with(None)
+    session.add.assert_called_once_with(obj)
+
+
+def test_a_failing_session_is_named_as_an_instance():
+    class Session:
+        def add(self, obj):
+            raise RuntimeError("database is down")
+
+        def flush(self):
+            pass
+
+    @factory(dict)
+    def thing():
+        pass
+
+    persist_with(Session())
+    with pytest.raises(RuntimeError) as excinfo:
+        create(thing)
+    persist_with(None)
+    assert excinfo.value.__notes__[-1].startswith(
+        "while saving factory 'thing' with persist_with(session) (test_create.py:"
     )

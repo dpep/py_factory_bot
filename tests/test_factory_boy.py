@@ -4,6 +4,7 @@ import sys
 from dataclasses import dataclass
 
 import factory
+import factory.fuzzy
 import pytest
 from support.models import Post, User
 
@@ -193,7 +194,13 @@ def test_nothing_is_a_factory_boy_class_until_factory_boy_is_imported(monkeypatc
             factory.LazyAttribute(lambda o: o.post),
             r"Write f.label = lambda title: ..., taking each attribute it reads by name \(o.title becomes title\)",
         ),
-        (factory.LazyFunction(str), "Write f.label = str"),
+        (factory.LazyFunction(list), r"Write f.label = \[\]$"),
+        (factory.LazyFunction(Post), r"Write f.label = lambda: Post\(\)$"),
+        (factory.LazyFunction(lambda: "x"), r"Write f.label = lambda: \.\.\.$"),
+        (
+            factory.LazyFunction(sys.getrecursionlimit),
+            "Write f.label = getrecursionlimit$",
+        ),
         (
             factory.SubFactory(UserFactory),
             r"Write f.label = association\(UserFactory\)",
@@ -207,8 +214,25 @@ def test_nothing_is_a_factory_boy_class_until_factory_boy_is_imported(monkeypatc
             r"Write @after_create def label\(shelf\): ...",
         ),
         (factory.Trait(label="x"), r"Write @trait def label\(\): ..."),
-        (factory.Dict({}), "Write a plain dict"),
-        (factory.SelfAttribute("post"), "migrating-from-factory-boy.md"),
+        (factory.Dict({"a": 1}), r"Write f.label = \{'a': 1\}$"),
+        (factory.List([1, 2]), r"Write f.label = \[1, 2\]$"),
+        (
+            factory.SelfAttribute("post.title"),
+            r"Write f.label = lambda post: post.title$",
+        ),
+        (
+            factory.SelfAttribute("..title"),
+            r"Write lambda title: association\(shelf, label=title\) in the parent factory$",
+        ),
+        (
+            factory.Maybe("loud", "A", "a"),
+            r"Write f.label = lambda loud: 'A' if loud else 'a'$",
+        ),
+        (
+            factory.fuzzy.FuzzyChoice(["a", "b"]),
+            r"^Factory 'shelf': f.label = factory.fuzzy.FuzzyChoice\(...\) is .* Write"
+            + r" f.label = lambda: fake.random_element\(\['a', 'b'\]\)$",
+        ),
     ],
 )
 def test_a_factory_boy_declaration_in_a_body_names_its_replacement(declaration, fix):
@@ -244,9 +268,9 @@ def test_a_factory_boy_declaration_override_is_refused(shelf):
 def test_a_function_replacement_moves_an_override_into_the_body(shelf):
     with pytest.raises(
         FactoryError,
-        match=r"Declare it in the factory instead, f.label = str: an override is used as given",
+        match=r"Declare it in the factory instead, f.label = lambda: \.\.\.: an override is used as given",
     ):
-        build(shelf, label=factory.LazyFunction(str))
+        build(shelf, label=factory.LazyFunction(lambda: "x"))
 
 
 def test_a_factory_boy_declaration_in_association_overrides_is_refused(shelf):

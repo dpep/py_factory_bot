@@ -122,6 +122,37 @@ def test_a_near_miss_on_a_kwargs_only_model_is_an_error_naming_the_fix():
     )
 
 
+def test_attributes_for_names_the_merge_form_for_a_near_miss():
+    @factory(Kwargs)
+    def signup():
+        f.password = "pw"
+
+    with pytest.raises(FactoryError) as excinfo:
+        attributes_for(signup, password2="pw")
+    assert str(excinfo.value) == (
+        "Factory 'signup': 'password2' is not an attribute of this factory. Did you mean 'password'?"
+        " To pass it anyway, declare it in the factory: f.password2 = ...,"
+        ' or add it to the result: {**attributes_for(signup), "password2": ...}'
+    )
+
+
+@dataclass
+class Address:
+    address1: str
+    address2: str = ""
+
+
+def test_attributes_for_takes_a_model_field_near_a_declared_one():
+    @factory(Address)
+    def addr():
+        f.address1 = "1 Main"
+
+    assert attributes_for(addr, address2="Apt 4") == {
+        "address1": "1 Main",
+        "address2": "Apt 4",
+    }
+
+
 def test_a_near_miss_of_a_transient_is_an_error():
     @factory(Kwargs)
     def badge():

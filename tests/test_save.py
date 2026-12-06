@@ -108,6 +108,24 @@ def test_a_fixtures_persist_with_none_ends_the_chain(outer, plain_saves, row):
     assert create(row).log == ["test", "obj.save"]
 
 
+def _broken_save(obj):
+    raise RuntimeError("database is down")
+
+
+@pytest.fixture
+def broken():
+    persist_with(_broken_save)
+
+
+def test_a_failed_save_names_the_persist_with_that_raised(broken, row):
+    persist_with(lambda obj: save(obj))
+    with pytest.raises(RuntimeError) as excinfo:
+        create(row)
+    assert excinfo.value.__notes__[-1].startswith(
+        "while saving factory 'row' with persist_with(_broken_save) (test_save.py:"
+    )
+
+
 def test_save_without_a_save_method_says_how_to_fix_it():
     with pytest.raises(
         FactoryError,

@@ -23,6 +23,7 @@ from ._core import (
     _stack,
     _takes_leading_argument,
     _where,
+    _wrapped_chain,
 )
 
 Body = TypeVar("Body", bound=Callable[[], object])
@@ -211,15 +212,21 @@ _IGNORED = {
 def _check_nothing_dead(definition, body):
     """Refuse a def or class in the body that nothing uses: a body runs once and keeps only what
     it declared, so a factory_boy Meta, Params or post_generation hook there would be dropped."""
+    code = body.__code__
+    if "locals" in code.co_names:  # any def may be reached by name
+        return
     registered = {t.body.__code__ for t in definition.traits.values()} | {
-        getattr(fn, "__code__", None)
+        getattr(wrapped, "__code__", None)
         for fns in definition.callbacks.values()
         for fn in fns
+        for wrapped in _wrapped_chain(fn)
     }
-    code = body.__code__
     used = set(code.co_cellvars)  # captured by a nested lambda or def
     for instruction in dis.get_instructions(code):
-        if instruction.opname.startswith(_LOADS):
+        if (
+            instruction.opname.startswith(_LOADS)
+            or instruction.opname == "STORE_GLOBAL"
+        ):
             value = instruction.argval  # a tuple for the combined LOAD_FAST_LOAD_FAST
             used.update(value if isinstance(value, tuple) else [value])
     for nested in code.co_consts:

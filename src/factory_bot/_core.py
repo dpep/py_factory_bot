@@ -208,6 +208,10 @@ def _check_count(function, factory, count):
         shown = (
             factory.name if isinstance(factory, Factory) else _shown(_target(factory))
         )
+        if count.isdigit():
+            raise FactoryError(
+                f"{function}() takes the count as a number: {function}({shown}, {count}), not {count!r}"
+            )
         raise FactoryError(
             f'{function}() takes the count before any traits: {function}({shown}, 3, "{count}"),'
             f" not {count!r}"
@@ -447,6 +451,7 @@ class _Definition:
                 kind: [cb for layer in layers for cb in layer.callbacks[kind]]
                 for kind in self.callbacks
             },
+            modules={layer.body.__module__ for layer in layers},
         )
 
 
@@ -468,6 +473,8 @@ class _Plan:
     model: Callable[..., Any]
     # By kind, in layer order.
     callbacks: dict[str, list[Callable[..., Any]]]
+    # Where the factory's and its traits' bodies live: the code its users wrote.
+    modules: set[str]
 
 
 def _register(definition):
@@ -630,6 +637,12 @@ class _Evaluator:
                 f" Return a list instead, or wrap it in a lambda to store the generator.{_where(fn)}"
             )
         positional, keyword, defaulted = _dependencies(fn, len(leading))
+        # A library's defaults, like a Faker method's, are its own business.
+        if (
+            defaulted
+            and getattr(inspect.unwrap(fn), "__module__", None) not in self.plan.modules
+        ):
+            defaulted = ()
         for dep in defaulted:
             if dep in self.plan.definitions:
                 raise self.error(
@@ -755,7 +768,7 @@ def _run(strategy, factory, traits, overrides, via=None, declarations=None):
     if isinstance(plan.model, type) and issubclass(plan.model, dict):
         _reject_undeclared(strategy, definition, passed)
     elif strategy == "attributes_for" or definition.takes_any_keyword:
-        _reject_near_misses(definition, passed)
+        _reject_near_misses(strategy, definition, passed)
     evaluator = _Evaluator(strategy, plan, via)
     token = _building.set((*_building.get(), evaluator))
     try:
@@ -815,14 +828,20 @@ def _reject_undeclared(strategy, definition, passed):
             )
 
 
-def _reject_near_misses(definition, passed):
-    # Where nothing downstream checks keywords, a name one typo from a declared one is a typo.
+def _reject_near_misses(strategy, definition, passed):
+    # Where nothing downstream checks keywords, a name one typo from a declared one is a typo,
+    # unless the model itself takes it.
     keys = definition.keys()
     for name in passed:
-        if name not in keys and (near := [k for k in keys if _one_typo_apart(name, k)]):
+        if name in keys:
+            continue
+        near = [k for k in keys if _one_typo_apart(name, k)]
+        if near and name not in _fields(definition.resolved_model()):
+            fix = f" To pass it anyway, declare it in the factory: f.{name} = ..."
+            if strategy == "attributes_for":
+                fix += f', or add it to the result: {{**attributes_for({definition.name}), "{name}": ...}}'
             raise FactoryError(
-                f"{name!r} is not an attribute of this factory.{_suggest(name, near, cutoff=0)}"
-                f" To pass it anyway, declare it in the factory: f.{name} = ...",
+                f"{name!r} is not an attribute of this factory.{_suggest(name, near, cutoff=0)}{fix}",
                 factory=definition.name,
             )
 
@@ -870,7 +889,7 @@ def _construct(strategy, plan, evaluator):
         try:
             _persist(evaluator, obj)
         except Exception as e:
-            evaluator.note(e, _saving_with(), verb="saving")
+            evaluator.note(e, _saving_with(e), verb="saving")
             raise
         _run_callbacks(evaluator, plan.callbacks["after_create"], obj)
     return obj
@@ -967,7 +986,8 @@ def persist_with(hook, /):
             "persist_with() sets the save hook, so call it outside any factory body, e.g. in a fixture."
         )
     maker = getattr(hook, "class_", None)
-    shown = getattr(hook, "__name__", type(hook).__name__)
+    shown = "session" if _is_session(hook) else getattr(hook, "__name__", None)
+    shown = shown or f"<{type(hook).__name__} object>"
     site = f"persist_with({shown}) ({_caller_site()})"
     if _is_session(hook):
         if _is_async(hook.flush):
@@ -1034,10 +1054,10 @@ def _savers():
     return tuple(_hooks.values())
 
 
-def _saving_with():
-    """For a save's note: the persist_with call whose hook is saving, if any."""
-    owner = next(reversed(_hooks), None)
-    site = _hooks.get(owner) and _sites.get(owner)
+def _saving_with(e):
+    """For a save's note: the persist_with call whose hook raised e, if any."""
+    raised = getattr(e, "_factory_bot_saver", None)
+    site = next((_sites[o] for o, h in _hooks.items() if h is raised and h), None)
     return f" with {site}" if site else ""
 
 
@@ -1057,7 +1077,10 @@ def _end_owner(owner):
 
 
 def _is_session(obj):
-    return hasattr(obj, "add") and hasattr(obj, "flush")
+    # A callable instance, like a Mock(), is a session only if its class defines add and flush,
+    # as scoped_session's does: else it's a saving function that happens to have them.
+    where = type(obj) if callable(obj) and not isinstance(obj, type) else obj
+    return hasattr(where, "add") and hasattr(where, "flush")
 
 
 def _add_and_flush(session, obj):
@@ -1094,6 +1117,12 @@ def _save(obj, savers):
     token = _below.set(savers[:-1])
     try:
         savers[-1](obj)
+    except Exception as e:
+        if not hasattr(
+            e, "_factory_bot_saver"
+        ):  # the innermost hook is the one that raised
+            e._factory_bot_saver = savers[-1]  # pyright: ignore[reportAttributeAccessIssue]
+        raise
     finally:
         _below.reset(token)
 
@@ -1212,10 +1241,22 @@ def _is_lazy(value):
 
 def _is_faker_method(value):
     """A provider method however reached: fake.name, fake["ja_JP"].name, fake.unique.name, another Faker's."""
-    # unwrap: fake.unique and fake.optional hand back functools.wraps wrappers.
-    return callable(value) and isinstance(
-        getattr(inspect.unwrap(value), "__self__", None), BaseProvider
+    # Every level: fake.unique wraps the bound method, and Faker wraps some (fake.email) in turn.
+    return callable(value) and any(
+        isinstance(getattr(fn, "__self__", None), BaseProvider)
+        for fn in _wrapped_chain(value)
     )
+
+
+def _wrapped_chain(fn):
+    """fn and every function it wraps: a functools.wraps decorator's, or a staticmethod's."""
+    seen = set()
+    while (
+        fn is not None and id(fn) not in seen
+    ):  # a cycle ends it, as in inspect.unwrap
+        seen.add(id(fn))
+        yield fn
+        fn = getattr(fn, "__wrapped__", None)
 
 
 def _code_is(fn, *checks):
@@ -1250,7 +1291,7 @@ _dependency_cache: weakref.WeakKeyDictionary[Any, dict[int, Any]] = (
 def _dependencies(fn, skip):
     """Names of fn's parameters: (required positional-only, the other required, those with a default).
 
-    The defaulted ones are a def's or lambda's own: a library function's, like a Faker method's, aren't read.
+    The defaulted ones are read only for a def or lambda.
     """
     try:
         by_skip = _dependency_cache.setdefault(fn, {})
@@ -1314,6 +1355,8 @@ def _refuse_factory_boy_declaration(
         return
     kind = type(value).__name__
     args = repr(value.provider) if kind == "Faker" else "..."
+    if type(value).__module__ == "factory.fuzzy":
+        kind = f"fuzzy.{kind}"
     given = f"f.{name} = " if in_body else f"{name}="
     stored = "store as the value" if in_body else "pass to the model as is"
     fix, body_only = _factory_boy_fix(name, value, factory, in_body)
@@ -1353,9 +1396,34 @@ def _factory_boy_fix(name, value, factory, in_body):
             True,
         )
     if "LazyFunction" in kinds:
-        return f"{lhs}{getattr(value.function, '__qualname__', 'the function')}", True
+        return f"{lhs}{_lazy_function_fix(value.function)}", True
     if kinds[0] in ("Dict", "List"):
-        return f"a plain {kinds[0].lower()}", False
+        items = value._defaults
+        if any(_is_factory_boy_declaration(v) for v in items.values()):
+            return f"a plain {kinds[0].lower()}", False
+        literal = items if kinds[0] == "Dict" else list(items.values())
+        return f"{lhs}{literal!r}", False
+    if "SelfAttribute" in kinds:
+        path = value.attribute_name
+        head = path.partition(".")[0]
+        if value.depth > 1:  # "..title" reads the parent's title
+            return (
+                f"lambda {head}: association({factory}, {name}={path}) in the parent factory",
+                True,
+            )
+        return f"{lhs}lambda {head}: {path}", True
+    if "Maybe" in kinds:
+        decider = getattr(value.decider, "attribute_name", "flag")
+        yes, no = (
+            "..." if _is_factory_boy_declaration(v) else repr(v)
+            for v in (value.yes, value.no)
+        )
+        head = decider.partition(".")[0]
+        return f"{lhs}lambda {head}: {yes} if {decider} else {no}", True
+    if "FuzzyChoice" in kinds:
+        choices = value.choices_generator
+        shown = repr(choices) if isinstance(choices, list | tuple) else "choices"
+        return f"{lhs}lambda: fake.random_element({shown})", True
     if "SubFactory" in kinds:
         wrapped = value.factory_wrapper
         target = wrapped.factory.__name__ if wrapped.factory else wrapped.name
@@ -1368,6 +1436,20 @@ def _factory_boy_fix(name, value, factory, in_body):
     if "Trait" in kinds:
         return f"@trait def {name}(): ...", True
     return "the factory_bot form from docs/migrating-from-factory-boy.md", False
+
+
+# A class would be stored, not called: LazyFunction(list) becomes the literal it makes.
+_EMPTY = {list: "[]", dict: "{}", set: "set()", tuple: "()"}
+
+
+def _lazy_function_fix(fn):
+    if isinstance(fn, type):
+        return _EMPTY.get(fn) or f"lambda: {fn.__name__}()"
+    name = getattr(fn, "__name__", "<lambda>")
+    if name == "<lambda>":
+        return "lambda: ..."
+    # A def local to a function is in scope by name; a module's is reached by its qualname.
+    return name if "<locals>" in fn.__qualname__ else fn.__qualname__
 
 
 def _target(factory):

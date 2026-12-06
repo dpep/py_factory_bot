@@ -41,12 +41,12 @@ assert build("user", name="Bea") == {"name": "Bea", "username": "user2"}
 
 The model is anything that takes keyword arguments: a class, a dataclass, `dict`, a Django or SQLAlchemy model, a plain function. `@factory` returns the factory; its name works anywhere the factory does, and names are global.
 
-When several places set the same attribute, the most specific wins: overrides passed to `build`, then traits (the last listed wins), then a child factory, then its parent. On a `dict` model, an override must name an attribute the factory, its parents or its traits declare, since nothing else would catch a typo; to add another key, add it to the result: `{**build(user), "extra": 1}`; a `TypedDict` also takes its own keys. Other models get every override, and reject what they don't take, except that where nothing would reject a typo, in `attributes_for` and on a model that takes only `**kwargs`, an override one typo from a declared name (`frist_name` for `first_name`) is an error; to pass it anyway, declare it.
+When several places set the same attribute, the most specific wins: overrides passed to `build`, then traits (the last listed wins), then a child factory, then its parent. On a `dict` model, an override must name an attribute the factory, its parents or its traits declare, since nothing else would catch a typo; to add another key, add it to the result: `{**build(user), "extra": 1}`; a `TypedDict` also takes its own keys. Other models get every override, and reject what they don't take, except that where nothing would reject a typo, in `attributes_for` and on a model that takes only `**kwargs`, an override one typo from a declared name (`frist_name` for `first_name`) that the model doesn't declare as a field is an error; to pass it anyway, declare it, or add it to `attributes_for`'s result.
 
 
 ## The value rule
 
-- **Calling:** functions (defs, lambdas, methods, builtins like `datetime.now`, `functools.partial`) are called on every build, with each parameter that has no default filled from the attribute of the same name; a default on a def's or lambda's parameter that names an attribute is an error, since it would never be filled. Every other object is stored, classes, `Mock()` and callable instances included.
+- **Calling:** functions (defs, lambdas, methods, builtins like `datetime.now`, `functools.partial`) are called on every build, with each parameter that has no default filled from the attribute of the same name; a default on a parameter that names an attribute, in a def or lambda from the factory's module, is an error, since it would never be filled. Every other object is stored, classes, `Mock()` and callable instances included.
 - **Copying:** lists, dicts, sets and tuples written in a body, their subclasses included, plus deques and bytearrays, are copied per build, nested ones too. Anything you pass at build time is used exactly as given, and never called unless it's a Faker method like `fake.name`.
 - **Markers:** a `sequence()`, `association()` or `transient()`, in a body or as an override, works only as an attribute's whole value, never inside a container or returned from a function; an `association()` called during a build isn't a marker, it builds right away.
 - **factory_boy declarations:** `factory.Faker`, `SubFactory`, `LazyAttribute`, `post_generation`, `Trait` and the rest are an error wherever factory_bot takes a value, naming the factory_bot form to write instead. A factory_boy factory passed to `association()` still gets them, since factory_boy evaluates its own.
@@ -259,7 +259,7 @@ To replace one at build time:
 `create` saves with `obj.save()`, unless you call `persist_with`:
 
 - `persist_with(fn)` calls `fn(obj)`.
-- `persist_with(session)` adds each object to a SQLAlchemy `Session` or `scoped_session` and flushes, never commits.
+- `persist_with(session)` adds each object to a SQLAlchemy `Session` or `scoped_session` and flushes, never commits. A callable object whose class doesn't define `add` and `flush`, such as a `Mock()`, is called as a function instead.
 - `persist_with(None)` goes back to `obj.save()`.
 
 The most recent call wins. Under pytest, a `persist_with` set by a test or fixture lasts until that test or fixture ends. A class or an `async def` is an error, since calling it would save nothing; when a save fails, the error names the `persist_with` call that set it.
@@ -329,7 +329,7 @@ fake.seed(1234)
 assert build(profile) == first
 ```
 
-`fake.seed(value)` makes the data reproducible outside pytest; it also clears `fake.unique`. Under pytest, the plugin seeds for you. A test or function-scoped fixture that calls `fake.seed()` keeps that seed for the rest of the test; in a module- or session-scoped fixture, the seed covers that fixture only, so whichever test sets it up gets the same data alone and in the suite. `Faker.seed()`, on the class, seeds Faker's shared generator, not `fake`. The plugin seeds only `fake`, so prefer `fake.random_element(...)` to `random.choice(...)`.
+`fake.seed(value)` makes the data reproducible outside pytest; it also clears `fake.unique`. Under pytest, the plugin seeds for you. A test or function-scoped fixture that calls `fake.seed()` keeps that seed for the rest of the test; in a module- or session-scoped fixture, the seed covers that fixture only, so whichever test sets it up gets the same data alone and in the suite. Reseeding resets the stream, so `fake.unique` values drawn in such a fixture may repeat in its tests. `Faker.seed()`, on the class, seeds Faker's shared generator, not `fake`. The plugin seeds only `fake`, so prefer `fake.random_element(...)` to `random.choice(...)`.
 
 `fake` speaks `en_US`. For another locale, ask for it by name: `fake["ja_JP"]` is a Faker for that locale that draws from `fake`'s seeded stream and shares `fake.unique`'s values, so seeding `fake` seeds it too. It's made once and kept, so a provider added to it stays.
 

@@ -98,6 +98,19 @@ def test_traits_before_the_count_say_the_count_comes_first(make):
     )
 
 
+def test_a_count_given_as_a_string_says_to_pass_a_number():
+    @factory(dict)
+    def user():
+        pass
+
+    with pytest.raises(FactoryError) as excinfo:
+        build_list(user, "3")
+    assert (
+        str(excinfo.value)
+        == "build_list() takes the count as a number: build_list(user, 3), not '3'"
+    )
+
+
 def test_a_rejected_count_override_suggests_build_list():
     @factory(User)
     def user():
