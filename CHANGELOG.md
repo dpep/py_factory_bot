@@ -7,6 +7,7 @@
 - Declare the key in the factory, or add it to the result: `{**build(payload), "extra": 1}`. Applies if you pass an override the factory doesn't declare to a factory whose model is `dict`, or a subclass such as a `TypedDict`: it went into the dict silently, typos included, and is now an error suggesting the attribute you probably meant.
 - `factory_bot.seed(x)` becomes `fake.seed(x)`. It seeds `fake`, clears `fake.unique`, and seeds every `fake["ja_JP"]` with it, since they share one stream; so does `fake["ja_JP"].seed(x)`. `Faker.seed()`, on the class, still seeds only Faker's shared generator.
 - Translate or remove a `class Meta`, `class Params`, `_create` or undecorated def left in a factory or trait body: the model goes in `@factory(Model)`, saving in `persist_with(...)`, `Params` values become `f.x = transient(default)` and `@trait`s, and a `post_generation` hook becomes `@after_create`. Applies if a body defines a class or def that nothing uses: factory_bot dropped it silently, and it's now an error naming it and its line. A helper the body calls, or a lambda uses, is fine.
+- Remove the `return` from a factory or trait body, and declare with `f.name = value`. Applies if a body returns something other than `None`: the value was dropped silently, and is now an error.
 
 ### Added
 

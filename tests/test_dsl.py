@@ -348,3 +348,44 @@ def test_helpers_traits_and_callbacks_defined_in_a_body_are_used():
         "admin": True,
         "tagged": True,
     }
+
+
+def test_a_body_that_returns_a_value_is_refused():
+    message = (
+        r"^Factory 'user': def user returned \{'name': 'Ann'\}: a body returns nothing,"
+        r" and declares attributes with f\.name = value$"
+    )
+    with pytest.raises(FactoryError, match=message):
+
+        @factory(dict)
+        def user():
+            return {"name": "Ann"}
+
+
+@pytest.mark.parametrize("name", ["association", "transient", "after_create", "trait"])
+def test_reading_a_factory_bot_function_off_f_says_to_import_it(name):
+    message = (
+        rf"^Factory 'user': can't read f\.{name}: {name} isn't on f;"
+        rf" import it: from factory_bot import {name}$"
+    )
+    with pytest.raises(FactoryError, match=message):
+
+        @factory(dict)
+        def user():
+            getattr(f, name)
+
+
+def test_a_factory_defined_again_in_a_test_says_to_define_it_at_module_level():
+    def define():
+        @factory(dict)
+        def user():
+            pass
+
+    define()
+    message = (
+        r"^Factory 'user' is already defined \(.*test_dsl\.py:\d+\)\..*"
+        r" Define factories at module level: one inside a test or fixture"
+        r" is defined again each time it runs\.$"
+    )
+    with pytest.raises(FactoryError, match=message):
+        define()

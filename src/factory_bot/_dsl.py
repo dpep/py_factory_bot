@@ -3,6 +3,7 @@
 import dis
 import inspect
 import os
+import reprlib
 import types
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, TypeVar, overload
@@ -79,7 +80,15 @@ def _define(body, model, parent):
         raise FactoryError(f"model {model!r} is not callable", factory=name)
     definition = _Definition(name, model, body, parent=parent)
     _run_body(definition, body)  # a body that raises registers nothing
-    _register(definition)
+    try:
+        _register(definition)
+    except FactoryError as e:
+        if "<locals>" not in body.__qualname__:
+            raise
+        raise FactoryError(
+            f"{e} Define factories at module level: one inside a test or fixture"
+            " is defined again each time it runs."
+        ) from None
     return Factory(name)
 
 
@@ -123,6 +132,14 @@ class _F:
     if not TYPE_CHECKING:  # reads stay a type error rather than Any
 
         def __getattr__(self, name):
+            # Imported here: the package imports this module, and has finished by now.
+            from . import __all__ as exports
+
+            if name in exports:
+                raise _ReadError(
+                    f"can't read f.{name}: {name} isn't on f;"
+                    f" import it: from factory_bot import {name}"
+                )
             raise _ReadError(
                 f"can't read f.{name}: f only declares attributes."
                 f" To use another attribute, take it as a parameter: lambda {name}: ...",
@@ -166,7 +183,11 @@ def _check_body(body, kind):
 def _run_body(definition, body):
     token = _stack.set((*_stack.get(), definition))
     try:
-        body()
+        if (returned := body()) is not None:
+            raise FactoryError(
+                f"def {body.__name__} returned {reprlib.repr(returned)}: a body returns nothing,"
+                " and declares attributes with f.name = value"
+            )
         _check_nothing_dead(definition, body)
     except FactoryError as e:
         e.factory = e.factory or _defining_factory()  # the innermost frame wins
