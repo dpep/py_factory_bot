@@ -2,7 +2,7 @@
 
 factory_bot covers the ground factory_boy does: factories, sequences, traits, associations and callbacks. This page shows what you gain, how each factory_boy idea maps across, and how to move one factory at a time while both libraries run in the same suite.
 
-Its samples build on each other, like the [guide](https://github.com/dpep/py_factory_bot/blob/main/docs/guide.md)'s. The factory_boy samples are for comparison and aren't run.
+Its samples build on each other, as the [guide](https://github.com/dpep/py_factory_bot/blob/main/docs/guide.md)'s do.
 
 - [What you get](#what-you-get)
 - [Concept map](#concept-map)
@@ -14,6 +14,18 @@ Its samples build on each other, like the [guide](https://github.com/dpep/py_fac
 
 
 ## What you get
+
+- **Typed results.** `@factory(Author)` returns a `Factory[Author]`, so `build(author)`, `create(author)` and `build_list(author, 3)` are typed for your editor and type checker.
+- **One value rule instead of declaration classes.** A function is called on every build, with its parameters filled from the attributes of the same name; a container is copied. That one rule covers what `LazyAttribute`, `LazyFunction`, `SelfAttribute`, `Faker`, `Dict` and `List` do.
+- **Callbacks read transients by name.** `def add_groups(user, groups)` gets the `groups` transient directly. See [A factory, translated](#a-factory-translated).
+- **Associations follow the strategy everywhere.** `create` creates an `association()` first, whether it's an attribute's value or called from a lambda, a list comprehension or a callback.
+- **`author_id=7` skips the association.** The model gets `author_id=7`, and no author is made.
+- **The same fake data alone or in the suite.** The pytest plugin reseeds `fake` for every test and fixture, prints the seed in the header (`factory_bot: seed=0, reset_sequences=off`), and follows [pytest-randomly](https://github.com/pytest-dev/pytest-randomly)'s seed, so `--randomly-seed=N` replays a run's data.
+- **SQLAlchemy ids right away.** `persist_with(session)` adds and flushes each object, so ids and foreign keys are set, and never commits. Set in a fixture, it lasts until that fixture ends.
+- **`lint()`** builds every factory once, then once with each trait, and lists every failure.
+- **Errors that point at the fix.** They name the factory, the attribute and its line, and suggest the name you meant.
+
+Most of that in one sample:
 
 ```python
 from dataclasses import dataclass, field
@@ -80,15 +92,7 @@ assert all(b.author.id for b in create(shelf, size=3).books)
 lint()
 ```
 
-- **Typed results.** `@factory(Author)` returns a `Factory[Author]`, so `build(author)`, `create(author)` and `build_list(author, 3)` are typed for your editor and type checker.
-- **One value rule instead of declaration classes.** A function is called on every build, with its parameters filled from the attributes of the same name; a container is copied. That one rule covers what `LazyAttribute`, `LazyFunction`, `SelfAttribute`, `Faker`, `Dict` and `List` do.
-- **Callbacks read transients by name.** `def add_groups(user, groups)` gets the `groups` transient directly. See [A factory, translated](#a-factory-translated).
-- **Associations follow the strategy everywhere.** `create` creates an `association()` first, whether it's an attribute's value or called from a lambda, a list comprehension or a callback.
-- **`author_id=7` skips the association.** The model gets `author_id=7`, and no author is made.
-- **The same fake data alone or in the suite.** The pytest plugin reseeds `fake` for every test and fixture, prints the seed in the header (`factory_bot: seed=0, reset_sequences=off`), and follows [pytest-randomly](https://github.com/pytest-dev/pytest-randomly)'s seed, so `--randomly-seed=N` replays a run's data.
-- **SQLAlchemy ids right away.** `persist_with(session)` adds and flushes each object, so ids and foreign keys are set, and never commits. Set in a fixture, it lasts until that fixture ends.
-- **`lint()`** builds every factory once, then once with each trait, and lists every failure.
-- **Errors that point at the fix.** They name the factory, the attribute and its line, and suggest the name you meant:
+A mistyped parameter name fails like this:
 
 ```
 FactoryError: Factory 'user': 'email' depends on 'usrname', which is not defined. Did you mean 'username'? (factories.py:24)
