@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `fake["ja_JP"]`, or any other locale Faker knows, is a Faker for that locale. It draws from `fake`'s seeded stream and shares `fake.unique`'s values, so `seed()` and the pytest plugin make its data reproducible per test and per fixture, and a call in a body is the same error, naming `fake["ja_JP"].name`. It's kept, so a provider added to it stays.
+
+### Changed
+
+- `Faker.seed()` never seeds `fake`, even before the first `seed()`. Use `factory_bot.seed(...)`.
+
 ## 0.1.0 - 2026-10-19
 
 ### What you must do

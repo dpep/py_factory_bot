@@ -3,6 +3,7 @@ import functools
 
 from faker import Faker
 from faker.generator import Generator
+from faker.proxy import UniqueProxy  # pyright: ignore[reportAttributeAccessIssue]  # not in the stub
 
 from ._core import FactoryError, _defining_factory
 
@@ -11,7 +12,31 @@ _HELPERS = frozenset(dir(Generator)) - {"format", "parse"}
 
 
 class _Fake(Faker):
-    """Faker that refuses a provider call made while a factory body runs: it would freeze one value."""
+    """Faker that refuses a provider call made while a factory body runs: it would freeze one value.
+    fake["ja_JP"] gives a Faker for another locale, sharing fake's random and fake.unique's values,
+    so seeding fake seeds it too."""
+
+    def __init__(self, locale=None, *, name="fake"):
+        super().__init__(locale)
+        self._name, self._locale_fakes = name, {}
+        self._unique_proxy = _Unique(self)
+        # Its own random from the start: the first seed_instance swaps out Faker's shared one,
+        # which would leave other locales behind.
+        self.seed_instance()
+
+    def __getitem__(self, locale):
+        try:
+            return super().__getitem__(locale)
+        except KeyError:
+            pass
+        locale = locale.replace("-", "_")
+        if locale not in self._locale_fakes:
+            other = _Fake(locale, name=f'{self._name}["{locale}"]')
+            other.random = super().random  # pyright: ignore[reportAttributeAccessIssue]
+            other._unique_proxy._seen = self._unique_proxy._seen
+            other._unique_proxy._sentinel = self._unique_proxy._sentinel
+            self._locale_fakes[locale] = other
+        return self._locale_fakes[locale]
 
     def __getattribute__(self, attr):
         # Faker's own error here points at Faker.seed(), which doesn't seed fake.
@@ -26,7 +51,7 @@ class _Fake(Faker):
         # helpers. Faker's own members (unique, seed_instance, random, ...) are found first.
         value = super().__getattr__(attr)
         if callable(value) and attr not in _HELPERS and _defining_factory():
-            return _guard(attr, value)
+            return _guard(f"{self._name}.{attr}", value)
         return value
 
     # Faker's proxies call back into fake: guard them too, so the error names the call written.
@@ -34,22 +59,27 @@ class _Fake(Faker):
     @property
     def unique(self):
         proxy = super().unique  # pyright: ignore[reportAttributeAccessIssue]
-        return _Proxy(proxy, "unique") if _defining_factory() else proxy
+        return _Proxy(proxy, f"{self._name}.unique") if _defining_factory() else proxy
 
     @property
     def optional(self):
         proxy = super().optional  # pyright: ignore[reportAttributeAccessIssue]
-        return _Proxy(proxy, "optional") if _defining_factory() else proxy
+        return _Proxy(proxy, f"{self._name}.optional") if _defining_factory() else proxy
 
     # fake.random.choice(...) in a body freezes a value just as a provider call does.
     @property
     def random(self):
         value = super().random  # pyright: ignore[reportAttributeAccessIssue]
-        return _Proxy(value, "random") if _defining_factory() else value
+        return _Proxy(value, f"{self._name}.random") if _defining_factory() else value
 
     @random.setter
     def random(self, value):
         Faker.random.__set__(self, value)  # pyright: ignore[reportAttributeAccessIssue]
+
+
+class _Unique(UniqueProxy):
+    def clear(self):
+        self._seen.clear()  # in place: other locales' fake.unique shares it
 
 
 class _Proxy:
@@ -73,10 +103,10 @@ def _guard(name, method):
     def guarded(*args, **kwargs):
         if factory := _defining_factory():
             raise FactoryError(
-                f"fake.{name}() was called while the factory was being defined,"
+                f"{name}() was called while the factory was being defined,"
                 " so every build would get the same value."
-                f" Pass the method instead, without parentheses: fake.{name}"
-                f" (or lambda: fake.{name}(...) for arguments)",
+                f" Pass the method instead, without parentheses: {name}"
+                f" (or lambda: {name}(...) for arguments)",
                 factory=factory,
             )
         return method(*args, **kwargs)
@@ -104,14 +134,16 @@ def scoped(key: str, *, own_unique: bool = False):
     scope called seed(), which is the stream it chose. With own_unique, fake.unique's
     values drawn inside are kept apart from those outside."""
     state, generation = fake.random.getstate(), _generation
-    seen = fake.unique._seen  # Faker's clear() rebinds it, so the outer set survives
+    seen = fake.unique._seen
+    outer = dict(seen)
     if own_unique:
-        fake.unique.clear()
+        seen.clear()
     fake.seed_instance(key)
     try:
         yield
     finally:
         if own_unique:
-            fake.unique._seen = seen
+            seen.clear()
+            seen.update(outer)
         if _generation == generation:
             fake.random.setstate(state)
