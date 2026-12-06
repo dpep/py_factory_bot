@@ -78,6 +78,22 @@ def test_a_call_inside_a_larger_expression_warns_with_the_lambda():
     assert line.strip() == "f.expires = datetime.now() + timedelta(days=30)"
 
 
+def lambda_default():
+    f.value = lambda x=random.random(): x  # noqa: B008
+
+
+def walrus():
+    f.value = (t := datetime.now())
+    f.copy = t
+
+
+@pytest.mark.parametrize("body", [lambda_default, walrus], ids=lambda fn: fn.__name__)
+def test_an_expression_a_lambda_cannot_wrap_gets_no_rewrite(body):
+    with pytest.warns(FactoryWarning, match="f.name = lambda: <expression>") as record:
+        factory(dict)(body)
+    assert "f.value = lambda:" not in str(record[0].message)
+
+
 def test_a_call_that_decides_something_else_warns():
     with pytest.warns(FactoryWarning) as record:
 

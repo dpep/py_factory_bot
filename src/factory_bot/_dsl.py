@@ -400,7 +400,8 @@ def _warn_frozen(body, instructions, i, callee):
 
 
 def _assignment_to_f(line):
-    """(name, expression source) when the line is one f.name = expression, else None."""
+    """(name, expression source) when the line is one f.name = expression that moves into a
+    lambda's body unchanged, else None."""
     line = line.strip()
     try:
         tree = ast.parse(line)
@@ -412,6 +413,11 @@ def _assignment_to_f(line):
                 targets=[ast.Attribute(value=ast.Name(id="f"), attr=name)], value=value
             )
         ]:
+            # Wrapped, a lambda would store a function, and a walrus would bind in the lambda.
+            if isinstance(value, ast.Lambda) or any(
+                isinstance(node, ast.NamedExpr) for node in ast.walk(value)
+            ):
+                return None
             return name, ast.get_source_segment(line, value)
     return None
 
