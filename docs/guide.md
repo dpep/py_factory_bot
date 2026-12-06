@@ -1,8 +1,6 @@
 # factory_bot guide
 
-The [README](https://github.com/dpep/py_factory_bot/blob/main/README.md) gets you to a first green test. This is the manual. Its samples build on each other, so imports and models from earlier ones aren't repeated.
-
-Coming from factory_boy? See [Migrating from factory_boy](https://github.com/dpep/py_factory_bot/blob/main/docs/migrating-from-factory-boy.md).
+The manual. For the whole API on one page, read the [cheat sheet](https://github.com/dpep/py_factory_bot/blob/main/docs/cheatsheet.md) first; coming from factory_boy, the [migration guide](https://github.com/dpep/py_factory_bot/blob/main/docs/migrating-from-factory-boy.md). The samples build on each other, so earlier imports and models aren't repeated.
 
 - [How a factory works](#how-a-factory-works)
 - [The value rule](#the-value-rule)
@@ -17,13 +15,13 @@ Coming from factory_boy? See [Migrating from factory_boy](https://github.com/dpe
 - [Test isolation](#test-isolation)
 - [Type checkers](#type-checkers)
 - [Recipes](#recipes)
+- [Logging](#logging)
 - [Error messages](#error-messages)
-- [API at a glance](#api-at-a-glance)
 
 
 ## How a factory works
 
-A factory body is a recipe card, not a meal. It runs once, when Python reaches the `@factory` line, and writes down what each attribute should be. Every `build` cooks a fresh object from that card: it works out each attribute, then calls the model with them as keyword arguments.
+A factory body is a recipe card, not a meal. It runs once, at the `@factory` line, and writes down what each attribute should be. Every `build` cooks a fresh object from the card: it works out each attribute, then calls the model with them as keyword arguments.
 
 ```python
 from factory_bot import build, f, factory, sequence
@@ -39,16 +37,24 @@ assert build(user) == {"name": "Ann", "username": "user1"}
 assert build("user", name="Bea") == {"name": "Bea", "username": "user2"}
 ```
 
-The model is anything that takes keyword arguments: a class, a dataclass, `dict`, a Django or SQLAlchemy model, a plain function. `@factory` returns the factory; its name works anywhere the factory does, and names are global.
+The model is anything that takes keyword arguments: a class, a dataclass, `dict`, a Django or SQLAlchemy model, a function. `@factory` returns the factory; its name works anywhere the factory does, and names are global.
 
-When several places set the same attribute, the most specific wins: overrides passed to `build`, then traits (the last listed wins), then a child factory, then its parent. On a `dict` model, an override must name an attribute the factory, its parents or its traits declare, since nothing else would catch a typo; to add another key, add it to the result: `{**build(user), "extra": 1}`; a `TypedDict` also takes its own keys. Other models get every override, and reject what they don't take, except that where nothing would reject a typo, in `attributes_for` and on a model that takes only `**kwargs`, an override one typo from a declared name (`frist_name` for `first_name`) that the model doesn't declare as a field is an error; to pass it anyway, declare it, or add it to `attributes_for`'s result.
+When several places set the same attribute, the most specific wins: overrides, then traits (the last listed wins), then a child factory, then its parent.
+
+### Unknown overrides
+
+A `dict` model takes only overrides the factory, its parents or its traits declare, since nothing else would catch a typo. To add another key, add it to the result: `{**build(user), "extra": 1}`. A `TypedDict` also takes its own keys.
+
+Other models get every override, and reject what they don't take. Where nothing would reject a typo, in `attributes_for` and on a model that takes only `**kwargs`, an override one typo from a declared name (`frist_name` for `first_name`) is an error unless the model declares it as a field. To pass it anyway, declare it, or add it to `attributes_for`'s result.
 
 
 ## The value rule
 
+A function is called on every build, with its parameters filled from the attributes of the same name; anything else is stored, and containers written in a body are copied. The rest is fine print.
+
 - **Calling:** functions (defs, lambdas, methods, builtins like `datetime.now`, `functools.partial`) are called on every build, with each parameter that has no default filled from the attribute of the same name; a default on a parameter that names an attribute, in a def or lambda from the factory's module, is an error, since it would never be filled. Every other object is stored, classes, `Mock()` and callable instances included.
-- **Copying:** lists, dicts, sets and tuples written in a body, their subclasses included, plus deques and bytearrays, are copied per build, nested ones too. Anything you pass at build time is used exactly as given, and never called unless it's a Faker method like `fake.name`.
-- **Markers:** a `sequence()`, `association()` or `transient()`, in a body or as an override, works only as an attribute's whole value, never inside a container or returned from a function; an `association()` called during a build isn't a marker, it builds right away.
+- **Copying:** lists, dicts, sets and tuples written in a body, their subclasses included, plus deques and bytearrays, are copied per build, nested ones too. Anything passed at build time is used as given, and called only if it's a Faker method like `fake.name`.
+- **Markers:** a `sequence()`, `association()` or `transient()`, in a body or as an override, works only as an attribute's whole value, never inside a container or returned from a function. An `association()` called during a build isn't a marker: it builds right away.
 - **factory_boy declarations:** `factory.Faker`, `SubFactory`, `LazyAttribute`, `post_generation`, `Trait` and the rest are an error wherever factory_bot takes a value, naming the factory_bot form to write instead. A factory_boy factory passed to `association()` still gets them, since factory_boy evaluates its own.
 
 ```python
@@ -231,13 +237,13 @@ assert w.task.account is w.account
 assert len(w.items) == 2
 ```
 
-`association()` called during a build, from a lambda or a callback, simply builds or creates with the parent's strategy. That's how an association takes overrides from other attributes (`task` above), and how the parent gets a list of them (`items`). Its overrides are used as given, exactly as `build()`'s are, so `name=fake.first_name` gives a name but any other function is stored.
+`association()` called during a build, from a lambda or a callback, builds or creates right away with the parent's strategy. That's how an association takes overrides from other attributes (`task` above), and how the parent gets a list of them (`items`). Its overrides are used as given, as `build()`'s are: `name=fake.first_name` gives a name, but any other function is stored.
 
 To replace one at build time:
 
 - `account=acme` uses your object.
 - `account=association(account, plan="pro")` makes one your way.
-- `account_id=7` skips the association and passes `account_id=7` to the model. Anything that depends on `account` then raises. This applies only to an attribute declared as `association(...)`, and assumes the foreign key is named `<association>_id`: always true in Django, a convention in SQLAlchemy.
+- `account_id=7` skips the association and passes `account_id=7` to the model; anything that depends on `account` then raises. This works only for an attribute declared as `association(...)`, and assumes the foreign key is named `<association>_id`: always true in Django, a convention in SQLAlchemy.
 - `account=None` makes none.
 
 
@@ -249,9 +255,9 @@ To replace one at build time:
 | `create` | the object | runs | yes | runs | created |
 | `attributes_for` | a dict | no | no | no | left out unless you pass one |
 
-`build_list(factory, n, ...)` and `create_list(factory, n, ...)` make `n`, with the same traits and overrides. Every strategy takes traits and overrides the same way. Transients never appear in a result.
+Every strategy takes `(factory, *traits, **overrides)`. `build_list(factory, n, ...)` and `create_list(factory, n, ...)` make `n` with the same traits and overrides. Transients never appear in a result.
 
-`attributes_for` returns Python objects: a `date` stays a `date`. It suits a form or a constructor, not JSON.
+`attributes_for` returns Python objects (a `date` stays a `date`), so it suits a form or a constructor, not JSON.
 
 
 ## Saving
@@ -262,7 +268,7 @@ To replace one at build time:
 - `persist_with(session)` adds each object to a SQLAlchemy `Session` or `scoped_session` and flushes, never commits. A callable object whose class doesn't define `add` and `flush`, such as a `Mock()`, is called as a function instead.
 - `persist_with(None)` goes back to `obj.save()`.
 
-The most recent call wins. Under pytest, a `persist_with` set by a test or fixture lasts until that test or fixture ends. A class or an `async def` is an error, since calling it would save nothing; when a save fails, the error names the `persist_with` call that set it.
+The most recent call wins. Under pytest, a `persist_with` lasts until the test or fixture that set it ends. A class or an `async def` is an error, since calling it would save nothing. When a save fails, the error names the `persist_with` call that set it.
 
 ```python
 from factory_bot import persist_with
@@ -281,7 +287,7 @@ assert saved == [{"name": "launch"}]
 persist_with(None)
 ```
 
-`save(obj)` saves an object the way `create` would, so a callback can save a related object it made without a factory, under any `persist_with`:
+`save(obj)` saves an object the way `create` would, so a callback can save a related object it made without a factory:
 
 ```python
 from factory_bot import after_create, save
@@ -332,7 +338,7 @@ Within one test or fixture, a later `persist_with` replaces the earlier one, so 
 
 ## Faker
 
-`fake` is a shared [Faker](https://faker.readthedocs.io) instance. Assign a method without calling it, and you get a new value every build; for arguments, use a lambda. Calling one in a body is an error, because it would freeze one value for every build.
+`fake` is a shared [Faker](https://faker.readthedocs.io) instance. Assign a method without calling it for a new value every build; for arguments, use a lambda. Calling one in a body is an error, since it would freeze one value for every build.
 
 ```python
 @factory(dict)
@@ -347,9 +353,11 @@ fake.seed(1234)
 assert build(profile) == first
 ```
 
-`fake.seed(value)` makes the data reproducible outside pytest; it also clears `fake.unique`. Under pytest, the plugin seeds for you. A test or function-scoped fixture that calls `fake.seed()` keeps that seed for the rest of the test; in a module- or session-scoped fixture, the seed covers that fixture only, so whichever test sets it up gets the same data alone and in the suite. Reseeding resets the stream, so `fake.unique` values drawn in such a fixture may repeat in its tests. `Faker.seed()`, on the class, seeds Faker's shared generator, not `fake`. The plugin seeds only `fake`, so prefer `fake.random_element(...)` to `random.choice(...)`.
+Under pytest, the plugin seeds `fake` for you. Outside pytest, `fake.seed(value)` makes the data reproducible; it also clears `fake.unique`. The plugin seeds only `fake`, so prefer `fake.random_element(...)` to `random.choice(...)`. `Faker.seed()`, on the class, seeds Faker's shared generator, not `fake`.
 
-`fake` speaks `en_US`. For another locale, ask for it by name: `fake["ja_JP"]` is a Faker for that locale that draws from `fake`'s seeded stream and shares `fake.unique`'s values, so seeding `fake` seeds it too. It's made once and kept, so a provider added to it stays.
+Calling `fake.seed()` in a test or function-scoped fixture keeps that seed for the rest of the test. In a module- or session-scoped fixture, the seed covers that fixture only, so whichever test sets it up gets the same data alone and in the suite. Reseeding resets the stream, so `fake.unique` values drawn in such a fixture may repeat in its tests.
+
+`fake` speaks `en_US`. For another locale, ask by name: `fake["ja_JP"]` draws from `fake`'s seeded stream and shares `fake.unique`'s values, so seeding `fake` seeds it too. It's made once and kept, so a provider added to it stays.
 
 ```python
 @factory(dict)
@@ -376,7 +384,7 @@ assert build(customer) == first
 
 ## Organizing factories
 
-Put your factories in `tests/factories.py`, and import it once from `tests/conftest.py`. The import registers them all before any test runs.
+Put your factories in `tests/factories.py`, and import it once from `tests/conftest.py`, which registers them all before any test runs.
 
 ```
 tests/
@@ -412,7 +420,7 @@ Tests then use `build("user")`, or `from factories import user` for types.
 
 `import factories` works with pytest's default import mode when `tests/` has no `__init__.py`. If `tests/` is a package, write `from . import factories` in the conftest, and `from tests.factories import user` in tests. Under `--import-mode=importlib`, add `pythonpath = ["tests"]` to your pytest config.
 
-Define factories at module level, not in tests or fixtures, since names are global. In a REPL, or before reloading the module, call `clear_factories()`.
+Define factories at module level, not in tests or fixtures: names are global, and defining one twice is an error. In a REPL, or before reloading the module, call `clear_factories()`.
 
 
 ## Test isolation
@@ -693,6 +701,26 @@ def test_factories_create(session):  # or @pytest.mark.django_db
 ```
 
 
+## Logging
+
+To see what a test built, turn on DEBUG logging:
+
+```
+pytest --log-level=DEBUG                         # in a failing test's "Captured log" section
+pytest -o log_cli=true --log-cli-level=DEBUG     # live, for every test
+```
+
+The `factory_bot` logger writes one line per object built, with associations indented under their parent:
+
+<!-- skip-doctest -->
+```
+create user ['admin'] overrides=[email] 60µs saved by persist_with(session) (conftest.py:12)
+  create account 9µs saved by persist_with(session) (conftest.py:12)
+```
+
+Each line gives the strategy, the factory, its traits, the names of overridden attributes (never their values), any sequence numbers, the time taken, and for `create`, what saved it: the `persist_with` call site, or `obj.save()`. A build that raises logs nothing; the exception's notes carry that context instead. It's standard `logging`, with no flag of its own, so `--log-level=DEBUG` shows other libraries' DEBUG lines too; add a logging filter if they get in the way.
+
+
 ## Error messages
 
 Every `FactoryError` names the factory it happened in, and most say how to fix it. An exception from your model or your functions keeps its type and gains notes naming the factory, the attribute and its line.
@@ -704,26 +732,6 @@ Some point at a section here:
 | `'tags' is a many-to-many field: declare it transient(()) and set it in @after_create` | [Django many-to-many](#django-many-to-many) |
 | A Django `created_at` holds the save time, not the value you passed | [Django auto_now_add and auto_now](#django-auto_now_add-and-auto_now) |
 | `def helper (...) is never used inside def user`, or `def user returned ...` | [Gotchas](#gotchas): a body only declares |
-| `'frist_name' is not an attribute of this factory. Did you mean 'first_name'?` | [How a factory works](#how-a-factory-works): which overrides a factory takes |
+| `'frist_name' is not an attribute of this factory. Did you mean 'first_name'?` | [Unknown overrides](#unknown-overrides) |
 | `... is a factory_boy declaration, which factory_bot would store as the value` | [Migrating from factory_boy](https://github.com/dpep/py_factory_bot/blob/main/docs/migrating-from-factory-boy.md#when-factory_boy-habits-error) |
 
-
-## API at a glance
-
-| | |
-|---|---|
-| `@factory(Model)`, `@factory(parent=user)`, `@factory(Model, parent=user)` | Register a factory named after the function, returning a `Factory`. |
-| `@trait` | A named set of attributes inside a factory. |
-| `f.name = value` | Declare an attribute: see [the value rule](#the-value-rule). |
-| `sequence(fn)` | `fn(n, **dependencies)` for n = 1, 2, 3... |
-| `association(factory, *traits, **overrides)` | Another factory's object. |
-| `transient(value)` | An input that never reaches the model. |
-| `@after_build`, `@after_create` | Callbacks: `fn(obj, **dependencies)`. |
-| `build`, `create`, `attributes_for` `(factory, *traits, **overrides)` | One object, one saved object, or one dict. `factory` is a `Factory` or its name; while you migrate, `build` and `create` also take a factory_boy class. |
-| `build_list`, `create_list` `(factory, n, *traits, **overrides)` | A list of `n`. |
-| `as_factory_boy(factory)` | A factory_boy class that builds and creates through `factory`, for a factory_boy `SubFactory` or pytest-factoryboy's `register()` while you migrate. |
-| `persist_with(fn \| session \| None)` | How `create` saves. |
-| `save(obj)` | Save `obj` the way `create` would; inside a `persist_with` function, with the next test's or fixture's. |
-| `lint(*factories, strategy="build")` | Build every factory and trait, and return the calls made; raise a `LintError` whose `failures` lists every failing one. |
-| `fake`, `fake.seed(value)` | The shared `Faker`, and its seed. |
-| `reset_sequences()`, `clear_factories()` | Restart every sequence; forget every factory. |
