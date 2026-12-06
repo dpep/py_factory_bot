@@ -533,6 +533,54 @@ def test_a_parametrized_value_the_fixture_never_reads_is_an_error(wired):
     result.stdout.fnmatch_lines([error])
 
 
+def test_a_parametrized_value_that_reaches_the_object_passes(wired, pytester):
+    pytester.makeconftest("""
+        from pytest_factoryboy import register
+
+        from factory_bot import as_factory_boy
+        import models
+
+        register(as_factory_boy(models.blog))
+        register(as_factory_boy(models.entry))
+    """)
+    result = wired("""
+        import pytest
+
+        class TestOverride:
+            @pytest.fixture
+            def blog(self, blog, blog__name):
+                blog.name = blog__name
+                return blog
+
+            @pytest.mark.parametrize("blog__name", ["Over"])
+            def test_an_override_applies_it(self, blog__name, entry):
+                assert entry.blog.name == "Over"
+
+
+        @pytest.fixture
+        def renamed(entry, request):
+            entry.title = request.getfixturevalue("entry__title")
+            return entry
+
+
+        @pytest.mark.parametrize("entry__title", ["Got"])
+        def test_a_fixture_gets_it_by_request(entry__title, renamed):
+            assert renamed.title == "Got"
+
+
+        @pytest.fixture
+        def entry__title(request, entry):
+            entry.title = request.param.upper()
+            return entry.title
+
+
+        @pytest.mark.parametrize("entry__title", ["up"], indirect=True)
+        def test_an_indirect_fixture_applies_it(entry, entry__title):
+            assert entry.title == "UP"
+    """)
+    result.assert_outcomes(passed=3)
+
+
 def test_a_hand_written_target_fixture_is_used(wired):
     wired("""
         import pytest
