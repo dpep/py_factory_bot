@@ -229,6 +229,11 @@ def lint(
         raise FactoryError(
             f"lint() takes strategy='build' or 'create', not {strategy!r}"
         )
+    if not factories and not _registry and _cleared.names:
+        raise FactoryError(
+            f"lint() found no factories to check: clear_factories() ({_cleared.site})"
+            " removed them. Define factories at module level, so every test sees them."
+        )
     if not factories and not _registry:
         raise FactoryError(
             "lint() found no factories to check: none are registered."
