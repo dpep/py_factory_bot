@@ -455,7 +455,7 @@ def test_by_bea(book, book_factory):
     assert book_factory(title="Dune").id
 ```
 
-The fixtures share the factories' names, so they call by name ([Names that collide](#names-that-collide)). In a conftest, `create(factories.author, ...)` keeps the types. Until the fixtures are written, `register(as_factory_boy(book))` keeps `register()` working: see [Migrating gradually](#migrating-gradually).
+The fixtures share the factories' names, so they call by name ([Names that collide](#names-that-collide)). In a conftest, `create(factories.author, ...)` keeps the types. Until the fixtures are written, `register(as_factory_boy(book))` generates them as `register(BookFactory)` did: see [Migrating gradually](#migrating-gradually).
 
 
 ## Migrating gradually
@@ -522,7 +522,11 @@ assert review.book.author.name == "Bea" and review.book.id is None
 assert ReviewFactory.create().book.id  # created, and saved, by factory_bot
 ```
 
-pytest-factoryboy's `register()` takes it: `register(as_factory_boy(book))` gives the `book` and `book_factory` fixtures, and a registered parent's `SubFactory` uses `book`. `register()` names the object fixture after the model, so a second factory for `Book` needs a name of its own, or it replaces `book`: `register(as_factory_boy(paperback), _name="paperback")`. The moved factory's own associations make their own objects rather than using fixtures, and there are no `book__<attr>` value fixtures for plain attributes; for those, write the fixtures ([pytest-factoryboy fixtures](#pytest-factoryboy-fixtures)).
+pytest-factoryboy's `register()` takes it and generates what `register(BookFactory)` did: `book`, `book_factory`, and a `book__<attr>` fixture per attribute of the factory, so a test parametrizes `book__title`, and `book.author` is the test's `author` fixture. factory_bot still computes every value a test doesn't set; a test that requests `book__title` itself gets a placeholder whose repr says to read `book.title` instead, and using it as a value (`bool`, an attribute) raises that as a `FactoryError`. An association to a factory_boy class wires the same way. An attribute declared only in a trait gets no fixture, as in a factory_boy `Trait`.
+
+An association needs only the fixture named after its target's model, so `author` may be registered, bridged or hand-written. With none, collection fails with `fixture 'author' not found`, as pytest-factoryboy fails for a `SubFactory` to a factory that isn't registered: register it, or write the fixture. A factory_boy parent's `SubFactory(as_factory_boy(book))` needs `book`'s value fixtures as well, as for any `SubFactory`, so keep `register(as_factory_boy(book))` until its parents move, and override just the object fixture by defining `book` after it.
+
+`register()` names the object fixture after the model, so a second factory for `Book` needs a name of its own, or it replaces `book`: `register(as_factory_boy(paperback), _name="paperback")`.
 
 The two libraries seed separately: the factory_bot plugin doesn't reseed factory_boy's Faker, and `reseed_random` doesn't reach `fake`. Whatever seeds factory_boy today keeps doing so until its last factory goes.
 
@@ -536,9 +540,9 @@ The two libraries seed separately: the factory_bot plugin doesn't reseed factory
 | A child reading its parent, `SelfAttribute("..x")` | The parent passes the value in a lambda. That association no longer skips on `author_id=`. |
 | `reset_sequence(100)`, per factory | `reset_sequences()` restarts them all; write the offset in: `sequence(lambda n: n + 99)`. |
 | A subclass turning a trait on by default | The child factory sets the trait's attributes itself. |
-| `Transformer`, `django.Password` applied to overrides | A transient plus a lambda: pass `raw_password=`, not `password=`. |
+| `Transformer` applied to overrides | A transient plus a lambda: pass `raw=`, and the lambda computes the attribute from it. For `django.Password`, see [Django passwords](guide.md#django-passwords). |
 | A create-only constructor, like `_create` calling `create_user` | The model function runs on `build` too; finish in `persist_with(fn)` or `after_create`. |
 | Per-factory sessions | One `persist_with(fn)`, which can pick the session per object. |
 | `stub()` | `attributes_for`, or a child factory with `SimpleNamespace` as its model. |
 | `FileField` and `ImageField` helpers | `f.avatar = lambda: SimpleUploadedFile("a.jpg", b"...")` |
-| Value fixtures and association wiring under `register(as_factory_boy(...))`, `LazyFixture` | Hand-written fixtures: [pytest-factoryboy fixtures](#pytest-factoryboy-fixtures). |
+| `LazyFixture` | Hand-written fixtures: [pytest-factoryboy fixtures](#pytest-factoryboy-fixtures). |

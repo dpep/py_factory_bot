@@ -569,24 +569,28 @@ assert article_.tags.count() == 2
 
 ### Django passwords
 
-Take the plain password as a transient and hash it in a lambda. The hash goes into the first INSERT, `build` gets it too, and the test still knows the password.
+Set the plain password and hash it with `set_password` in an `after_build`, which runs before `create` saves. Callers pass `password=` as before, and `user._password` holds the plain password, as Django's own `set_password` leaves it, on `build` too.
 
 <!-- doctest: django-passwords -->
 ```python
-from django.contrib.auth.hashers import make_password
 from django.contrib.auth.models import User
 
-from factory_bot import create, f, factory, sequence, transient
+from factory_bot import after_build, build, create, f, factory, sequence
 
 
 @factory(User)
 def user():
     f.username = sequence(lambda n: f"user{n}")
-    f.raw_password = transient("correct horse battery staple")
-    f.password = lambda raw_password: make_password(raw_password)
+    f.password = "correct horse battery staple"
+
+    @after_build
+    def hash_password(user):
+        user.set_password(user.password)
 
 
-assert create(user, raw_password="hunter2").check_password("hunter2")
+assert build(user, password="hunter2")._password == "hunter2"
+saved = create(user, password="hunter2")
+assert User.objects.get(pk=saved.pk).check_password("hunter2")
 ```
 
 Django's hashers are slow on purpose. In test settings, use a fast one: `PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]`.
