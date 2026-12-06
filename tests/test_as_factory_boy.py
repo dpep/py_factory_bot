@@ -320,7 +320,7 @@ from dataclasses import dataclass
 
 import factory
 
-from factory_bot import association, f, sequence
+from factory_bot import association, f, sequence, trait
 from factory_bot import factory as bot_factory
 
 
@@ -358,6 +358,10 @@ class BlogFactory(factory.Factory):
 @bot_factory(Blog)
 def blog():
     f.name = "Bot"
+
+    @trait
+    def mine():
+        f.name = "Mine"
 
 
 @bot_factory(Entry)
@@ -531,3 +535,109 @@ def test_reading_a_value_fixture_directly_says_where_the_value_is(wired):
         def test_parametrized(entry__title, entry):
             assert entry__title == entry.title == "Pinned"
     """).assert_outcomes(passed=2)
+
+
+@pytest.mark.parametrize(
+    "declared",
+    [
+        'association(models.blog, name="Mine")',
+        'association("blog", name="Mine")',
+        'association(models.blog, "mine")',
+        'association(models.BlogFactory, name="Mine")',
+        "association(fancy_blog)",
+    ],
+)
+def test_an_association_the_target_s_fixture_wouldn_t_build_is_not_wired(
+    wired, declared
+):
+    # The blog fixture builds a plain blog, so wiring would hand the test other data.
+    wired(f"""
+        from pytest_factoryboy import register
+
+        from factory_bot import as_factory_boy, association, build, f
+        from factory_bot import factory as bot_factory
+        import models
+
+
+        @bot_factory(models.Blog)
+        def fancy_blog():
+            f.name = "Mine"
+
+
+        @bot_factory(models.Entry)
+        def mine():
+            f.blog = {declared}
+
+
+        register(as_factory_boy(models.blog))
+        register(as_factory_boy(mine), "entry")
+
+
+        def test_entry(entry, blog):
+            assert entry.blog is not blog
+            assert entry.blog.name == build(mine).blog.name == "Mine"
+    """).assert_outcomes(passed=1)
+
+
+def test_an_association_to_the_factory_s_own_model_is_not_wired(wired):
+    wired("""
+        from dataclasses import dataclass
+
+        from pytest_factoryboy import register
+
+        from factory_bot import as_factory_boy, association, f
+        from factory_bot import factory as bot_factory
+        import models
+
+
+        @dataclass
+        class Category(models.Model):
+            name: str = ""
+            parent: "Category | None" = None
+
+
+        @bot_factory(Category)
+        def category():
+            f.name = "root"
+            f.parent = None
+
+
+        @bot_factory(Category)
+        def child():
+            f.name = "child"
+            f.parent = association(category)
+
+
+        register(as_factory_boy(child))  # the category fixture: child, by its model
+
+
+        def test_category(category):
+            assert category.parent.name == "root"
+    """).assert_outcomes(passed=1)
+
+
+def test_a_string_association_to_a_factory_not_defined_yet_is_not_wired(wired):
+    wired("""
+        from pytest_factoryboy import register
+
+        from factory_bot import as_factory_boy, association, f
+        from factory_bot import factory as bot_factory
+        import models
+
+
+        @bot_factory(models.Entry)
+        def early():
+            f.blog = association("late_blog")
+
+
+        register(as_factory_boy(early), "entry")
+
+
+        @bot_factory(models.Blog)
+        def late_blog():
+            f.name = "Late"
+
+
+        def test_entry(entry):
+            assert entry.blog.name == "Late"
+    """).assert_outcomes(passed=1)

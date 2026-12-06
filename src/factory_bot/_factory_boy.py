@@ -1,5 +1,6 @@
 """The factory_boy class as_factory_boy() returns. Importing this module imports factory_boy."""
 
+import re
 import weakref
 from contextvars import ContextVar
 
@@ -88,7 +89,7 @@ _UNSET = object()
 
 
 class _Deep(BaseDeclaration):
-    """A trait's association: declared so factory_boy hands it its deep keys, and not wired."""
+    """An association declared so factory_boy hands it its deep keys, and not wired."""
 
     def evaluate(self, instance, step, extra):
         return _Context(extra)
@@ -102,19 +103,13 @@ class _Wired(SubFactory):
     keys on, as factory_boy writes them; factory_bot makes the object.
     """
 
-    def __init__(self, association):
+    def __init__(self, model):
         super().__init__(Factory)
-        self.association = association
+        self.model = model
 
     def get_factory(self):
-        target = self.association.factory
-        model = (
-            _lookup(target).resolved_model()
-            if isinstance(target, str)
-            else target._meta.model
-        )
-        meta = type("Meta", (), {"model": model})
-        return type(f"{model.__name__}StandIn", (Factory,), {"Meta": meta})
+        meta = type("Meta", (), {"model": self.model})
+        return type(f"{self.model.__name__}StandIn", (Factory,), {"Meta": meta})
 
     def evaluate(self, instance, step, extra):
         return _Context(extra)
@@ -185,7 +180,8 @@ def _declarations(definition, attributes):
     declarations = {}
     for name, value in attributes.items():
         if isinstance(own.get(name), _Association):
-            declarations[name] = _Wired(own[name])
+            model = _wired_model(definition, own[name])
+            declarations[name] = _Deep() if model is None else _Wired(model)
         elif isinstance(value, _Association):
             declarations[name] = _Deep()
         elif (
@@ -195,6 +191,35 @@ def _declarations(definition, attributes):
         ):
             declarations[name] = _Default(definition.name, name)
     return declarations
+
+
+def _wired_model(definition, association):
+    """The model whose fixture builds what this association would, or None to leave it unwired.
+
+    That fixture builds its model's factory plain, so only a bare association to the factory
+    named after that fixture qualifies, and never one on this factory's own model, whose
+    fixture is this factory's. A string naming a factory not defined yet can't be checked.
+    """
+    if association.traits or association.overrides:
+        return None
+    target = association.factory
+    if isinstance(target, str):
+        if target not in _registry:
+            return None
+        model = _registry[target].resolved_model()
+        if target != _fixture_name(model):
+            return None
+    else:
+        model = target._meta.model
+    if _fixture_name(model) == _fixture_name(definition.resolved_model()):
+        return None
+    return model
+
+
+def _fixture_name(model):
+    """The model fixture name register() derives: inflection.underscore(model.__name__)."""
+    words = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1_\2", model.__name__)
+    return re.sub(r"([a-z\d])([A-Z])", r"\1_\2", words).replace("-", "_").lower()
 
 
 def _attributes(definition):
