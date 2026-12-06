@@ -540,7 +540,7 @@ The two libraries seed separately: the factory_bot plugin doesn't reseed factory
 | A child reading its parent, `SelfAttribute("..x")` | The parent passes the value in a lambda. That association no longer skips on `author_id=`. |
 | `reset_sequence(100)`, per factory | `reset_sequences()` restarts them all; write the offset in: `sequence(lambda n: n + 99)`. |
 | A subclass turning a trait on by default | The child factory sets the trait's attributes itself. |
-| `Transformer`, `django.Password` applied to overrides | A transient plus a lambda: pass `raw_password=`, not `password=`. |
+| `Transformer` applied to overrides | A transient plus a lambda: pass `raw=`, and the lambda computes the attribute from it. For `django.Password`, see [Django passwords](guide.md#django-passwords). |
 | A create-only constructor, like `_create` calling `create_user` | The model function runs on `build` too; finish in `persist_with(fn)` or `after_create`. |
 | Per-factory sessions | One `persist_with(fn)`, which can pick the session per object. |
 | `stub()` | `attributes_for`, or a child factory with `SimpleNamespace` as its model. |
