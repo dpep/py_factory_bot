@@ -146,7 +146,7 @@ assert len(rows) == 2
 persist_with(None)  # back to obj.save()
 ```
 
-`persist_with(session)` adds each object to a SQLAlchemy session and flushes, never commits. Under pytest, a `persist_with` lasts until the test or fixture that set it ends. Details: [Saving](guide.md#saving), [SQLAlchemy fixtures](guide.md#sqlalchemy-fixtures).
+`persist_with(session)` adds each object to a SQLAlchemy session and flushes, never commits. Under pytest, a `persist_with` lasts until the test or fixture that set it ends; one made at import applies to every test. Details: [Saving](guide.md#saving), [SQLAlchemy fixtures](guide.md#sqlalchemy-fixtures).
 
 
 ## Fake data and seeding

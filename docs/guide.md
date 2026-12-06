@@ -268,7 +268,7 @@ Every strategy takes `(factory, *traits, **overrides)`. `build_list(factory, n, 
 - `persist_with(session)` adds each object to a SQLAlchemy `Session` or `scoped_session` and flushes, never commits. A callable object whose class doesn't define `add` and `flush`, such as a `Mock()`, is called as a function instead.
 - `persist_with(None)` goes back to `obj.save()`.
 
-The most recent call wins. Under pytest, a `persist_with` lasts until the test or fixture that set it ends. A class or an `async def` is an error, since calling it would save nothing. When a save fails, the error names the `persist_with` call that set it.
+The most recent call wins. Under pytest, a `persist_with` lasts until the test or fixture that set it ends; one made at import, such as at the top of `conftest.py`, applies to every test. A class or an `async def` is an error, since calling it would save nothing. When a save fails, the error names the `persist_with` call that set it.
 
 ```python
 from factory_bot import persist_with

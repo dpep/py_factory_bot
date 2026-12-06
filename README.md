@@ -113,7 +113,12 @@ For anything else, `persist_with(fn)` saves with your function. See [Saving](htt
 
 ## Reproducible data
 
-The pytest plugin is on once factory_bot is installed. It reseeds `fake` for every test and fixture, so a test that fails in the suite fails with the same data alone, in another order, or under pytest-xdist. The seed is in the header (`factory_bot: seed=0, reset_sequences=off`), and follows [pytest-randomly](https://github.com/pytest-dev/pytest-randomly)'s `--randomly-seed`. Sequences keep counting across tests. Details: [Test isolation](https://github.com/dpep/py_factory_bot/blob/main/docs/guide.md#test-isolation).
+The pytest plugin is on once factory_bot is installed. It reseeds `fake` for every test and fixture, so a test that fails in the suite fails with the same data alone, in another order, or under pytest-xdist. The seed is in the header (`factory_bot: seed=0, reset_sequences=off`), and follows [pytest-randomly](https://github.com/pytest-dev/pytest-randomly)'s `--randomly-seed`. Sequences keep counting across tests, so don't assert on a sequence value. Details: [Test isolation](https://github.com/dpep/py_factory_bot/blob/main/docs/guide.md#test-isolation).
+
+
+## Logging
+
+To see what a test built, run `pytest --log-level=DEBUG`: factory_bot logs one line per object. Details: [Logging](https://github.com/dpep/py_factory_bot/blob/main/docs/guide.md#logging).
 
 
 ## Learn more

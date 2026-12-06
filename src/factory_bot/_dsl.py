@@ -145,6 +145,10 @@ def trait(body: Body) -> Body:
 class _ReadError(FactoryError, AttributeError):
     """An AttributeError too, so hasattr(f, ...), inspect.unwrap and doctest see a missing attribute."""
 
+    # Tracebacks name the public class to catch.
+    __module__ = "factory_bot"
+    __qualname__ = "FactoryError"
+
 
 class _F:
     """`f`: assigning `f.name = value` declares an attribute on the body executing right now."""
