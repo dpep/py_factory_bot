@@ -11,12 +11,14 @@ from support.sa_models import Author, Base, Book
 
 from factory_bot import (
     FactoryError,
+    after_create,
     association,
     create,
     create_list,
     f,
     factory,
     persist_with,
+    save,
 )
 
 
@@ -85,6 +87,26 @@ def test_an_id_override_makes_no_spare_author(session):
     assert book.author_id == ann.id
     session.expire(book)
     assert book.author is ann
+
+
+def test_save_adds_and_flushes_a_plain_object_from_after_create(session):
+    @factory(parent="author")
+    def novelist():
+        @after_create
+        def debut(obj):
+            save(Book(title="Debut", author_id=obj.id))
+
+    ann = create(novelist)
+    assert session.scalars(
+        select(Book.title).where(Book.author_id == ann.id)
+    ).all() == ["Debut"]
+
+
+def test_a_persist_with_wrapping_the_session_saves_through_it(session):
+    persist_with(lambda obj: (setattr(obj, "name", obj.name.upper()), save(obj)))
+    ann = create("author")
+    assert ann.id is not None
+    assert session.get(Author, ann.id).name == "ANN"
 
 
 def test_the_fk_constraint_is_really_enforced(session):

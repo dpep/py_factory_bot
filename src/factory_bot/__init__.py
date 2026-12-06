@@ -1,6 +1,7 @@
 from ._core import (
     Factory,
     FactoryError,
+    LintError,
     as_factory_boy,
     association,
     attributes_for,
@@ -12,6 +13,7 @@ from ._core import (
     lint,
     persist_with,
     reset_sequences,
+    save,
     sequence,
     transient,
 )
@@ -24,6 +26,7 @@ __version__ = "0.1.0"
 __all__ = [
     "Factory",
     "FactoryError",
+    "LintError",
     "after_build",
     "after_create",
     "as_factory_boy",
@@ -40,6 +43,7 @@ __all__ = [
     "lint",
     "persist_with",
     "reset_sequences",
+    "save",
     "sequence",
     "trait",
     "transient",

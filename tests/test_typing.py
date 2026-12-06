@@ -10,6 +10,7 @@ from faker import Faker
 
 from factory_bot import (
     Factory,
+    LintError,
     after_build,
     after_create,
     association,
@@ -23,6 +24,7 @@ from factory_bot import (
     fake,
     lint,
     persist_with,
+    save,
     sequence,
     trait,
     transient,
@@ -99,11 +101,18 @@ def test_the_public_api_has_honest_types():
     assert_type(attributes_for("book"), dict[str, Any])
     assert_type(association(book), Any)
     assert_type(association("book"), Any)
-    assert_type(lint(), None)
-    assert_type(lint(book, "shelf"), None)
-    assert_type(lint(book, strategy="create"), None)
+    assert_type(lint(), list[str])
+    assert_type(lint(book, "shelf"), list[str])
+    assert_type(lint(book, strategy="create"), list[str])
+    try:
+        lint()
+    except LintError as e:
+        assert_type(e.failures, list[LintError.Failure])
+        assert_type(e.failures[0].traits, tuple[str, ...])
+        assert_type(e.failures[0].location, str | None)
 
     assert_type(persist_with(None), None)
+    assert_type(save(Book()), None)
     assert_type(persist_with(_Session()), _Session)
     assert_type(fake, Faker)
     assert_type(fake.seed(1), None)

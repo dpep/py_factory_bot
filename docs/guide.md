@@ -280,6 +280,36 @@ assert saved == [{"name": "launch"}]
 persist_with(None)
 ```
 
+`save(obj)` saves an object the way `create` would, so a callback can save a related object it made without a factory, under any `persist_with`:
+
+```python
+from factory_bot import after_create, save
+
+
+@factory(parent=event)
+def launch():
+    @after_create
+    def announce(obj):
+        save({"announced": obj["name"]})
+
+
+persist_with(saved.append)
+create(launch)
+assert saved[-1] == {"announced": "launch"}
+persist_with(None)
+```
+
+Inside a `persist_with` function, `save(obj)` saves with the `persist_with` of the next test or fixture out, else `obj.save()`. So a test or fixture can wrap the saving it inherits, like `super()`:
+
+<!-- skip-doctest -->
+```python
+@pytest.fixture
+def stamped(session):  # session's fixture calls persist_with(session)
+    persist_with(lambda obj: (stamp(obj), save(obj)))
+```
+
+Within one test or fixture, a later `persist_with` replaces the earlier one, so write a wrapper there as one function.
+
 
 ## Faker
 
@@ -582,14 +612,16 @@ With `MappedAsDataclass` models, a field declared `init=False` isn't a construct
 
 ### Checking every factory
 
-`lint()` builds every factory once, then once with each of its traits, and raises one error listing every call that failed:
+`lint()` builds every factory once, then once with each of its traits, and returns the calls it made: `["build('user')", "build('user', 'admin')", ...]`. If any fail, it raises one `LintError` listing them:
 
 ```
-FactoryError: lint: 3 of 5 builds failed:
+LintError: lint: 3 of 5 builds failed:
   build('guest', 'vip'): ZeroDivisionError: division by zero
   build('ghost'): FactoryError: Factory 'ghost': 'name' depends on 'nmae', which is not defined. Did you mean 'name'? (factories.py:20)
   build('ghost', 'vip'): FactoryError: Factory 'ghost': 'name' depends on 'nmae', which is not defined. Did you mean 'name'? (factories.py:20)
 ```
+
+A script can act on its `failures` instead of the text. Each has the `call`, its `factory` and `traits`, the `error`, and the `location`: the `file:line` of the attribute or callback that failed, or `None` when the model rejected the call.
 
 Its builds are real: they use up sequence numbers, and `strategy="create"` saves rows. Run it in a test, inside your rollback:
 
@@ -628,6 +660,7 @@ Every `FactoryError` names the factory it happened in, and most say how to fix i
 | `build_list`, `create_list` `(factory, n, *traits, **overrides)` | A list of `n`. |
 | `as_factory_boy(factory)` | A factory_boy class that builds and creates through `factory`, for a factory_boy `SubFactory` or pytest-factoryboy's `register()` while you migrate. |
 | `persist_with(fn \| session \| None)` | How `create` saves. |
-| `lint(*factories, strategy="build")` | Build every factory and trait; report every failure. |
+| `save(obj)` | Save `obj` the way `create` would; inside a `persist_with` function, with the next test's or fixture's. |
+| `lint(*factories, strategy="build")` | Build every factory and trait, and return the calls made; raise a `LintError` whose `failures` lists every failing one. |
 | `fake`, `fake.seed(value)` | The shared `Faker`, and its seed. |
 | `reset_sequences()`, `clear_factories()` | Restart every sequence; forget every factory. |

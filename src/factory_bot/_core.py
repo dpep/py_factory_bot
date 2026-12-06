@@ -48,6 +48,24 @@ class FactoryError(Exception):
         return f"Factory {self.factory!r}: {message}" if self.factory else message
 
 
+class LintError(FactoryError):
+    """What lint() raises: its message lists every failing call, and `failures` holds them as data."""
+
+    @dataclass(frozen=True)
+    class Failure:
+        """One failing call. `location` is the file:line of the attribute or callback that failed."""
+
+        call: str
+        factory: str
+        traits: tuple[str, ...]
+        error: Exception
+        location: str | None
+
+    def __init__(self, message: str, failures: "list[LintError.Failure]"):
+        super().__init__(message)
+        self.failures = failures
+
+
 T = TypeVar("T")
 T_co = TypeVar("T_co", covariant=True)
 
@@ -134,11 +152,12 @@ def create_list(factory: Any, count: int, /, *traits: str, **overrides: Any) -> 
 def lint(
     *factories: str | Factory[Any],
     strategy: Literal["build", "create"] = "build",
-) -> None:
-    """Build every factory (or those given) once, then once with each trait; raise one error listing every failure.
+) -> list[str]:
+    """Build every factory (or those given) once, then once with each trait; return the calls made.
 
-    Its builds are real ones: they use up sequence numbers and fake.unique values, and
-    strategy="create" saves rows, so run it inside a test, whose transaction cleans up.
+    On any failure, raise one LintError listing every failing call. Its builds are real ones:
+    they use up sequence numbers and fake.unique values, and strategy="create" saves rows, so
+    run it inside a test, whose transaction cleans up.
     """
     if strategy not in ("build", "create"):
         raise FactoryError(
@@ -147,24 +166,27 @@ def lint(
     definitions = [_lookup(_name_of(fac)) for fac in factories] or list(
         _registry.values()
     )
-    calls = [
-        (d.name, case)
+    calls = {
+        f"{strategy}({', '.join(map(repr, (d.name, *case)))})": (d.name, case)
         for d in definitions
         for case in [(), *((t,) for t in d.visible_traits())]
-    ]
+    }
     failures = []
-    for name, case in calls:
+    for call, (name, case) in calls.items():
         try:
             _run(strategy, name, case, {})
         except Exception as e:  # noqa: BLE001  # reporting every failure is the point
-            call = f"{strategy}({', '.join(map(repr, (name, *case)))})"
             e.add_note(f"factory_bot.lint: {call}")
-            failures.append((call, e))
+            location = getattr(e, _LOCATION, None)
+            failures.append(LintError.Failure(call, name, case, e, location))
     if failures:
-        lines = "".join(f"\n  {call}: {type(e).__name__}: {e}" for call, e in failures)
-        raise FactoryError(
-            f"lint: {len(failures)} of {len(calls)} builds failed:{lines}"
-        ) from ExceptionGroup("lint failures", [e for _, e in failures])
+        lines = "".join(
+            f"\n  {x.call}: {type(x.error).__name__}: {x.error}" for x in failures
+        )
+        raise LintError(
+            f"lint: {len(failures)} of {len(calls)} builds failed:{lines}", failures
+        ) from ExceptionGroup("lint failures", [x.error for x in failures])
+    return list(calls)
 
 
 # Markers are typed `object`: opaque, good only for handing back to factory_bot.
@@ -447,9 +469,9 @@ class _Evaluator:
                 raise FactoryError(_never_evaluated(name, marker, value))
             self.values[name] = value
         except Exception as e:
-            self.note(
-                e, f", attribute {name!r}{_where(_source(self.plan.definitions[name]))}"
-            )
+            source = _source(self.plan.definitions[name])
+            _locate(e, source)
+            self.note(e, f", attribute {name!r}{_where(source)}")
             raise
         finally:
             self.resolving.pop()
@@ -653,6 +675,7 @@ def _run_callbacks(evaluator, callbacks, obj):
         try:
             evaluator.call(name, callback, obj)
         except Exception as e:
+            _locate(e, callback)
             evaluator.note(e, f", callback {name!r}{_where(callback)}")
             raise
 
@@ -729,17 +752,23 @@ _ASYNC_FIX = (
 
 
 # Each persist_with call belongs to its owner, the test or fixture the pytest plugin says is
-# running, else the permanent base owner. The most recent call of a live owner decides; an
-# owner's later call replaces its earlier one, which could only matter once both were gone.
+# running, else the permanent base owner. The most recent call of a live owner decides, and
+# save() inside it falls through to the owners before it. An owner's later call replaces its
+# earlier one, so a setUp loop with no plugin holds one hook, not every one it ever set.
 _BASE = object()
 _owners: list[object] = []  # innermost last
-_hooks: dict[object, Callable[[Any], object] | None] = {}  # by owner, most recent last
+_Saver = Callable[[Any], object] | None
+_hooks: dict[object, _Saver] = {}  # by owner, most recent last
 
 
 def _set_persist_hook(fn):
     owner = _owners[-1] if _owners else _BASE
     _hooks.pop(owner, None)
     _hooks[owner] = fn
+
+
+def _savers():
+    return tuple(_hooks.values())
 
 
 def _enter_owner(owner):
@@ -765,18 +794,58 @@ def _add_and_flush(session, obj):
     session.flush()
 
 
-def _persist(evaluator, obj):
-    hook = next(reversed(_hooks.values()), None)
-    if hook is not None:
-        hook(obj)
-        return
-    if not hasattr(obj, "save"):
-        raise evaluator.error(
-            f"can't create a {type(obj).__name__}: it has no save()."
-            " Give it a save() method, or call persist_with() with a function or a SQLAlchemy session"
-            " (in a test with a database, the fixture that calls it didn't run)."
+# The savers below the persist_with function running now, or None outside one: all of them.
+_below: ContextVar[tuple[_Saver, ...] | None] = ContextVar(
+    "factory_bot_below", default=None
+)
+
+
+def save(obj: object, /) -> None:
+    """Save obj the way create() would. Inside a persist_with function, save it with the
+    persist_with of the next test or fixture out, else obj.save()."""
+    below = _below.get()
+    if below is not None and _at_bottom(below) and not hasattr(obj, "save"):
+        raise FactoryError(
+            f"can't save a {type(obj).__name__}: it has no save(). Inside a persist_with function,"
+            " save() hands obj to the persist_with of the next test or fixture out, and there is none."
+            " A later persist_with in the same test or fixture replaces the earlier one,"
+            " so save it in this function directly, e.g. session.add(obj)."
         )
-    obj.save()
+    _save(obj, _savers() if below is None else below)
+
+
+def _save(obj, savers):
+    if _at_bottom(savers):
+        if not hasattr(obj, "save"):
+            raise FactoryError(_no_save("save", obj) + ".")
+        obj.save()
+        return
+    token = _below.set(savers[:-1])
+    try:
+        savers[-1](obj)
+    finally:
+        _below.reset(token)
+
+
+def _at_bottom(savers):
+    return not savers or savers[-1] is None  # persist_with(None) ends the chain too
+
+
+def _persist(evaluator, obj):
+    savers = _savers()
+    if _at_bottom(savers) and not hasattr(obj, "save"):
+        raise evaluator.error(
+            _no_save("create", obj)
+            + " (in a test with a database, the fixture that calls it didn't run)."
+        )
+    _save(obj, savers)
+
+
+def _no_save(verb, obj):
+    return (
+        f"can't {verb} a {type(obj).__name__}: it has no save()."
+        " Give it a save() method, or call persist_with() with a function or a SQLAlchemy session"
+    )
 
 
 # By subclass, not duck type: a MutableMapping like os.environ must not be cloned.
@@ -1000,8 +1069,23 @@ def _suggest(name, options):
 
 
 def _where(fn, full=False):
+    location = _location(fn, full)
+    return f" ({location})" if location else ""
+
+
+def _location(fn, full=True):
     code = getattr(fn, "__code__", None)
     if not isinstance(code, types.CodeType):  # a Mock(spec=func) has a fake one
-        return ""
+        return None
     path = code.co_filename if full else os.path.basename(code.co_filename)
-    return f" ({path}:{code.co_firstlineno})"
+    return f"{path}:{code.co_firstlineno}"
+
+
+# Exceptions can't be weakly referenced, so the failing function's line rides on the exception.
+_LOCATION = "_factory_bot_location"
+
+
+def _locate(e, fn):
+    """Remember where e happened, for lint: the innermost attribute or callback that failed."""
+    if not hasattr(e, _LOCATION) and (location := _location(fn)):
+        setattr(e, _LOCATION, location)
