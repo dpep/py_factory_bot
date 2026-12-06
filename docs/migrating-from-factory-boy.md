@@ -22,7 +22,7 @@ Its samples build on each other, as the [guide](https://github.com/dpep/py_facto
 - **`author_id=7` skips the association.** The model gets `author_id=7`, and no author is made.
 - **The same fake data alone or in the suite.** The pytest plugin reseeds `fake` for every test and fixture, prints the seed in the header (`factory_bot: seed=0, reset_sequences=off`), and follows [pytest-randomly](https://github.com/pytest-dev/pytest-randomly)'s seed, so `--randomly-seed=N` replays a run's data.
 - **SQLAlchemy ids right away.** `persist_with(session)` adds and flushes each object, so ids and foreign keys are set, and never commits. Set in a fixture, it lasts until that fixture ends.
-- **`lint()`** builds every factory once, then once with each trait, and lists every failure.
+- **`lint()`** builds every factory once, then once with each trait, and returns the calls it checked. A failure raises `LintError`, which lists every failing call, and its `failures` hold them as data (call, factory, traits, error, file:line) for a script to act on.
 - **Errors that point at the fix.** They name the factory, the attribute and its line, and suggest the name you meant.
 
 Most of that in one sample:
@@ -110,7 +110,7 @@ FactoryError: Factory 'user': 'email' depends on 'usrname', which is not defined
 | `sqlalchemy_session_persistence = "flush"` | `persist_with(session)` |
 | `sqlalchemy_session_persistence = "commit"` | `persist_with(lambda o: (session.add(o), session.commit()))` |
 | `sqlalchemy_session_factory` | `persist_with(fn)`, where `fn` looks up the session and saves |
-| `_create` override | `persist_with(fn)`, shared by every factory |
+| `_create` override | `persist_with(fn)`, shared by every factory. Inside `fn`, `save(obj)` is `super()._create`: it saves the way the enclosing fixture's `persist_with` does, else `obj.save()` |
 | `_build` override, custom constructor | the model is any callable: `@factory(make_user)` |
 | `_adjust_kwargs` | a lambda per attribute |
 | subclass | `@factory(parent=user)`, or `@factory(Admin, parent=user)` |
@@ -250,7 +250,7 @@ Most of a migration is call sites. These change meaning, not just spelling:
 | `user0`, `user1`, ... | `user1`, `user2`, ... | Sequences count from 1, and an override doesn't use up a number. |
 | `UserFactory(first_name=factory.Faker("first_name"))` | `create(user, first_name=fake.first_name)` | A Faker method passed at build time is called, as in a body; any other function is stored. The same holds for an `association()` called in a lambda. |
 | `factory.build(dict, FACTORY_CLASS=BookFactory)` | `attributes_for(book)` | Associations are left out unless you pass one. |
-| `DjangoModelFactory` saves again after `post_generation` | `create` saves once, before `after_create` | Call `save()` in the callback if it changes saved fields. |
+| `DjangoModelFactory` saves again after `post_generation` | `create` saves once, before `after_create` | Call `save(obj)` in the callback if it changes saved fields: it saves the way `create` does, under any `persist_with`. |
 | `SQLAlchemyModelFactory` only adds by default | `persist_with(session)` flushes | Ids, and constraint errors, appear at `create()`. Match the old persistence ([Concept map](#concept-map)): flushing where it only added, or where it committed, breaks tests that look unrelated (NOT NULL keys, naive datetimes after a reload). |
 
 ```python
@@ -298,7 +298,7 @@ create(novelist, book_count=2)
 assert [type(o).__name__ for o in saved] == ["Author", "Book", "Book"]
 ```
 
-`after_create` doesn't run on `build`. When the parent holds the list instead, call `association()` in a lambda, as `shelf` does in [What you get](#what-you-get).
+A related row with no factory of its own is `save(Profile(user=novelist))` in the same callback: it saves the way `create` does. `after_create` doesn't run on `build`. When the parent holds the list instead, call `association()` in a lambda, as `shelf` does in [What you get](#what-you-get).
 
 ### Iterator
 
