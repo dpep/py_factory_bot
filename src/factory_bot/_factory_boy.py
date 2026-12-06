@@ -57,18 +57,31 @@ class _Context:
 class _Default(BaseDeclaration):
     """A plain attribute, declared so pytest-factoryboy makes its `<model>__<name>` fixture.
 
-    It evaluates to _UNSET, which the class drops: factory_bot computes the value.
+    It evaluates to _UNSET, which the class drops: factory_bot computes the value. The
+    fixture's value is this declaration itself, so a test that uses it gets an error saying so.
     """
 
     def __init__(self, factory, name):
         super().__init__()
-        self.shown = f"{factory}.{name}"
+        self.hint = (
+            f"{factory}__{name}: as_factory_boy() computes this in factory_bot;"
+            f" read {factory}.{name}, or parametrize {factory}__{name} to set it"
+        )
 
     def evaluate(self, instance, step, extra):
         return _UNSET
 
     def __repr__(self):
-        return f"<factory_bot computes {self.shown}>"
+        return f"<{self.hint}>"
+
+    def __bool__(self):
+        raise FactoryError(self.hint)
+
+    # Comparisons stay: pytest-factoryboy compares fixture values while generating fixtures.
+    def __getattr__(self, name):
+        if name.startswith("__"):  # copy and pickle probe for optional hooks
+            raise AttributeError(name)
+        raise FactoryError(self.hint)
 
 
 _UNSET = object()

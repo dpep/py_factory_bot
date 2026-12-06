@@ -494,3 +494,33 @@ def test_a_trait_s_association_is_not_wired(wired):
         def test_entry(entry):
             assert entry.blog is None
     """).assert_outcomes(passed=1)
+
+
+def test_reading_a_value_fixture_directly_says_where_the_value_is(wired):
+    wired("""
+        import copy
+
+        import pytest
+        from pytest_factoryboy import register
+
+        from factory_bot import FactoryError, as_factory_boy
+        import models
+
+        register(as_factory_boy(models.blog))
+        register(as_factory_boy(models.entry))
+
+        HINT = "read entry.title, or parametrize entry__title to set it"
+
+
+        def test_read(entry__title):
+            assert HINT in repr(entry__title) and HINT in str(entry__title)
+            assert copy.deepcopy(entry__title) is not entry__title
+            for use in (lambda: bool(entry__title), lambda: entry__title.upper):
+                with pytest.raises(FactoryError, match=HINT):
+                    use()
+
+
+        @pytest.mark.parametrize("entry__title", ["Pinned"])
+        def test_parametrized(entry__title, entry):
+            assert entry__title == entry.title == "Pinned"
+    """).assert_outcomes(passed=2)
