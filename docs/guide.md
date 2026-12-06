@@ -41,7 +41,7 @@ assert build("user", name="Bea") == {"name": "Bea", "username": "user2"}
 
 The model is anything that takes keyword arguments: a class, a dataclass, `dict`, a Django or SQLAlchemy model, a plain function. `@factory` returns the factory; its name works anywhere the factory does, and names are global.
 
-When several places set the same attribute, the most specific wins: overrides passed to `build`, then traits (the last listed wins), then a child factory, then its parent. An override may also name an attribute the factory never declared; it goes straight to the model.
+When several places set the same attribute, the most specific wins: overrides passed to `build`, then traits (the last listed wins), then a child factory, then its parent. On a `dict` model, an override must name an attribute the factory, its parents or its traits declare, since nothing else would catch a typo; to add another key, add it to the result: `{**build(user), "extra": 1}`. Other models get every override, and reject what they don't take.
 
 
 ## The value rule

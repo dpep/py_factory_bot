@@ -70,8 +70,11 @@ def test_a_plain_function_is_a_model_too():
     assert build("point") == {"x": 1}
 
 
-def test_overrides_win_and_may_add_attributes():
-    @factory(dict)
+def test_overrides_win_and_reach_a_model_other_than_dict_undeclared():
+    def point_model(**attributes):
+        return attributes
+
+    @factory(point_model)
     def point():
         f.x = 1
 

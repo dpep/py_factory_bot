@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### What you must do
+
+- Declare the key in the factory, or add it to the result: `{**build(payload), "extra": 1}`. Applies if you pass an override the factory doesn't declare to a factory whose model is `dict`, or a subclass such as a `TypedDict`: it went into the dict silently, typos included, and is now an error suggesting the attribute you probably meant.
+
 ### Added
 
 - `fake["ja_JP"]`, or any other locale Faker knows, is a Faker for that locale. It draws from `fake`'s seeded stream and shares `fake.unique`'s values, so `seed()` and the pytest plugin make its data reproducible per test and per fixture, and a call in a body is the same error, naming `fake["ja_JP"].name`. It's kept, so a provider added to it stays.

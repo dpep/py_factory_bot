@@ -165,6 +165,7 @@ def test_an_association_cycle_names_the_chain():
 def test_an_association_cycle_is_found_though_its_overrides_are_copied_per_build():
     @factory(dict)
     def node():
+        f.tags = ()
         f.parent = association("node", tags=[])
 
     message = r"^Factory 'node': circular association: node\.parent -> node\.parent\n"
@@ -231,7 +232,10 @@ def test_passing_both_passes_both(books):
 
 
 def test_an_id_override_of_a_plain_attribute_changes_nothing():
-    @factory(dict)
+    def book_model(**attributes):
+        return attributes
+
+    @factory(book_model)
     def book():
         f.author = "Ann"
 

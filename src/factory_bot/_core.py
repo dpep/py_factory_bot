@@ -204,6 +204,14 @@ class _Definition:
         """Every trait this factory can apply, its own winning over a parent's of the same name."""
         return {name: t for d in self.lineage() for name, t in d.traits.items()}
 
+    def keys(self):
+        """The keys an override may name: every attribute of the lineage and its traits, and each association's `<name>_id`."""
+        layers = [*self.lineage(), *self.visible_traits().values()]
+        attributes = [item for d in layers for item in d.attributes.items()]
+        return {n for n, _ in attributes} | {
+            f"{n}_id" for n, v in attributes if isinstance(_unwrap(v), _Association)
+        }
+
     def _find_traits(self, names):
         traits = self.visible_traits()
         for name in names:
@@ -483,8 +491,11 @@ def _run(strategy, factory, traits, overrides, via=None, declarations=None):
             f"{strategy}({name!r}) ran while a factory was being defined, so it would run once, at import."
             f" Use association({name!r}), which builds or creates to match the parent, or make it lazy: lambda: {strategy}({name!r})"
         )
-    # Outside the frame below: an unknown factory or trait is the caller's mistake.
-    plan = _lookup(name).resolve(traits, overrides, declarations)
+    # Outside the frame below: an unknown factory, trait or key is the caller's mistake.
+    definition = _lookup(name)
+    plan = definition.resolve(traits, overrides, declarations)
+    if isinstance(plan.model, type) and issubclass(plan.model, dict):
+        _reject_undeclared(strategy, definition, {**(declarations or {}), **overrides})
     evaluator = _Evaluator(strategy, plan, via)
     token = _building.set((*_building.get(), evaluator))
     try:
@@ -494,6 +505,18 @@ def _run(strategy, factory, traits, overrides, via=None, declarations=None):
         raise
     finally:
         _building.reset(token)
+
+
+def _reject_undeclared(strategy, definition, passed):
+    # A dict model takes any key, so nothing downstream would catch a typo.
+    keys = definition.keys()
+    for name in passed:
+        if name not in keys:
+            raise FactoryError(
+                f"{name!r} is not an attribute of this factory.{_suggest(name, keys)}"
+                f' To add a key it doesn\'t declare: {{**{strategy}({definition.name}), "{name}": ...}}',
+                factory=definition.name,
+            )
 
 
 def _construct(strategy, plan, evaluator):
