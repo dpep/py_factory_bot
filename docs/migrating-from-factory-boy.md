@@ -135,7 +135,7 @@ FactoryError: Factory 'user': 'email' depends on 'usrname', which is not defined
 | `build_batch`, `create_batch` | `build_list`, `create_list` |
 | `generate(strategy)` | call `build` or `create` |
 | `reset_sequence()` | `reset_sequences()`, which restarts them all |
-| `factory.random.reseed_random(n)` | `seed(n)`; under pytest, the plugin seeds for you |
+| `factory.random.reseed_random(n)` | `fake.seed(n)`; under pytest, the plugin seeds for you |
 | `django_get_or_create`, `mute_signals`, pytest-factoryboy | [Recipes](#recipes) |
 
 

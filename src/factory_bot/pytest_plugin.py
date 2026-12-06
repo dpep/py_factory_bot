@@ -4,7 +4,7 @@ it; optionally reset sequences. Disable with -p no:factory_bot."""
 
 import pytest
 
-from factory_bot import _core, _fake, reset_sequences, seed
+from factory_bot import _core, _fake, fake, reset_sequences
 
 DEFAULT_SEED = 0
 
@@ -22,7 +22,7 @@ def pytest_addoption(parser):
 @pytest.hookimpl(trylast=True)
 def pytest_configure(config):
     # Fake values made while collecting, e.g. in parametrize, are part of test ids.
-    seed(f"{_seed(config)}:collection")
+    fake.seed(f"{_seed(config)}:collection")
 
 
 def pytest_report_header(config):
@@ -34,7 +34,7 @@ def pytest_report_header(config):
 # tryfirst: before fixtures run, so its function fixtures share the test's fresh fake.unique.
 @pytest.hookimpl(tryfirst=True)
 def pytest_runtest_setup(item):
-    seed(f"{_seed(item.config)}:{item.nodeid}")
+    fake.seed(f"{_seed(item.config)}:{item.nodeid}")
     if item.config.getini("factory_bot_reset_sequences"):
         reset_sequences()
 

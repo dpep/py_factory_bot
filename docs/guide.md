@@ -286,22 +286,19 @@ persist_with(None)
 `fake` is a shared [Faker](https://faker.readthedocs.io) instance. Assign a method without calling it, and you get a new value every build; for arguments, use a lambda. Calling one in a body is an error, because it would freeze one value for every build.
 
 ```python
-from factory_bot import seed
-
-
 @factory(dict)
 def profile():
     f.name = fake.name
     f.age = lambda: fake.random_int(min=18, max=90)
 
 
-seed(1234)
+fake.seed(1234)
 first = build(profile)
-seed(1234)
+fake.seed(1234)
 assert build(profile) == first
 ```
 
-`seed(value)` makes the data reproducible outside pytest; it also clears `fake.unique`. Under pytest, the plugin seeds for you; a test or fixture that calls `seed()` itself keeps that seed for the rest of the test. Use `factory_bot.seed`, not `Faker.seed()`: that seeds Faker's shared generator, which `fake` doesn't use. `fake` is the only randomness it seeds, so prefer `fake.random_element(...)` to `random.choice(...)`.
+`fake.seed(value)` makes the data reproducible outside pytest; it also clears `fake.unique`. Under pytest, the plugin seeds for you; a test or fixture that calls `fake.seed()` itself keeps that seed for the rest of the test. `Faker.seed()`, on the class, seeds Faker's shared generator, not `fake`. The plugin seeds only `fake`, so prefer `fake.random_element(...)` to `random.choice(...)`.
 
 `fake` speaks `en_US`. For another locale, ask for it by name: `fake["ja_JP"]` is a Faker for that locale that draws from `fake`'s seeded stream and shares `fake.unique`'s values, so seeding `fake` seeds it too. It's made once and kept, so a provider added to it stays.
 
@@ -312,9 +309,9 @@ def customer():
     f.address = fake["ja_JP"].address
 
 
-seed(1234)
+fake.seed(1234)
 first = build(customer)
-seed(1234)
+fake.seed(1234)
 assert build(customer) == first
 ```
 
@@ -631,5 +628,5 @@ Every `FactoryError` names the factory it happened in, and most say how to fix i
 | `build_list`, `create_list` `(factory, n, *traits, **overrides)` | A list of `n`. |
 | `persist_with(fn \| session \| None)` | How `create` saves. |
 | `lint(*factories, strategy="build")` | Build every factory and trait; report every failure. |
-| `fake`, `seed(value)` | The shared `Faker`, and its seed. |
+| `fake`, `fake.seed(value)` | The shared `Faker`, and its seed. |
 | `reset_sequences()`, `clear_factories()` | Restart every sequence; forget every factory. |

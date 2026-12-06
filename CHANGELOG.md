@@ -5,14 +5,15 @@
 ### What you must do
 
 - Declare the key in the factory, or add it to the result: `{**build(payload), "extra": 1}`. Applies if you pass an override the factory doesn't declare to a factory whose model is `dict`, or a subclass such as a `TypedDict`: it went into the dict silently, typos included, and is now an error suggesting the attribute you probably meant.
+- `factory_bot.seed(x)` becomes `fake.seed(x)`. It seeds `fake`, clears `fake.unique`, and seeds every `fake["ja_JP"]` with it, since they share one stream; so does `fake["ja_JP"].seed(x)`. `Faker.seed()`, on the class, still seeds only Faker's shared generator.
 
 ### Added
 
-- `fake["ja_JP"]`, or any other locale Faker knows, is a Faker for that locale. It draws from `fake`'s seeded stream and shares `fake.unique`'s values, so `seed()` and the pytest plugin make its data reproducible per test and per fixture, and a call in a body is the same error, naming `fake["ja_JP"].name`. It's kept, so a provider added to it stays.
+- `fake["ja_JP"]`, or any other locale Faker knows, is a Faker for that locale. It draws from `fake`'s seeded stream and shares `fake.unique`'s values, so `fake.seed()` and the pytest plugin make its data reproducible per test and per fixture, and a call in a body is the same error, naming `fake["ja_JP"].name`. It's kept, so a provider added to it stays.
 
 ### Changed
 
-- `Faker.seed()` never seeds `fake`, even before the first `seed()`. Use `factory_bot.seed(...)`.
+- `Faker.seed()` never seeds `fake`, even before the first `fake.seed()`.
 - A Faker method passed at build time is called, as in a body: `build(author, name=fake.name)` gives a name, and so do `fake["ja_JP"].name`, `fake.unique.name`, a provider you added, or another `Faker()`'s method, in `build()`'s overrides and in those of an `association()` called during a build. Any other function you pass is still stored.
 - A factory_boy-style deep override, `author__name="Bea"` where `author` is an association, is an error suggesting `author=association("author", name=...)`, whatever the model, instead of reaching it. A model's `TypeError` about some other keyword no longer gains that hint.
 
