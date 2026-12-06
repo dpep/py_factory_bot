@@ -342,6 +342,9 @@ def _callee(instructions, call_index, globals_):
     a load followed by attribute reads: dt.datetime.now is ("dt", "datetime", "now").
     """
     call = instructions[call_index]
+    # f(*a, **k) has no argument count to walk back over; from 3.14 no arg at all.
+    if call.opname == "CALL_FUNCTION_EX":
+        return None
     values = call.arg + (
         call.opname == "CALL_KW"
     )  # CALL_KW also pops the keyword names

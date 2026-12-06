@@ -100,6 +100,12 @@ def test_without_source_the_message_shows_the_call_by_name():
 
 
 @pytest.mark.filterwarnings("error")
+@pytest.mark.parametrize("call", ["dict(**{'plan': 'free'})", "max(*[1, 2], key=abs)"])
+def test_a_star_call_defines_quietly(call):
+    assert define(call)
+
+
+@pytest.mark.filterwarnings("error")
 def test_values_that_are_not_frozen_calls_pass_quietly():
     clock = types.SimpleNamespace(now=datetime.now)
 
