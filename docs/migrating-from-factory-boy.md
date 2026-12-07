@@ -385,7 +385,7 @@ assert type(saved[-1]).__name__ == "Bio"
 
 ### Iterator
 
-A sequence cycles through a list. For a random pick, use `fake.random_element`, which the plugin seeds. For rows from the database, `lambda: fake.random_element(list(Country.objects.all()))` reads them fresh on every build.
+Most `Iterator`s spread a field over its valid values. Translate those to `lambda: fake.random_element(xs)`: the plugin seeds `fake` per test, so a test gets the same value alone, in the suite and in parallel. A sequence that cycles, like `Iterator` itself, gives a value that depends on how many builds ran before, so use it only where consecutive builds must differ. For rows from the database, `lambda: fake.random_element(list(Country.objects.all()))` reads them fresh on every build.
 
 ```python
 from factory_bot import build_list
@@ -395,8 +395,9 @@ colors = ["red", "green", "blue"]
 
 @factory(dict)
 def widget():
-    f.color = sequence(lambda n: colors[(n - 1) % len(colors)])
     f.size = lambda: fake.random_element(["S", "M", "L"])
+    # Only where consecutive builds must differ:
+    f.color = sequence(lambda n: colors[(n - 1) % len(colors)])
 
 
 assert [w["color"] for w in build_list(widget, 4)] == ["red", "green", "blue", "red"]
