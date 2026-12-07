@@ -509,3 +509,47 @@ def test_a_parameter_declared_only_in_another_trait_names_that_trait():
         r" apply it, or declare it on the factory\.",
     ):
         build(user, "two")
+
+
+@dataclass
+class Named:
+    name: str = ""
+
+
+@pytest.mark.parametrize("model", [Named, dict])
+def test_a_trait_passed_as_a_keyword_is_an_error_naming_the_positional_form(model):
+    @factory(model)
+    def admin_user():
+        f.name = "Ann"
+
+        @trait
+        def admin():
+            f.name = "root"
+
+    with pytest.raises(FactoryError) as excinfo:
+        build(admin_user, admin=True, name="Bea")
+    assert str(excinfo.value) == (
+        "Factory 'admin_user': 'admin' is a trait, so pass it by name, not as a keyword:"
+        ' build(admin_user, "admin")'
+    )
+
+
+def test_a_trait_named_like_a_model_field_stays_an_override():
+    @factory(User)
+    def admin_user():
+        @trait
+        def admin():
+            f.email = "root@example.com"
+
+    assert build(admin_user, admin=True).admin is True
+
+
+def test_a_trait_passed_as_false_says_to_leave_it_out():
+    @factory(dict)
+    def off_user():
+        @trait
+        def admin():
+            f.name = "root"
+
+    with pytest.raises(FactoryError, match=r"not as a keyword: build\(off_user\)$"):
+        build(off_user, admin=False)

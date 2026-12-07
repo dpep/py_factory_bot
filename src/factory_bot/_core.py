@@ -794,7 +794,9 @@ def _run(strategy, factory, traits, overrides, via=None, declarations=None):
         _refuse_factory_boy_declaration(name, value, target, called=False)
     plan = definition.resolve(traits, overrides, declarations)
     passed = {**(declarations or {}), **overrides}
-    if isinstance(plan.model, type) and issubclass(plan.model, dict):
+    is_dict = isinstance(plan.model, type) and issubclass(plan.model, dict)
+    _reject_trait_keywords(strategy, definition, overrides, is_dict)
+    if is_dict:
         _reject_undeclared(strategy, definition, passed)
     elif strategy == "attributes_for" or definition.takes_any_keyword:
         _reject_near_misses(strategy, definition, passed)
@@ -883,6 +885,28 @@ def _for_factory_boy(strategy, value):
             f"{value!r} only works in a factory_bot factory: factory_boy would store the marker itself."
         )
     return value
+
+
+def _reject_trait_keywords(strategy, definition, overrides, is_dict):
+    # factory_boy's Trait took `admin=True`; here the model would get it, or a dict refuse it.
+    traits = definition.visible_traits()
+    keys = definition.keys()
+    for name, value in overrides.items():
+        if name not in traits or name in keys:
+            continue
+        if not is_dict and (
+            definition.takes_any_keyword or name in _fields(definition.resolved_model())
+        ):
+            continue
+        fix = (
+            f'{strategy}({definition.name}, "{name}")'
+            if value
+            else f"{strategy}({definition.name})"
+        )
+        raise FactoryError(
+            f"{name!r} is a trait, so pass it by name, not as a keyword: {fix}",
+            factory=definition.name,
+        )
 
 
 def _reject_undeclared(strategy, definition, passed):

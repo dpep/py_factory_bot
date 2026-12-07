@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### What you must do
+
+- Pass a trait by name, `create(user, "admin")`, not as a keyword, `create(user, admin=True)`. Applies if a call passes a trait's name as a keyword and neither the factory nor the model has an attribute of that name: the model got the keyword and failed with an error that didn't mention traits, or a `dict` factory said the key wasn't declared. It is now an error showing the call to write.
+
 ### Changed
 
 - A misspelt override that is close to a model field now suggests it on every Python version, e.g. `build(user, emial="x")` says "Did you mean 'email'?".

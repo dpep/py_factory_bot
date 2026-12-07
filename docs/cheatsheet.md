@@ -218,6 +218,7 @@ Each raises at definition or build, with a message that shows the fix. A clock o
 | `f.author = build(author)` in a body | `f.author = association(author)` |
 | `f.email = f.name + "@x.com"` | `f.email = lambda name: name + "@x.com"` |
 | `build(book, author__name="Bea")` | `build(book, author=association(author, name="Bea"))` |
+| `build(user, admin=True)`, where `admin` is a trait | `build(user, "admin")` |
 | `f.tags = [sequence(...)]` (a marker in a container) | its own attribute, `transient()` if the model shouldn't get it, and a lambda that takes it |
 | `lambda name="x": ...` | `lambda name: ...` |
 | `sequence(lambda title: ...)` | `sequence(lambda n, title: ...)` |
