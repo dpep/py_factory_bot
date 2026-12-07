@@ -52,7 +52,7 @@ def test_an_empty_registry_says_to_import_the_factories():
     )
 
 
-def test_an_unknown_name_with_no_near_match_lists_the_factories():
+def test_an_unknown_name_with_no_near_match_says_to_import_it_and_lists_the_factories():
     @factory(dict)
     def user():
         pass
@@ -61,10 +61,12 @@ def test_an_unknown_name_with_no_near_match_lists_the_factories():
     def post():
         pass
 
-    with pytest.raises(
-        FactoryError, match=r"^No factory named 'ledger_row'\. Factories: user, post$"
-    ):
+    with pytest.raises(FactoryError) as excinfo:
         build("ledger_row")
+    assert str(excinfo.value) == (
+        "No factory named 'ledger_row': import the module that defines it,"
+        " e.g. `import factories` in tests/conftest.py. Factories: user, post"
+    )
 
 
 def test_as_factory_boy_names_the_factories_too():
@@ -73,7 +75,8 @@ def test_as_factory_boy_names_the_factories_too():
         pass
 
     with pytest.raises(
-        FactoryError, match=r"^No factory named 'nope'\. Factories: user$"
+        FactoryError,
+        match=r"^No factory named 'nope': import the module .* Factories: user$",
     ):
         as_factory_boy("nope")
 
