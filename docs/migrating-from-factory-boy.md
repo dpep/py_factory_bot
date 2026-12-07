@@ -119,6 +119,7 @@ FactoryError: Factory 'user': 'email' depends on 'usrname', which is not defined
 | `LazyAttributeSequence(lambda o, n: ...)` | `sequence(lambda n, username: ...)` |
 | `LazyAttribute(lambda o: o.username)`, `@lazy_attribute` | `lambda username: ...`, or a `def` assigned to `f` |
 | `LazyFunction(datetime.now)` | `datetime.now` |
+| a function as the value, `formatter = format_name` | `lambda: format_name`: a bare function is called |
 | `SelfAttribute("author.name")` | `lambda author: author.name` |
 | `SelfAttribute("..language")` inside a `SubFactory` | the parent passes it: `f.author = lambda language: association(author, country=language)` |
 | `Faker("name")` | `fake.name` |
@@ -130,7 +131,7 @@ FactoryError: Factory 'user': 'email' depends on 'usrname', which is not defined
 | `django.FileField(data=b"...")` | `lambda: ContentFile(b"...", name="example.dat")`. For `file__data=` call sites, `f.file_data = transient(b"...")` and `f.file = lambda file_data: ContentFile(file_data, name="example.dat")`, then pass `file_data=` |
 | `class Params` values, `Meta.exclude` | `transient(value)` |
 | `Params` with `Trait(...)` | `@trait` |
-| `Meta.rename = {"from_": "from"}` | `setattr(f, "from", ...)` |
+| `Meta.rename = {"from_": "from"}` | `setattr(f, "from", ...)`. If call sites pass `from_=`, keep the name with `f.from_ = transient(...)` and `setattr(f, "from", lambda from_: from_)` |
 | `SubFactory(AuthorFactory, name="Ann")` | `association(author, name="Ann")` |
 | `post_generation`, `RelatedFactory`, `RelatedFactoryList`, `Iterator`, `Maybe` | [Recipes](#recipes) |
 | `UserFactory()`, `UserFactory.create()` | `create(user)` |
@@ -251,6 +252,8 @@ Most of a migration is call sites. These change meaning, not just spelling:
 | `UserFactory()` | `create(user)` | Calling a factory_boy class creates. A factory_bot factory isn't callable. |
 | `UserFactory(admin=True)` | `create(user, "admin")` | Traits are positional names. `admin=True` is an override, passed to the model. |
 | `BookFactory(author__name="Bea")` | `create(book, author=association(author, name="Bea"))` | No deep overrides: `author__name=` is an error suggesting this. |
+| `BookFactory(author__name="Bea")`, declared `SubFactory(AuthorFactory, "verified", country=SelfAttribute("..country"))` | `create(book, author=association(author, "verified", country=..., name="Bea"))` | The override replaces the whole declared association, where a deep key merged into it: repeat its traits and keywords, and anything it took from the parent. |
+| `PayloadFactory(quote="q")`, a `DictFactory` with no `quote` | declare `f.quote` | A key the factory doesn't declare is an error, where `DictFactory` took any key. |
 | `user0`, `user1`, ... | `user1`, `user2`, ... | Sequences count from 1, and an override doesn't use up a number. |
 | `UserFactory(first_name=factory.Faker("first_name"))` | `create(user, first_name=fake.first_name)` | A Faker method passed at build time is called, as in a body; any other function is stored. The same holds for an `association()` called in a lambda. |
 | `factory.build(dict, FACTORY_CLASS=BookFactory)` | `attributes_for(book)` | Associations are left out unless you pass one. |
