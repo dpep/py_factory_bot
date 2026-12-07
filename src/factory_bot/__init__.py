@@ -25,7 +25,7 @@ from ._dsl import after_build, after_create, f, factory, trait
 from ._fake import fake
 
 __author__ = "dpepper"
-__version__ = "0.2.0"
+__version__ = "0.2.1"
 
 __all__ = [
     "Factory",
