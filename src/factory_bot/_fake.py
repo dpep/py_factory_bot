@@ -1,3 +1,4 @@
+import ast
 import contextlib
 import difflib
 import functools
@@ -159,16 +160,30 @@ def _guard(name, method):
     @functools.wraps(method)
     def guarded(*args, **kwargs):
         if factory := _defining_factory():
+            fix = (
+                f"Wrap it in a lambda: lambda: {name}({_arguments(args, kwargs)})"
+                if args or kwargs
+                else f"Pass the method itself, without parentheses: {name}"
+            )
             raise FactoryError(
                 f"{name}() was called while the factory was being defined,"
-                " so every build would get the same value."
-                f" Pass the method instead, without parentheses: {name}"
-                f" (or lambda: {name}(...) for arguments)",
+                f" so every build would get the same value. {fix}",
                 factory=factory,
             )
         return method(*args, **kwargs)
 
     return guarded
+
+
+def _arguments(args, kwargs):
+    """The call's arguments as code to paste, or ... when a value's repr isn't a short literal."""
+    parts = [repr(a) for a in args] + [f"{k}={v!r}" for k, v in kwargs.items()]
+    text = ", ".join(parts)
+    try:
+        literal = all(ast.literal_eval(repr(v)) == v for v in [*args, *kwargs.values()])
+    except Exception:  # noqa: BLE001 - any repr, or an == that raises (a numpy array)
+        literal = False
+    return text if literal and len(text) <= 60 else "..."
 
 
 _instance = _Fake()

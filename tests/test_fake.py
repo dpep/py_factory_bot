@@ -92,8 +92,37 @@ def test_calling_fake_in_a_body_is_an_error_naming_the_fix():
     assert str(info.value) == (
         "Factory 'user': fake.first_name() was called while the factory was being defined,"
         " so every build would get the same value."
-        " Pass the method instead, without parentheses: fake.first_name"
-        " (or lambda: fake.first_name(...) for arguments)"
+        " Pass the method itself, without parentheses: fake.first_name"
+    )
+
+
+@pytest.mark.parametrize(
+    ("call", "lazy"),
+    [
+        (
+            lambda: fake.random_element(["red", "blue"]),
+            "lambda: fake.random_element(['red', 'blue'])",
+        ),
+        (
+            lambda: fake.random_sample(("a", "b"), length=1),
+            "lambda: fake.random_sample(('a', 'b'), length=1)",
+        ),
+        (lambda: fake.random_element([object()]), "lambda: fake.random_element(...)"),
+        (
+            lambda: fake.random_element(list(range(40))),
+            "lambda: fake.random_element(...)",
+        ),
+    ],
+)
+def test_a_call_with_arguments_names_the_lambda(call, lazy):
+    with pytest.raises(FactoryError) as info:
+
+        @factory(dict)
+        def widget():
+            f.color = call()
+
+    assert str(info.value).endswith(
+        f" so every build would get the same value. Wrap it in a lambda: {lazy}"
     )
 
 
@@ -102,7 +131,7 @@ def test_unique_and_optional_calls_in_a_trait_name_the_call_written(proxy):
     # Faker's proxies call back into fake: the error must name fake.unique.x, not fake.x.
     with pytest.raises(
         FactoryError,
-        match=rf"^Factory 'user': fake\.{proxy}\.random_int\(\) was called .* without parentheses: fake\.{proxy}\.random_int \(or",
+        match=rf"^Factory 'user': fake\.{proxy}\.random_int\(\) was called .* in a lambda: lambda: fake\.{proxy}\.random_int\(min=1, max=9\)$",
     ):
 
         @factory(dict)
@@ -116,7 +145,7 @@ def test_unique_and_optional_calls_in_a_trait_name_the_call_written(proxy):
 def test_a_call_through_unique_exclude_types_names_the_call_written():
     with pytest.raises(
         FactoryError,
-        match=r"^Factory 'user': fake\.unique\.exclude_types\(\.\.\.\)\.first_name\(\) was called .* without parentheses: fake\.unique\.exclude_types\(\.\.\.\)\.first_name \(or",
+        match=r"^Factory 'user': fake\.unique\.exclude_types\(\.\.\.\)\.first_name\(\) was called .* without parentheses: fake\.unique\.exclude_types\(\.\.\.\)\.first_name$",
     ):
 
         @factory(dict)
@@ -180,7 +209,7 @@ def test_fakers_own_members_still_work_in_a_body():
 def test_value_making_helpers_and_fake_random_are_guarded_in_a_body(name, call):
     with pytest.raises(
         FactoryError,
-        match=rf"^Factory 'pick': fake\.{re.escape(name)}\(\) was called .* without parentheses: fake\.{re.escape(name)} \(or",
+        match=rf"^Factory 'pick': fake\.{re.escape(name)}\(\) was called while the factory was being defined",
     ):
 
         @factory(dict)
@@ -278,7 +307,7 @@ def test_unique_values_are_shared_across_locales_and_cleared_together():
 def test_calling_a_locales_fake_in_a_body_names_the_call_written():
     with pytest.raises(
         FactoryError,
-        match=r"""^Factory 'user': fake\["ja_JP"\]\.name\(\) was called .* without parentheses: fake\["ja_JP"\]\.name \(or""",
+        match=r"""^Factory 'user': fake\["ja_JP"\]\.name\(\) was called .* without parentheses: fake\["ja_JP"\]\.name$""",
     ):
 
         @factory(dict)

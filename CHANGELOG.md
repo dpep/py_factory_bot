@@ -7,6 +7,7 @@
 - A misspelt override that is close to a model field now suggests it on every Python version, e.g. `build(user, emial="x")` says "Did you mean 'email'?".
 - Tracebacks name `factory_bot.FactoryError`, the class to catch, rather than a private module path.
 - `create` on a model with no `save()`, such as a `dict` factory, suggests `build(...)` first.
+- Calling a `fake` method with arguments in a factory body names the lambda to write, with the call's arguments: `lambda: fake.random_element(['red', 'blue'])`.
 
 ## 0.2.0 - 2026-12-06
 
