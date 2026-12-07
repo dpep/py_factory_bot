@@ -423,7 +423,7 @@ def test_a_factory_error_raised_in_a_build_names_the_factory():
 
     with pytest.raises(
         FactoryError,
-        match=r"^Factory 'shelf': No factory named 'nope'\. Factories: shelf\n",
+        match=r"^Factory 'shelf': No factory named 'nope': import the module .* Factories: shelf\n",
     ):
         build("shelf")
 

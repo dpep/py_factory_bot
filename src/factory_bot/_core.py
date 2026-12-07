@@ -1617,12 +1617,10 @@ def _unknown_factory_hint(name, exclude=None, otherwise=None):
         return f".{hint}"
     if otherwise:
         return otherwise
+    fix = "import the module that defines it, e.g. `import factories` in tests/conftest.py."
     if not _registry:
-        return (
-            ", and none are registered: import the module that defines it,"
-            " e.g. `import factories` in tests/conftest.py."
-        )
-    return f". Factories: {', '.join(_registry)}"
+        return f", and none are registered: {fix}"
+    return f": {fix} Factories: {', '.join(_registry)}"
 
 
 def _suggest(name, options, cutoff=0.6):

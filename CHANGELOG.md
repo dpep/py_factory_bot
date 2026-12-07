@@ -8,6 +8,7 @@
 - Tracebacks name `factory_bot.FactoryError`, the class to catch, rather than a private module path.
 - `create` on a model with no `save()`, such as a `dict` factory, suggests `build(...)` first.
 - Calling a `fake` method with arguments in a factory body names the lambda to write, with the call's arguments: `lambda: fake.random_element(['red', 'blue'])`.
+- An unknown factory name says to import the module that defines it, as it already did when no factories were registered, before listing the factories it knows.
 
 ## 0.2.0 - 2026-12-06
 
