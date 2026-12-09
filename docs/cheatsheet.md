@@ -226,6 +226,6 @@ Each raises at definition or build, with a message that shows the fix. A clock o
 | `user.build()` or `user.create_batch(3)` | `build(user)` or `create_list(user, 3)` |
 | `build(user, nmae="Ann")` on a `dict` model | the declared name; to add a key, `{**build(user), "extra": 1}` |
 | `factory.Faker("name")` and other factory_boy declarations | `fake.name`; see the [concept map](migrating-from-factory-boy.md#concept-map) |
-| Defining a factory name twice | another name, or `clear_factories()` first in a REPL |
+| Defining a factory name twice, other than by reloading its module | another name, or `clear_factories()` first in a REPL |
 
 No hint: calling a factory, `user()`, raises a bare `TypeError: 'Factory' object is not callable`. Write `create(user)` (factory_boy's `UserFactory()` created) or `build(user)`.

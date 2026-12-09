@@ -374,6 +374,7 @@ class _Definition:
         self.traits: dict[str, _Definition] = {}
         self.callbacks = {"after_build": [], "after_create": []}
         self.sites: dict[str, str] = {}  # attribute -> file:line of its f.name = ...
+        self.import_run = None  # set by _register
 
     def lineage(self):
         return [*(self.parent.lineage() if self.parent else []), self]
@@ -501,8 +502,14 @@ class _Plan:
 
 
 def _register(definition):
+    definition.import_run = _import_run(definition.body)
     if existing := _registry.get(definition.name):
         first, again = existing.body, definition.body
+        run = existing.import_run  # specs are equal by value: compare identity
+        reloaded = run is not None and run is not definition.import_run
+        if reloaded and first.__module__ == again.__module__:
+            _registry[definition.name] = definition
+            return
         same_line = _where(first, full=True) == _where(again, full=True)
         if same_line and first.__module__ != again.__module__:
             fix = (
@@ -510,11 +517,19 @@ def _register(definition):
                 f" and as {again.__module__!r}. Import it under one name."
             )
         else:
-            fix = ". To redefine it, e.g. in a REPL or after a reload, call clear_factories() first."
+            fix = ". To redefine it, e.g. in a REPL, call clear_factories() first."
         raise FactoryError(
             f"Factory {definition.name!r} is already defined{_where(first, full=True)}{fix}"
         )
     _registry[definition.name] = definition
+
+
+def _import_run(body):
+    """The run of its module's top-level code that defined body, if it was one: None inside a function."""
+    if "<locals>" in body.__qualname__:
+        return None
+    # importlib.reload() gives the module a fresh __spec__ before running it again.
+    return getattr(sys.modules.get(body.__module__), "__spec__", None)
 
 
 class _Marker:
