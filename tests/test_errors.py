@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import TypedDict
 
 import pytest
-from support.models import Post, User
+from support.models import User
 
 from factory_bot import (
     FactoryError,
@@ -239,40 +239,6 @@ def test_a_dict_model_takes_any_key_a_layer_declares():
     }
 
 
-def test_a_double_underscore_override_of_an_association_names_the_override_to_write():
-    @factory(User)
-    def author():
-        pass
-
-    @factory(Post)
-    def post():
-        f.author = association("author")
-
-    message = (
-        "Factory 'post': 'author__first_name': deep overrides aren't supported."
-        " Override the association instead:"
-        " author=association(\"author\", first_name='Bea', last_name=<value>)"
-    )
-    with pytest.raises(FactoryError) as excinfo:
-        build("post", author__first_name="Bea", author__last_name=object())
-    assert str(excinfo.value) == message
-
-
-def test_a_deep_override_of_an_association_in_an_unapplied_trait_names_the_fix():
-    @factory(User)
-    def author():
-        pass
-
-    @factory(Post)
-    def post():
-        @trait
-        def with_author():
-            f.author = association("author")
-
-    with pytest.raises(FactoryError, match=r"author=association\(\"author\""):
-        build("post", author__first_name="Bea")
-
-
 def test_a_typed_dict_takes_its_own_optional_keys():
     class Payload(TypedDict, total=False):
         name: str
@@ -283,34 +249,6 @@ def test_a_typed_dict_takes_its_own_optional_keys():
         f.name = "Ann"
 
     assert build(payload, nickname="A") == {"name": "Ann", "nickname": "A"}
-
-
-def test_a_deep_override_hint_names_the_associations_factory_not_the_attribute():
-    @factory(User)
-    def author():
-        pass
-
-    @factory(dict)  # the deep override is found before the undeclared key
-    def article():
-        f.writer = association("author")
-
-    with pytest.raises(
-        FactoryError, match=r"'writer__first_name': deep overrides"
-    ) as excinfo:
-        build("article", writer__first_name="Bea")
-    assert str(excinfo.value).endswith(
-        " writer=association(\"author\", first_name='Bea')"
-    )
-
-
-def test_a_double_underscore_key_that_is_no_association_gets_no_deep_override_hint():
-    @factory(Post)
-    def post():
-        f.title = "Hi"
-
-    with pytest.raises(TypeError) as excinfo:
-        build("post", title__lower="hi")
-    assert notes(excinfo) == ["while building factory 'post'"]
 
 
 def test_an_error_in_a_lazy_attribute_names_the_factory_attribute_and_line():

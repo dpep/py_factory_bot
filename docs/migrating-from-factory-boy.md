@@ -251,8 +251,7 @@ Most of a migration is call sites. These change meaning, not just spelling:
 |---|---|---|
 | `UserFactory()` | `create(user)` | Calling a factory_boy class creates. A factory_bot factory isn't callable. |
 | `UserFactory(admin=True)` | `create(user, "admin")` | Traits are positional names. `admin=True` is an override, passed to the model. |
-| `BookFactory(author__name="Bea")` | `create(book, author=association(author, name="Bea"))` | No deep overrides: `author__name=` is an error suggesting this. |
-| `BookFactory(author__name="Bea")`, declared `SubFactory(AuthorFactory, "verified", country=SelfAttribute("..country"))` | `create(book, author=association(author, "verified", country=..., name="Bea"))` | The override replaces the whole declared association, where a deep key merged into it: repeat its traits and keywords, and anything it took from the parent. |
+| `BookFactory(author__verified=True)`, `verified` a trait of the author | `create(book, author=association(author, "verified"))` | A deep key sets an attribute, as `author__name="Bea"` does unchanged. Passing the whole association replaces the declared one: repeat its keywords, and anything it took from the parent. |
 | `PayloadFactory(quote="q")`, a `DictFactory` with no `quote` | declare `f.quote` | A key the factory doesn't declare is an error, where `DictFactory` took any key. |
 | `user0`, `user1`, ... | `user1`, `user2`, ... | Sequences count from 1, and an override doesn't use up a number. |
 | `UserFactory(first_name=factory.Faker("first_name"))` | `create(user, first_name=fake.first_name)` | A Faker method passed at build time is called, as in a body; any other function is stored. The same holds for an `association()` called in a lambda. |
@@ -262,7 +261,7 @@ Most of a migration is call sites. These change meaning, not just spelling:
 
 ```python
 assert create(user, "admin").is_staff
-assert build(book, author=association(author, name="Bea")).author.name == "Bea"
+assert build(book, author__name="Bea").author.name == "Bea"
 assert isinstance(build(user, first_name=fake.first_name).first_name, str)
 ```
 
@@ -540,7 +539,7 @@ Passed a factory_boy class, factory_bot lets factory_boy make the object its own
 
 - `create` calls `UserFactory.create()`, so its `SubFactory`s, `django_get_or_create` ([get_or_create](#get_or_create)), session and `post_generation` behave as before, and `persist_with` doesn't apply.
 - A trait name turns on that `Params` trait: `"admin"` passes `admin=True`.
-- Overrides pass through, `author__name=` included, but a factory_bot factory refuses a deep override, so write `author=association(author, name="Bea")` to survive the move. A Faker method or `association()` passed in is resolved first.
+- Overrides pass through, `author__name=` included, and a factory_bot factory merges a deep key into its declared association the same way, so call sites survive the move. A Faker method or `association()` passed in is resolved first.
 - `attributes_for()` takes only factory_bot factories.
 - A class written `Factory[User]` gives `User`-typed results. Import it with `from factory.base import Factory`, since type checkers don't see `factory.Factory` as exported.
 
@@ -628,7 +627,7 @@ The two libraries seed separately: the factory_bot plugin doesn't reseed factory
 | factory_boy | Workaround |
 |---|---|
 | `django_get_or_create`, `sqlalchemy_get_or_create` | Pass a shared row in, or look it up in a model function: [get_or_create](#get_or_create). Until then, keep that factory in factory_boy: `association(AuthorFactory)` honors it. |
-| Deep overrides, `author__name=`, in a factory_bot call | `author=association(author, name=...)`; nest for deeper levels. A factory_boy parent's deep keys reach a moved factory through `as_factory_boy()`. |
+| A deep key naming a trait, `author__verified=True` | `author=association(author, "verified")`. Deep keys that set attributes, `author__name=`, work as before, merged into the declared association. |
 | A child reading its parent, `SelfAttribute("..x")` | The parent passes the value in a lambda. That association no longer skips on `author_id=`. |
 | `reset_sequence(100)`, per factory | `reset_sequences()` restarts them all; write the offset in: `sequence(lambda n: n + 99)`. |
 | A subclass turning a trait on by default | The child factory sets the trait's attributes itself. |

@@ -20,6 +20,7 @@ from factory_bot import (
     fake,
     lint,
     sequence,
+    transient,
 )
 from factory_bot import factory as bot_factory
 
@@ -93,11 +94,23 @@ def test_a_factory_boy_deep_override_passes_through(shelf):
     assert create(PostFactory, author__first_name="Cy").author.first_name == "Cy"
 
 
-def test_a_factory_bot_parent_still_refuses_deep_overrides(shelf):
-    with pytest.raises(
-        FactoryError, match=r"post=association\(PostFactory, title='Hi'\)"
-    ):
-        build(shelf, post__title="Hi")
+def test_a_deep_key_reaches_a_factory_boy_association(shelf):
+    made = build(shelf, post__title="Hi", post__author__first_name="Bea")
+    assert (made.post.title, made.post.author.first_name) == ("Hi", "Bea")
+
+
+def test_a_deep_key_reaches_a_factory_boy_association_made_in_a_lambda():
+    @bot_factory(Shelf)
+    def shelf():
+        f.label = transient("Hi")
+        f.post = lambda label: association(PostFactory, title=label)
+
+    @bot_factory(dict)
+    def library():
+        f.shelf = association("shelf", post__author__first_name=lambda: "Cy")
+
+    assert build(shelf, post__title="Yo").post.title == "Yo"
+    assert build(library)["shelf"].post.author.first_name == "Cy"
 
 
 def test_traits_are_turned_on_by_name():
