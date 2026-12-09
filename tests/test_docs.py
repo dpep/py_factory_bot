@@ -149,6 +149,21 @@ def test_the_guide_s_factories_layout_lint_tests_and_sqlalchemy_fixtures(project
     project.runpytest("-p", "no:randomly").assert_outcomes(passed=4)
 
 
+def test_the_guide_s_factories_listing(project):
+    guide = "docs/guide.md"
+    project.makepyfile(
+        **{
+            "tests/factories": code_of(guide, "factories-module"),
+            "tests/conftest": code_of(guide, "factories-conftest"),
+        }
+    )
+    result = project.runpytest("--factories", "tests")
+    assert result.ret == 0
+    result.stdout.fnmatch_lines(
+        code_of(guide, "factories-listing").splitlines(), consecutive=True
+    )
+
+
 def test_the_readme_s_sqlalchemy_conftest(project):
     project.makeconftest(code_of("README.md", "sqlalchemy-conftest"))
     project.makepyfile("""

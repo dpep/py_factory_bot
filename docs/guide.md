@@ -422,6 +422,16 @@ Tests then use `build("user")`, or `from factories import user` for types.
 
 Define factories at module level, not in tests or fixtures: names are global, and defining one twice is an error. To redefine one in a REPL, call `clear_factories()` first. Reloading a module, with `importlib.reload()` or IPython's autoreload, redefines its factories; as with a reloaded class, a child in a module that wasn't reloaded keeps the parent it was defined with.
 
+`pytest --factories` lists every factory the tests import, then exits without running them. Each line gives a factory and where it's defined, relative to the rootdir; its traits and callbacks are indented under it, and a child names its parent instead of repeating the parent's traits. For the layout above:
+
+<!-- doctest: factories-listing -->
+```text
+user  tests/factories.py:6
+    trait admin  tests/factories.py:11
+```
+
+A factory defined inside a fixture or test registers only when that code runs, so it isn't listed. The listing is for reading and grepping; its format may change.
+
 
 ## Test isolation
 
