@@ -630,11 +630,13 @@ def company():
 """,
             "app_b/__init__": "",
             "app_b/factories": """
-from factory_bot import f, factory, trait
+from factory_bot import association, f, factory, trait, transient
 
 @factory(dict)
 def office():
+    f.vendor = transient(None)
     f.city = "Paris"
+    f.company = association("company")
 
     @trait
     def remote():
@@ -675,10 +677,10 @@ LISTING = [
     "    after_build partial",
     "    after_create announce  app_a/factories.py:12",
     "gadget  test_things.py:4",
-    "hq (parent: office)  app_b/factories.py:11",
-    "    trait flagship  app_b/factories.py:13",
+    "hq (parent: office)  app_b/factories.py:13",
+    "    trait flagship  app_b/factories.py:15",
     "office  app_b/factories.py:3",
-    "    trait remote  app_b/factories.py:7",
+    "    trait remote  app_b/factories.py:9",
 ]
 
 
@@ -688,6 +690,23 @@ def test_factories_lists_every_factory_then_exits_without_running_tests(listed):
     assert result.ret == 0
     result.assert_outcomes()
     result.stdout.fnmatch_lines(LISTING, consecutive=True)
+
+
+def test_factories_verbose_lists_each_factory_s_own_attributes(listed):
+    result = listed.runpytest("-p", "no:randomly", "--factories", "-v")
+
+    result.stdout.fnmatch_lines(
+        [
+            "hq (parent: office)  app_b/factories.py:13",
+            "    trait flagship  app_b/factories.py:15",
+            "        floors",
+            "office  app_b/factories.py:3",
+            "    vendor (transient), city, company -> company",
+            "    trait remote  app_b/factories.py:9",
+            "        city",
+        ],
+        consecutive=True,
+    )
 
 
 def test_factories_lists_in_process_under_xdist(listed):

@@ -4,7 +4,7 @@
 
 ### Added
 
-- `pytest --factories` lists every factory the tests import, with its file:line, traits and callbacks, then exits without running tests.
+- `pytest --factories` lists every factory the tests import, with its file:line, traits and callbacks, then exits without running tests. With `-v`, it lists each one's attributes too.
 
 ### Changed
 

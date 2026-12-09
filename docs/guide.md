@@ -430,6 +430,8 @@ user  tests/factories.py:6
     trait admin  tests/factories.py:11
 ```
 
+With `-v`, each factory and trait also lists its own attributes on one line, in declaration order, marking `name (transient)` and `name -> factory` for an association.
+
 A factory defined inside a fixture or test registers only when that code runs, so it isn't listed. The listing is for reading and grepping; its format may change.
 
 

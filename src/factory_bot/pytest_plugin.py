@@ -107,10 +107,10 @@ def pytest_runtestloop(session):
     if not session.config.option.factories:
         return None
     write = session.config.get_terminal_writer().line
-    root = session.config.rootpath
+    root, verbose = session.config.rootpath, session.config.option.verbose > 0
     for d in sorted(_core._registry.values(), key=lambda d: d.name):
         parent = f" (parent: {d.parent.name})" if d.parent else ""
-        for line in _listing(d, f"{d.name}{parent}", root, indent=""):
+        for line in _listing(d, f"{d.name}{parent}", root, "", verbose):
             write(line)
     return True
 
@@ -123,17 +123,31 @@ def pytest_sessionfinish(session, exitstatus):
         session.exitstatus = pytest.ExitCode.OK  # listing factories needs no tests
 
 
-def _listing(definition, label, root, indent):
-    """A factory or trait, then its own traits and callbacks indented under it."""
+def _listing(definition, label, root, indent, verbose):
+    """A factory or trait, then its own attributes (under -v), traits and callbacks indented under it."""
     yield f"{indent}{label}  {_relative(definition.body, root)}"
+    if verbose and definition.attributes:
+        yield (
+            indent + "    " + ", ".join(map(_attribute, definition.attributes.items()))
+        )
     for name, t in definition.traits.items():
-        yield from _listing(t, f"trait {name}", root, indent + "    ")
+        yield from _listing(t, f"trait {name}", root, indent + "    ", verbose)
     for kind, callbacks in definition.callbacks.items():
         for fn in callbacks:
             name = getattr(
                 fn, "__name__", type(fn).__name__
             )  # a partial has no __name__
             yield f"{indent}    {kind} {name}  {_relative(fn, root)}".rstrip()
+
+
+def _attribute(item):
+    name, value = item
+    if isinstance(value, _core._Transient):
+        return f"{name} (transient)"
+    if isinstance(value, _core._Association):
+        target = value.factory  # a factory_bot name, or a factory_boy class
+        return f"{name} -> {target if isinstance(target, str) else target.__name__}"
+    return name
 
 
 def _relative(fn, root):
