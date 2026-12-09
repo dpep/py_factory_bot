@@ -1,5 +1,7 @@
+import importlib
 import importlib.util
 import re
+import sys
 
 import pytest
 from support.models import User
@@ -146,6 +148,54 @@ def test_a_module_imported_under_two_names_says_so(tmp_path):
         load("tests.factories")
 
 
+def _import_factories(tmp_path, monkeypatch, source, name="reloaded_factories"):
+    (tmp_path / f"{name}.py").write_text(source)
+    monkeypatch.syspath_prepend(tmp_path)
+    monkeypatch.setattr(
+        sys, "dont_write_bytecode", True
+    )  # a stale .pyc would hide edits
+    monkeypatch.delitem(sys.modules, name, raising=False)
+    module = importlib.import_module(name)
+    monkeypatch.setitem(sys.modules, name, module)
+    return module
+
+
+def test_a_reloaded_module_redefines_its_factories(tmp_path, monkeypatch):
+    module = _import_factories(
+        tmp_path,
+        monkeypatch,
+        "from factory_bot import f, factory\n\n@factory(dict)\ndef user():\n    f.name = 'Ann'\n",
+    )
+    (tmp_path / "reloaded_factories.py").write_text(
+        "from factory_bot import f, factory\n\n# moved down a line\n"
+        "@factory(dict)\ndef user():\n    f.name = 'Bea'\n"
+    )
+    importlib.reload(module)
+
+    assert build("user") == {"name": "Bea"}
+
+
+def test_two_modules_defining_a_name_is_an_error(tmp_path, monkeypatch):
+    source = (
+        "from factory_bot import factory\n\n@factory(dict)\ndef user():\n    pass\n"
+    )
+    _import_factories(tmp_path, monkeypatch, source, name="first_factories")
+    with pytest.raises(FactoryError, match=r"first_factories\.py:3\)\. To redefine it"):
+        _import_factories(tmp_path, monkeypatch, source, name="second_factories")
+
+
+def test_a_module_defining_a_name_twice_is_an_error(tmp_path, monkeypatch):
+    source = (
+        "from factory_bot import factory\n\n"
+        "@factory(dict)\ndef user():\n    pass\n\n"
+        "@factory(dict)\ndef user():\n    pass\n"
+    )
+    with pytest.raises(
+        FactoryError, match=r"^Factory 'user' is already defined \(.*:3\)\."
+    ):
+        _import_factories(tmp_path, monkeypatch, source)
+
+
 def test_model_must_be_callable():
     with pytest.raises(FactoryError, match=r"Factory 'user': model 42 is not callable"):
 
@@ -162,7 +212,7 @@ def test_duplicate_factory_names_are_rejected():
     with pytest.raises(
         FactoryError,
         match=rf"^Factory 'user' is already defined \({re.escape(__file__)}:\d+\)\."
-        r" To redefine it, e\.g\. in a REPL or after a reload, call clear_factories\(\) first\.",
+        r" To redefine it, e\.g\. in a REPL, call clear_factories\(\) first\.",
     ):
 
         @factory(User)

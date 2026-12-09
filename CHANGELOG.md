@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Reloading a module, with `importlib.reload()` or IPython's autoreload, redefines its factories instead of raising "already defined".
+
 ## 0.2.1 - 2026-12-07
 
 ### What you must do

@@ -420,7 +420,7 @@ Tests then use `build("user")`, or `from factories import user` for types.
 
 `import factories` works with pytest's default import mode when `tests/` has no `__init__.py`. If `tests/` is a package, write `from . import factories` in the conftest, and `from tests.factories import user` in tests. Under `--import-mode=importlib`, add `pythonpath = ["tests"]` to your pytest config.
 
-Define factories at module level, not in tests or fixtures: names are global, and defining one twice is an error. In a REPL, or before reloading the module, call `clear_factories()`.
+Define factories at module level, not in tests or fixtures: names are global, and defining one twice is an error. To redefine one in a REPL, call `clear_factories()` first. Reloading a module, with `importlib.reload()` or IPython's autoreload, redefines its factories; as with a reloaded class, a child in a module that wasn't reloaded keeps the parent it was defined with.
 
 
 ## Test isolation
