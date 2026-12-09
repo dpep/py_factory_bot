@@ -204,6 +204,8 @@ assert ShelfFactory.build(book__title="Emma")["book"]["title"] == "Emma"
 
 It's on once factory_bot is installed. It reseeds `fake` for every test and fixture, so a test gets the same data alone, in the suite, in any order, and under pytest-xdist; with pytest-randomly, `--randomly-seed=N` replays a run. It ends each `persist_with` with the test or fixture that set it. Sequences keep counting across tests unless you set `factory_bot_reset_sequences = true` in `[tool.pytest.ini_options]`, so don't assert on a sequence value. `reset_sequences()` restarts them by hand. `pytest -p no:factory_bot` turns the plugin off. Details: [Test isolation](guide.md#test-isolation), [Organizing factories](guide.md#organizing-factories).
 
+`pytest --factories` lists every factory the tests import, with its file:line; `-v` adds attributes and traits. Details: [Organizing factories](guide.md#organizing-factories).
+
 To see every object a test built, run `pytest --log-level=DEBUG`: the `factory_bot` logger writes one line per object. Details: [Logging](guide.md#logging).
 
 

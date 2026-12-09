@@ -602,3 +602,136 @@ def test_import():
         # A subprocess: a second in-process run would redefine helpers' factory.
         result = owners.runpytest_subprocess("-n", "2", f"--randomly-seed={seed}")
         result.assert_outcomes(passed=12)
+
+
+@pytest.fixture
+def listed(pytester):
+    """Two apps with a factories.py each, a conftest importing both, and a test module with its own."""
+    pytester.makepyfile(
+        **{
+            "app_a/__init__": "",
+            "app_a/factories": """
+import functools
+from factory_bot import after_build, after_create, f, factory, trait
+
+@factory(dict)
+def company():
+    f.name = "Acme"
+
+    @trait
+    def big():
+        f.size = 1000
+
+    @after_create
+    def announce(company):
+        pass
+
+    after_build(functools.partial(print))
+""",
+            "app_b/__init__": "",
+            "app_b/factories": """
+from factory_bot import association, f, factory, trait, transient
+
+@factory(dict)
+def office():
+    f.vendor = transient(None)
+    f.city = "Paris"
+    f.company = association("company")
+
+    @trait
+    def remote():
+        f.city = None
+
+@factory(parent=office)
+def hq():
+    @trait
+    def flagship():
+        f.floors = 40
+""",
+            "conftest": "import app_a.factories, app_b.factories  # noqa",
+            "test_things": """
+import pytest
+from factory_bot import f, factory
+
+@factory(dict)
+def gadget():
+    f.kind = "widget"
+
+@pytest.fixture
+def made_in_a_fixture():
+    @factory(dict)
+    def unlisted():
+        pass
+
+def test_never_runs(made_in_a_fixture):
+    raise AssertionError("--factories ran a test")
+""",
+        }
+    )
+    return pytester
+
+
+LISTING = [
+    "company  app_a/factories.py:4",
+    "gadget  test_things.py:4",
+    "hq (parent: office)  app_b/factories.py:13",
+    "office  app_b/factories.py:3",
+]
+
+
+def test_factories_lists_every_factory_then_exits_without_running_tests(listed):
+    result = listed.runpytest("-p", "no:randomly", "--factories")
+
+    assert result.ret == 0
+    result.assert_outcomes()
+    result.stdout.fnmatch_lines([*LISTING, ""], consecutive=True)
+
+
+def test_factories_verbose_adds_attributes_traits_and_callbacks(listed):
+    result = listed.runpytest("-p", "no:randomly", "--factories", "-v")
+
+    result.stdout.fnmatch_lines(
+        [
+            "company  app_a/factories.py:4",
+            "    name",
+            "    trait big  app_a/factories.py:8",
+            "        size",
+            "    after_build partial",
+            "    after_create announce  app_a/factories.py:12",
+            "gadget  test_things.py:4",
+            "    kind",
+            "hq (parent: office)  app_b/factories.py:13",
+            "    trait flagship  app_b/factories.py:15",
+            "        floors",
+            "office  app_b/factories.py:3",
+            "    vendor (transient), city, company -> company",
+            "    trait remote  app_b/factories.py:9",
+            "        city",
+        ],
+        consecutive=True,
+    )
+
+
+def test_factories_lists_in_process_under_xdist(listed):
+    pytest.importorskip("xdist")
+    result = listed.runpytest(
+        "-p", "no:randomly", "-p", "xdist", "-n", "2", "--factories"
+    )
+
+    assert result.ret == 0
+    result.stdout.fnmatch_lines(LISTING, consecutive=True)
+
+
+def test_factories_fails_when_collection_does(pytester):
+    # A module that failed to import may have held factories: a partial listing isn't a pass.
+    pytester.makepyfile(test_broken="raise ImportError('boom')")
+    result = pytester.runpytest("-p", "no:randomly", "--factories")
+
+    assert result.ret != 0
+    result.stdout.fnmatch_lines(["*ImportError: boom*"])
+
+
+def test_factories_shows_a_path_outside_rootdir_in_full(listed):
+    result = listed.runpytest("-p", "no:randomly", "--factories", "--rootdir=app_a")
+
+    result.stdout.fnmatch_lines(["gadget  /*/test_things.py:4"])

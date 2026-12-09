@@ -1,6 +1,8 @@
 """Reseed `fake` (and reset `fake.unique`) before each test, and reseed it for each fixture from the
 fixture's own scope; tell persist_with which test or fixture is running, so its hook ends with
-it; optionally reset sequences. Disable with -p no:factory_bot."""
+it; optionally reset sequences; list the factories with --factories. Disable with -p no:factory_bot."""
+
+from pathlib import Path
 
 import pytest
 
@@ -16,6 +18,17 @@ def pytest_addoption(parser):
         default=False,
         help="factory_bot: restart every sequence at 1 before each test.",
     )
+    parser.getgroup("factory_bot").addoption(
+        "--factories",
+        action="store_true",
+        help="factory_bot: list every factory the tests import, with its file:line and traits, then exit.",
+    )
+
+
+def pytest_cmdline_main(config):
+    if config.option.factories:
+        # pytest-xdist's controller doesn't collect, so it would miss factories in test modules.
+        config.option.dist, config.option.tx = "no", []
 
 
 # trylast: after pytest-randomly's pytest_configure has resolved --randomly-seed.
@@ -87,3 +100,62 @@ def _randomly_seed(config):
     # placeholder string ("default", "last") when it is not installed or not active.
     value = getattr(config.option, "randomly_seed", None)
     return value if isinstance(value, int) else None
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtestloop(session):
+    if not session.config.option.factories:
+        return None
+    write = session.config.get_terminal_writer().line
+    root, verbose = session.config.rootpath, session.config.option.verbose > 0
+    for d in sorted(_core._registry.values(), key=lambda d: d.name):
+        parent = f" (parent: {d.parent.name})" if d.parent else ""
+        for line in _listing(d, f"{d.name}{parent}", root, "", verbose):
+            write(line)
+    return True
+
+
+def pytest_sessionfinish(session, exitstatus):
+    if (
+        session.config.option.factories
+        and exitstatus == pytest.ExitCode.NO_TESTS_COLLECTED
+    ):
+        session.exitstatus = pytest.ExitCode.OK  # listing factories needs no tests
+
+
+def _listing(definition, label, root, indent, verbose):
+    """A factory or trait; under -v, its own attributes, traits and callbacks indented under it."""
+    yield f"{indent}{label}  {_relative(definition.body, root)}"
+    if not verbose:
+        return
+    if definition.attributes:
+        names = ", ".join(map(_attribute, definition.attributes.items()))
+        yield f"{indent}    {names}"
+    for name, t in definition.traits.items():
+        yield from _listing(t, f"trait {name}", root, indent + "    ", verbose)
+    for kind, callbacks in definition.callbacks.items():
+        for fn in callbacks:
+            name = getattr(fn, "__name__", type(fn).__name__)  # a partial has none
+            yield f"{indent}    {kind} {name}  {_relative(fn, root)}".rstrip()
+
+
+def _attribute(item):
+    name, value = item
+    if isinstance(value, _core._Transient):
+        return f"{name} (transient)"
+    if isinstance(value, _core._Association):
+        target = value.factory  # a factory_bot name, or a factory_boy class
+        return f"{name} -> {target if isinstance(target, str) else target.__name__}"
+    return name
+
+
+def _relative(fn, root):
+    location = _core._location(fn)
+    if location is None:  # a partial or other callable object
+        return ""
+    path, _, line = location.rpartition(":")
+    if Path(path).is_relative_to(
+        root
+    ):  # else outside rootdir, e.g. an installed package
+        path = Path(path).relative_to(root).as_posix()
+    return f"{path}:{line}"

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- `pytest --factories` lists every factory the tests import, with its file:line, then exits without running tests. With `-v`, it adds each factory's attributes, traits and callbacks.
+
 ### Changed
 
 - Reloading a module, with `importlib.reload()` or IPython's autoreload, redefines its factories instead of raising "already defined".
