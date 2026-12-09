@@ -124,19 +124,18 @@ def pytest_sessionfinish(session, exitstatus):
 
 
 def _listing(definition, label, root, indent, verbose):
-    """A factory or trait, then its own attributes (under -v), traits and callbacks indented under it."""
+    """A factory or trait; under -v, its own attributes, traits and callbacks indented under it."""
     yield f"{indent}{label}  {_relative(definition.body, root)}"
-    if verbose and definition.attributes:
-        yield (
-            indent + "    " + ", ".join(map(_attribute, definition.attributes.items()))
-        )
+    if not verbose:
+        return
+    if definition.attributes:
+        names = ", ".join(map(_attribute, definition.attributes.items()))
+        yield f"{indent}    {names}"
     for name, t in definition.traits.items():
         yield from _listing(t, f"trait {name}", root, indent + "    ", verbose)
     for kind, callbacks in definition.callbacks.items():
         for fn in callbacks:
-            name = getattr(
-                fn, "__name__", type(fn).__name__
-            )  # a partial has no __name__
+            name = getattr(fn, "__name__", type(fn).__name__)  # a partial has none
             yield f"{indent}    {kind} {name}  {_relative(fn, root)}".rstrip()
 
 

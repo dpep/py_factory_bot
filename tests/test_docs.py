@@ -157,7 +157,7 @@ def test_the_guide_s_factories_listing(project):
             "tests/conftest": code_of(guide, "factories-conftest"),
         }
     )
-    result = project.runpytest("--factories", "tests")
+    result = project.runpytest("--factories", "-v", "tests")
     assert result.ret == 0
     result.stdout.fnmatch_lines(
         code_of(guide, "factories-listing").splitlines(), consecutive=True

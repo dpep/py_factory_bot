@@ -673,14 +673,9 @@ def test_never_runs(made_in_a_fixture):
 
 LISTING = [
     "company  app_a/factories.py:4",
-    "    trait big  app_a/factories.py:8",
-    "    after_build partial",
-    "    after_create announce  app_a/factories.py:12",
     "gadget  test_things.py:4",
     "hq (parent: office)  app_b/factories.py:13",
-    "    trait flagship  app_b/factories.py:15",
     "office  app_b/factories.py:3",
-    "    trait remote  app_b/factories.py:9",
 ]
 
 
@@ -689,14 +684,22 @@ def test_factories_lists_every_factory_then_exits_without_running_tests(listed):
 
     assert result.ret == 0
     result.assert_outcomes()
-    result.stdout.fnmatch_lines(LISTING, consecutive=True)
+    result.stdout.fnmatch_lines([*LISTING, ""], consecutive=True)
 
 
-def test_factories_verbose_lists_each_factory_s_own_attributes(listed):
+def test_factories_verbose_adds_attributes_traits_and_callbacks(listed):
     result = listed.runpytest("-p", "no:randomly", "--factories", "-v")
 
     result.stdout.fnmatch_lines(
         [
+            "company  app_a/factories.py:4",
+            "    name",
+            "    trait big  app_a/factories.py:8",
+            "        size",
+            "    after_build partial",
+            "    after_create announce  app_a/factories.py:12",
+            "gadget  test_things.py:4",
+            "    kind",
             "hq (parent: office)  app_b/factories.py:13",
             "    trait flagship  app_b/factories.py:15",
             "        floors",
