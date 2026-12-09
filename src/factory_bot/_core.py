@@ -410,44 +410,25 @@ class _Definition:
                 )
         return [traits[name] for name in dict.fromkeys(names)]  # each applies once
 
-    def resolve(self, trait_names, overrides, declarations=None):
+    def resolve(self, trait_names, overrides, declarations=None, strategy="build"):
         """The lineage, then the named traits, then the declarations, then the overrides: later layers win.
 
         Declarations are an association's overrides written in a body: evaluated like the
-        factory's own attributes, where overrides are used as given.
+        factory's own attributes, where overrides are used as given. Deep keys, `head__key=`,
+        are set aside for the association `head` makes.
         """
         lineage = self.lineage()
         layers = [*lineage, *self._find_traits(trait_names)]
         declarations = declarations or {}
+        attributes = {n: v for layer in layers for n, v in layer.attributes.items()}
+        deep = self._deep(attributes, overrides, declarations, trait_names, strategy)
+        deep_keys = {f"{h}__{k}" for h, (g, d) in deep.items() for k in {**g, **d}}
+        overrides = {k: v for k, v in overrides.items() if k not in deep_keys}
+        declarations = {k: v for k, v in declarations.items() if k not in deep_keys}
         values = [*(layer.attributes for layer in layers), declarations, overrides]
         layered = {n: v for layer in values[:-1] for n, v in layer.items()}
         definitions = {**layered, **{n: _Given(v) for n, v in overrides.items()}}
         passed = {**declarations, **overrides}
-        # An association declared only in a trait not applied here still names the fix.
-        everywhere = {
-            n: v
-            for layer in [*lineage, *self.visible_traits().values()]
-            for n, v in layer.attributes.items()
-        }
-        for key in passed:
-            head, _, rest = key.partition("__")
-            found = layered[head] if head in layered else everywhere.get(head)
-            if rest and isinstance(target := _unwrap(found), _Association):
-                shown = (
-                    f'"{target.factory}"'
-                    if isinstance(target.factory, str)
-                    else target.factory.__name__
-                )
-                given = ", ".join(
-                    f"{k.partition('__')[2]}={_pasteable(v)}"
-                    for k, v in passed.items()
-                    if k.startswith(f"{head}__")
-                )
-                raise FactoryError(
-                    f"{key!r}: deep overrides aren't supported."
-                    f" Override the association instead: {head}=association({shown}, {given})",
-                    factory=self.name,
-                )
         return _Plan(
             factory=self.name,
             definitions=definitions,
@@ -461,8 +442,10 @@ class _Definition:
             associations={
                 n
                 for n, v in definitions.items()
-                if isinstance(v, _Association) and n not in overrides
+                if isinstance(v, _Association) and n not in overrides and n not in deep
             },
+            deep=deep,
+            deep_keys=deep_keys,
             replaced={
                 key[:-3]: key
                 for key in passed
@@ -477,6 +460,57 @@ class _Definition:
             },
             modules={layer.body.__module__ for layer in layers},
         )
+
+    def _deep(self, attributes, overrides, declarations, trait_names, strategy):
+        """Deep keys by the attribute they reach: head -> (overrides, declarations), each without `head__`.
+
+        A key the factory declares whole, or whose head it doesn't declare, isn't deep: it goes
+        to the model as any other key would.
+        """
+        everywhere = {
+            n: v
+            for layer in [*self.lineage(), *self.visible_traits().values()]
+            for n, v in layer.attributes.items()
+        }
+        deep: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {}
+        for slot, layer in ((0, overrides), (1, declarations)):
+            for key, value in layer.items():
+                head, _, rest = key.partition("__")
+                if rest and key not in everywhere and head in everywhere:
+                    deep.setdefault(head, ({}, {}))[slot][rest] = value
+        passed = {**declarations, **overrides}
+        for head, (given, declared) in deep.items():
+            key = f"{head}__{next(iter({**declared, **given}))}"
+            if head not in attributes:
+                owner = next(
+                    t for t in self.visible_traits().values() if head in t.attributes
+                )
+                keys = ", ".join(
+                    f"{head}__{k}={_pasteable(v)}"
+                    for k, v in {**declared, **given}.items()
+                )
+                traits = "".join(f'"{t}", ' for t in [*trait_names, owner.name])
+                raise FactoryError(
+                    f"{key!r}: {head!r} is declared only in trait {owner.name!r}."
+                    f" Apply it: {strategy}({self.name}, {traits}{keys})",
+                    factory=self.name,
+                )
+            for other in (head, f"{head}_id"):
+                if other in passed:
+                    raise FactoryError(
+                        f"{key!r} reaches into {head!r}, but {other}= is given too, and replaces it."
+                        f" Pass one: set the value on what's passed as {head}=,"
+                        f" or drop {other}= to keep the declared association.",
+                        factory=self.name,
+                    )
+            value = _unwrap(attributes[head])
+            if not (isinstance(value, _Association) or _is_lazy(value)):
+                raise FactoryError(
+                    f"{key!r}: {head!r} isn't an association, so a deep key has nothing"
+                    f" to reach into. Pass the whole value: {head}=...",
+                    factory=self.name,
+                )
+        return deep
 
 
 @dataclass
@@ -494,6 +528,10 @@ class _Plan:
     associations: set[str]
     # Associations not made because an override gave their `<name>_id`: name -> that key.
     replaced: dict[str, str]
+    # Deep keys by the association they reach: name -> (overrides, declarations).
+    deep: dict[str, tuple[dict[str, Any], dict[str, Any]]]
+    # The deep keys as passed, `name__key`, so no check reads them as the model's.
+    deep_keys: set[str]
     model: Callable[..., Any]
     # By kind, in layer order.
     callbacks: dict[str, list[Callable[..., Any]]]
@@ -592,6 +630,8 @@ class _Evaluator:
         self.values = {}
         self.resolving = []
         self.noted = None  # the exception this build last annotated
+        self.unmerged = dict(plan.deep)  # deep keys no association() has taken yet
+        self.merged = {}  # attribute -> the association a deep key reached
 
     def attributes(self):
         names = self.plan.definitions.keys()  # declaration order
@@ -618,6 +658,8 @@ class _Evaluator:
         self.resolving.append(name)
         try:
             value = self.evaluate(name, self.plan.definitions[name])
+            if name in self.plan.deep:
+                self.check_merged(name, value)
             if marker := _marker_in(value):
                 raise FactoryError(_never_evaluated(name, marker, value))
             self.values[name] = value
@@ -656,6 +698,47 @@ class _Evaluator:
         if _is_lazy(value):
             return self.call(name, value)
         return value if given else _fresh(value)
+
+    def check_merged(self, name, value):
+        """The deep keys for name reached the one association it made, and that is its value."""
+        given, declared = self.plan.deep[name]
+        keys = ", ".join(f"{name}__{k}=" for k in {**declared, **given})
+        where = _where(_source(self.plan.definitions[name]))
+        if name in self.unmerged:
+            raise self.error(
+                f"{keys} reaches into {name!r}, but it made no association() this build,"
+                f" so there was nothing to merge into. Pass the whole value: {name}=...{where}"
+            )
+        if value is not self.merged[name]:
+            raise self.error(
+                f"{name!r} returned a {type(value).__name__}, not the association it made,"
+                f" so {keys} can't reach it. Pass the whole value: {name}=...{where}"
+            )
+
+    def take_deep(self, name, assoc):
+        """The deep keys for the association name is making now: (overrides, declarations), or None."""
+        if name not in self.plan.deep:
+            return None
+        given, declared = self.plan.deep[name]
+        keys = ", ".join(f"{name}__{k}=" for k in {**declared, **given})
+        if name in self.merged:
+            raise self.error(
+                f"{name!r} makes more than one association(), so {keys} can't tell which to"
+                f" reach. Give the other one its own attribute and take it as a parameter,"
+                f" or pass the whole value: {name}=...{_where(_source(self.plan.definitions[name]))}"
+            )
+        if isinstance(assoc.factory, str) and assoc.factory in _registry:
+            target = _registry[assoc.factory]
+            traits, attributes = target.visible_traits(), target.keys()
+            for key in {**declared, **given}:
+                first = key.partition("__")[0]
+                if first in traits and first not in attributes:
+                    raise self.error(
+                        f"'{name}__{key}': {first!r} is a trait of {assoc.factory!r}, and a deep key"
+                        f" sets an attribute. To apply the trait, pass the whole association:"
+                        f" {name}=association({assoc.factory!r}, {first!r}, ...)"
+                    )
+        return self.unmerged.pop(name)
 
     def error(self, message):
         """A FactoryError raised by this build: its message says where, so it needs no note here."""
@@ -745,15 +828,36 @@ class _Evaluator:
 
     def associate(self, assoc, name=None, given=True):
         name = name or (self.resolving[-1] if self.resolving else None)
+        deep = self.take_deep(name, assoc)
+        if deep is None:
+            return self.make(assoc, name, given, deep)
+        try:
+            made = self.merged[name] = self.make(assoc, name, given, deep)
+        except Exception as e:
+            keys = ", ".join(f"{name}__{k}=" for k in {**deep[1], **deep[0]})
+            e.add_note(
+                f"{keys} went to association({_shown(assoc.factory)}),"
+                f" the first association() {name!r} made."
+            )
+            raise
+        return made
+
+    def make(self, assoc, name, given, deep):
         # attributes_for omits associations, but a dependent attribute may still need the object.
         strategy = "create" if self.strategy == "create" else "build"
         if not isinstance(assoc.factory, str):
-            overrides = assoc.overrides
-            if not given:  # written in a body: evaluated like this factory's attributes
-                overrides = {
+            more_given, more_declared = deep or ({}, {})
+            passed = assoc.overrides if given else {}
+            # Written in a body: evaluated like this factory's attributes.
+            declared = {**({} if given else assoc.overrides), **more_declared}
+            overrides = {
+                **passed,
+                **{
                     key: self.declared_for_factory_boy(name, assoc.factory, key, value)
-                    for key, value in overrides.items()
-                }
+                    for key, value in declared.items()
+                },
+                **more_given,
+            }
             return _run_factory_boy(strategy, assoc.factory, assoc.traits, overrides)
         if assoc.factory not in _registry:
             what = f"{name!r} is an association" if name else "an association"
@@ -784,6 +888,18 @@ class _Evaluator:
         overrides, declarations = (
             (assoc.overrides, assoc.declarations) if given else ({}, assoc.overrides)
         )
+        if deep is not None:  # a deep key beats what the factory declared, given or not
+            more_given, more_declared = deep
+            declarations = {
+                **{
+                    k: v for k, v in (declarations or {}).items() if k not in more_given
+                },
+                **more_declared,
+            }
+            overrides = {
+                **{k: v for k, v in overrides.items() if k not in more_declared},
+                **more_given,
+            }
         return _run(
             strategy, assoc.factory, assoc.traits, overrides, (label, key), declarations
         )
@@ -807,14 +923,15 @@ def _run(strategy, factory, traits, overrides, via=None, declarations=None):
     definition = _lookup(target)
     for name, value in overrides.items():
         _refuse_factory_boy_declaration(name, value, target, called=False)
-    plan = definition.resolve(traits, overrides, declarations)
+    plan = definition.resolve(traits, overrides, declarations, strategy)
     passed = {**(declarations or {}), **overrides}
+    to_model = {k: v for k, v in passed.items() if k not in plan.deep_keys}
     is_dict = isinstance(plan.model, type) and issubclass(plan.model, dict)
     _reject_trait_keywords(strategy, definition, overrides, is_dict)
     if is_dict:
-        _reject_undeclared(strategy, definition, passed)
+        _reject_undeclared(strategy, definition, to_model)
     elif strategy == "attributes_for" or definition.takes_any_keyword:
-        _reject_near_misses(strategy, definition, passed)
+        _reject_near_misses(strategy, definition, to_model)
     building = _building.get()
     if building:
         log = building[-1].log

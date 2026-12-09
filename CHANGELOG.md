@@ -2,7 +2,13 @@
 
 ## Unreleased
 
+### What you must do
+
+- Pass a key containing `__` whose first part names a declared attribute as the whole value, or declare it whole: `f.meta__tag = ...`. Applies if a model taking `**kwargs` received such a key, `build(event, payload__kind="x")` where the factory declares `payload`: it now reaches into `payload` as a deep key, and is an error unless `payload` is an association.
+
 ### Added
+
+- Deep keys: `create(step, template__subject="Welcome")` sets an attribute of the association the factory declares, keeping its traits, keywords and anything a lambda passed it, such as `company=campaign.company`. They nest, follow the parent's strategy, and work in `association()`'s overrides too.
 
 - `pytest --factories` lists every factory the tests import, with its file:line, then exits without running tests. With `-v`, it adds each factory's attributes, traits and callbacks.
 

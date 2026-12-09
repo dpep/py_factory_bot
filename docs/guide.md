@@ -235,14 +235,19 @@ def workspace():
 w = create(workspace)
 assert w.task.account is w.account
 assert len(w.items) == 2
+shipped = create(workspace, task__title="Ship it")
+assert shipped.task.title == "Ship it"
+assert shipped.task.account is shipped.account
 ```
 
 `association()` called during a build, from a lambda or a callback, builds or creates right away with the parent's strategy. That's how an association takes overrides from other attributes (`task` above), and how the parent gets a list of them (`items`). Each child in such a list makes its own associations, so a child that points back at its parent gets a new one: use [Has-many](#has-many) there. Its overrides are used as given, as `build()`'s are: `name=fake.first_name` gives a name, but any other function is stored.
 
+A deep key, `task__title="Ship it"`, sets an attribute of the association the factory makes: its traits and keywords stay, and so does what a lambda passed it, so the task above still gets the workspace's account. Deep keys nest to any depth, follow the parent's strategy like the association itself, and make `attributes_for` include the association. A deep key is an error, saying what to write instead, when the attribute isn't an association; when it names a trait of the target (pass the whole association to apply one); beside `task=` or `task_id=`; or when the lambda makes no association that build, more than one, or returns something else, like a list.
+
 To replace one at build time:
 
 - `account=acme` uses your object.
-- `account=association(account, plan="pro")` makes one your way.
+- `account=association(account, "enterprise")` makes one your way, from scratch: the declared traits and keywords don't apply.
 - `account_id=7` skips the association and passes `account_id=7` to the model; anything that depends on `account` then raises. This works only for an attribute declared as `association(...)`, and assumes the foreign key is named `<association>_id`: always true in Django, a convention in SQLAlchemy.
 - `account=None` makes none.
 

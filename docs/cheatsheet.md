@@ -95,10 +95,13 @@ def book():
 
 
 assert build(book)["author"] == {"name": "Frank"}
+assert build(book, author__name="Bea")["author"] == {
+    "name": "Bea"
+}  # into the declared one
 assert build(book, author_id=7) == {"title": "Dune", "author_id": 7}  # makes none
 ```
 
-An association follows the parent's strategy: `build` builds it, `create` creates it first, `attributes_for` leaves it out. Override it with an object (`author=ann`), another association (`author=association(author, name="Bea")`), `author_id=7`, or `author=None`. Details: [Associations](guide.md#associations).
+An association follows the parent's strategy: `build` builds it, `create` creates it first, `attributes_for` leaves it out. A deep key, `author__name="Bea"`, sets an attribute of the association the factory makes, keeping its traits, keywords and anything it took from other attributes, even when a lambda makes it; nest for deeper levels. To replace it instead: an object (`author=ann`), another association (`author=association(author, "famous")`), `author_id=7`, or `author=None`. Details: [Associations](guide.md#associations).
 
 **Has-many.** When each child holds the key to its parent, as `book["author"]` does, create the children after the parent is saved, and pass the parent in:
 
@@ -219,7 +222,9 @@ Each raises at definition or build, with a message that shows the fix. A clock o
 | `f.created = datetime.now()` or `f.id = str(uuid4())` | `f.created = datetime.now`, or `f.id = lambda: str(uuid4())` |
 | `f.author = build(author)` in a body | `f.author = association(author)` |
 | `f.email = f.name + "@x.com"` | `f.email = lambda name: name + "@x.com"` |
-| `build(book, author__name="Bea")` | `build(book, author=association(author, name="Bea"))` |
+| `build(book, author__name="Bea")` where `author` is no association | `author=...`, the whole value |
+| `build(book, author__famous=True)`, where `famous` is a trait of `author` | `author=association(author, "famous")` |
+| A deep key into a lambda that makes no association, or several, or returns a list | `author=...`, the whole value; or give each association its own attribute |
 | `build(user, admin=True)`, where `admin` is a trait | `build(user, "admin")` |
 | `f.tags = [sequence(...)]` (a marker in a container) | its own attribute, `transient()` if the model shouldn't get it, and a lambda that takes it |
 | `lambda name="x": ...` | `lambda name: ...` |
