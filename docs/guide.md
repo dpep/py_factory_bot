@@ -13,6 +13,7 @@ The manual. For the whole API on one page, read the [cheat sheet](https://github
 - [Gotchas](#gotchas)
 - [Organizing factories](#organizing-factories)
 - [Test isolation](#test-isolation)
+- [Without pytest](#without-pytest)
 - [Type checkers](#type-checkers)
 - [Recipes](#recipes)
 - [Logging](#logging)
@@ -180,6 +181,8 @@ assert build(moderator) == {"name": "Ann", "role": "moderator"}
 
 `association(factory, *traits, **overrides)` makes another factory's object with the parent's strategy: `create` creates it first, so it's saved before the row that points at it, `build` builds it, and `attributes_for` leaves it out.
 
+Each association makes its own objects, so two siblings that should share a parent get one each. To share it, derive one association from the other in a lambda: `f.task = lambda account: association(task, account=account)` below, or `f.template = lambda campaign: association(template, company=campaign.company)` to reach through one.
+
 ```python
 from dataclasses import dataclass
 
@@ -238,6 +241,8 @@ assert len(w.items) == 2
 shipped = create(workspace, task__title="Ship it")
 assert shipped.task.title == "Ship it"
 assert shipped.task.account is shipped.account
+whole = create(workspace, task=create(task, title="Ship it"))
+assert whole.task.account is not whole.account  # passed whole: its own account
 ```
 
 `association()` called during a build, from a lambda or a callback, builds or creates right away with the parent's strategy. That's how an association takes overrides from other attributes (`task` above), and how the parent gets a list of them (`items`). Each child in such a list makes its own associations, so a child that points back at its parent gets a new one: use [Has-many](#has-many) there. Its overrides are used as given, as `build()`'s are: `name=fake.first_name` gives a name, but any other function is stored.
@@ -251,6 +256,8 @@ To replace one at build time:
 - `account_id=7` skips the association and passes `account_id=7` to the model; anything that depends on `account` then raises. This works only for an attribute declared as `association(...)`, and assumes the foreign key is named `<association>_id`: always true in Django, a convention in SQLAlchemy.
 - `account=None` makes none.
 
+An object you pass whole skips the declaration, its keywords and what a lambda derives: `create(workspace, task=create(task, title="Ship it"))` gives the task an account of its own, not the workspace's. Ruby factory_bot users reach for this form; to change one attribute and keep the rest, use the deep key, `task__title="Ship it"`.
+
 
 ## Strategies
 
@@ -258,7 +265,7 @@ To replace one at build time:
 |---|---|---|---|---|---|
 | `build` | the object | runs | no | no | built |
 | `create` | the object | runs | yes | runs | created |
-| `attributes_for` | a dict | no | no | no | left out unless you pass one |
+| `attributes_for` | a dict | no | no | no | left out unless you pass one or a deep key reaches it |
 
 Every strategy takes `(factory, *traits, **overrides)`. `build_list(factory, n, ...)` and `create_list(factory, n, ...)` make `n` with the same traits and overrides. Transients never appear in a result.
 
@@ -272,6 +279,8 @@ Every strategy takes `(factory, *traits, **overrides)`. `build_list(factory, n, 
 - `persist_with(fn)` calls `fn(obj)`.
 - `persist_with(session)` adds each object to a SQLAlchemy `Session` or `scoped_session` and flushes, never commits. A callable object whose class doesn't define `add` and `flush`, such as a `Mock()`, is called as a function instead.
 - `persist_with(None)` goes back to `obj.save()`.
+
+A model with no `save()`, such as a plain dataclass, needs a `persist_with` before `create` works: call it at the top of `tests/conftest.py`, or in the fixture that owns your storage.
 
 The most recent call wins. Under pytest, a `persist_with` lasts until the test or fixture that set it ends; one made at import, such as at the top of `conftest.py`, applies to every test. A class or an `async def` is an error, since calling it would save nothing. When a save fails, the error names the `persist_with` call that set it.
 
@@ -425,7 +434,7 @@ Tests then use `build("user")`, or `from factories import user` for types.
 
 `import factories` works with pytest's default import mode when `tests/` has no `__init__.py`. If `tests/` is a package, write `from . import factories` in the conftest, and `from tests.factories import user` in tests. Under `--import-mode=importlib`, add `pythonpath = ["tests"]` to your pytest config.
 
-Define factories at module level, not in tests or fixtures: names are global, and defining one twice is an error. To redefine one in a REPL, call `clear_factories()` first. Reloading a module, with `importlib.reload()` or IPython's autoreload, redefines its factories; as with a reloaded class, a child in a module that wasn't reloaded keeps the parent it was defined with.
+Define factories at module level, not in tests or fixtures: names are global, and defining one twice is an error. To redefine one in a REPL, call `clear_factories()` first. Reloading a module, with `importlib.reload()` or IPython's autoreload, redefines its factories; as with a reloaded class, a child in a module that wasn't reloaded keeps the parent it was defined with. A reload also restarts the module's sequences at 1, so a `create` in a shell after autoreload can hit a unique constraint on a row saved before the reload.
 
 `pytest --factories` lists every factory the tests import, then exits without running them. Each line gives a factory, its parent if it has one, and where it's defined, relative to the rootdir. With `-v`, each factory's own attributes, traits and callbacks are indented under it: attributes on one line in declaration order, marked `name (transient)` or `name (association to factory)`. A child shows only what it adds to its parent. For the layout above, `pytest --factories -v` prints:
 
@@ -458,6 +467,27 @@ The pytest plugin:
 Database rows are your test framework's job: Django's `TestCase` and the SQLAlchemy fixture below roll back.
 
 `pytest -p no:factory_bot` turns the plugin off, and all three go with it: `fake` isn't reseeded, and a fixture's `persist_with` outlives the fixture, so later tests save through it. Without the plugin, undo it in the fixture's teardown with `persist_with(None)`.
+
+
+## Without pytest
+
+pytest runs `unittest.TestCase` classes with the plugin, so they get per-test seeding and `persist_with` cleanup like any test. Under another runner, such as `python -m unittest` or Django's `manage.py test`, nothing seeds `fake`, and a `persist_with` lasts for the whole process. Seed from the test's id in `setUp`, and set `persist_with` once at import or undo it in `tearDown`:
+
+```python
+import unittest
+
+
+class EventTests(unittest.TestCase):
+    def setUp(self):
+        fake.seed(self.id())  # the same data alone or in the suite
+        persist_with(saved.append)
+
+    def tearDown(self):
+        persist_with(None)
+
+    def test_create(self):
+        assert create(event) in saved
+```
 
 
 ## Type checkers
@@ -594,7 +624,7 @@ assert article_.tags.count() == 2
 
 ### Django passwords
 
-Set the plain password and hash it with `set_password` in an `after_build`, which runs before `create` saves. Callers pass `password=` as before, and `user._password` holds the plain password, as Django's own `set_password` leaves it, on `build` too.
+Set the plain password and hash it with `set_password` in an `after_build`, which runs before `create` saves. Callers pass `password=`, and `user._password` holds the plain password, as Django's own `set_password` leaves it, on `build` too.
 
 <!-- doctest: django-passwords -->
 ```python
