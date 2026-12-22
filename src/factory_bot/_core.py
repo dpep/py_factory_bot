@@ -40,8 +40,8 @@ _sequences: weakref.WeakSet["_Sequence"] = weakref.WeakSet()
 _stack: ContextVar[tuple["_Definition", ...]] = ContextVar(
     "factory_bot_stack", default=()
 )
-# True while a build makes an association that deep keys reach; nested merges leave the note to it.
-_merging: ContextVar[bool] = ContextVar("factory_bot_merging", default=False)
+# While a build makes an association that deep keys reach: their path as written, `head__`.
+_merging: ContextVar[str] = ContextVar("factory_bot_merging", default="")
 _building: ContextVar[tuple["_Evaluator", ...]] = ContextVar(
     "factory_bot_building", default=()
 )
@@ -787,8 +787,8 @@ class _Evaluator:
                     f" sets an attribute. To apply the trait, pass the whole association{keeping}:"
                     f" {name}=association({args})"
                 )
-        outermost = not _merging.get()
-        token = _merging.set(True)
+        outermost = not _merging.get()  # nested merges leave the note to it
+        token = _merging.set(f"{_merging.get()}{name}__")
         try:
             return self.make(assoc, name, given_assoc, (given, declared))
         except Exception as e:
@@ -908,8 +908,10 @@ class _Evaluator:
             if given
             else ({}, assoc.overrides)
         )
+        written = {}
         if deep is not None:  # a deep key beats what the factory declared, given or not
             more_given, more_declared = deep
+            written = {k: _merging.get() + k for k in {**more_declared, **more_given}}
             declarations = {
                 **{k: v for k, v in declarations.items() if k not in more_given},
                 **more_declared,
@@ -953,7 +955,13 @@ class _Evaluator:
                     f"circular association: {' -> '.join([*chain, label])}"
                 )
         return _run(
-            strategy, assoc.factory, assoc.traits, overrides, (label, key), declarations
+            strategy,
+            assoc.factory,
+            assoc.traits,
+            overrides,
+            (label, key),
+            declarations,
+            written,
         )
 
 
@@ -961,7 +969,10 @@ class _Evaluator:
 _FACTORY_BOY_PARAMETERS = {"o", "obj", "self", "instance", "create", "extracted"}
 
 
-def _run(strategy, factory, traits, overrides, via=None, declarations=None):
+def _run(
+    strategy, factory, traits, overrides, via=None, declarations=None, written=None
+):
+    """written: the keys deep keys gave, as the caller wrote them."""
     target = _target(factory)
     if _defining_factory() is not None:
         shown = _shown(target)
@@ -982,7 +993,7 @@ def _run(strategy, factory, traits, overrides, via=None, declarations=None):
     is_dict = isinstance(plan.model, type) and issubclass(plan.model, dict)
     _reject_trait_keywords(strategy, definition, overrides, is_dict)
     if is_dict:
-        _reject_undeclared(strategy, definition, to_model)
+        _reject_undeclared(strategy, definition, to_model, written or {})
     elif strategy == "attributes_for" or definition.takes_any_keyword:
         _reject_near_misses(strategy, definition, to_model)
     building = _building.get()
@@ -1094,12 +1105,25 @@ def _reject_trait_keywords(strategy, definition, overrides, is_dict):
         )
 
 
-def _reject_undeclared(strategy, definition, passed):
+def _reject_undeclared(strategy, definition, passed, written):
     # A dict model takes any key, so nothing downstream would catch a typo.
     model = definition.resolved_model()
     keys = definition.keys() | getattr(model, "__required_keys__", set())
     keys |= getattr(model, "__optional_keys__", set())  # a TypedDict's own
     for name in passed:
+        if name in written and name not in keys:
+            path = written[name].removesuffix(name)
+            close = difflib.get_close_matches(name, list(keys), n=1)
+            fix = (
+                f" Did you mean {path}{close[0]}=?"
+                if close
+                else " A deep key sets an attribute the factory declares; to add another key,"
+                f" pass the whole value: {path.removesuffix('__')}=..."
+            )
+            raise FactoryError(
+                f"{written[name]}=: {definition.name!r} declares no {name!r}.{fix}",
+                factory=definition.name,
+            )
         if name not in keys:
             raise FactoryError(
                 f"{name!r} is not an attribute of this factory.{_suggest(name, keys)}"

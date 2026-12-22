@@ -365,12 +365,26 @@ def test_a_misspelt_deep_key_is_refused_by_the_target():
 
     @factory(dict)
     def jar():
-        f.label = association(label)
+        f.lid = association(label)
 
-    with pytest.raises(FactoryError, match=r"'txt' is not an attribute") as excinfo:
-        build(jar, label__txt="y")
-    assert "while building factory 'jar', attribute 'label'" in "\n".join(
+    @factory(dict)
+    def shelf():
+        f.jar = association(jar)
+
+    with pytest.raises(FactoryError) as excinfo:
+        build(jar, lid__txt="y")
+    assert str(excinfo.value) == (
+        "Factory 'label': lid__txt=: 'label' declares no 'txt'. Did you mean lid__text=?"
+    )
+    assert "while building factory 'jar', attribute 'lid'" in "\n".join(
         excinfo.value.__notes__
+    )
+    with pytest.raises(FactoryError) as excinfo:
+        build(shelf, jar__lid__colour="red")
+    assert str(excinfo.value) == (
+        "Factory 'label': jar__lid__colour=: 'label' declares no 'colour'."
+        " A deep key sets an attribute the factory declares; to add another key,"
+        " pass the whole value: jar__lid=..."
     )
 
 
