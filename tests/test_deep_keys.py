@@ -219,6 +219,21 @@ def test_a_deep_key_into_a_plain_attribute_says_to_pass_the_whole_value():
     )
 
 
+def test_a_deep_key_into_an_unapplied_traits_plain_attribute_says_to_pass_the_whole_value():
+    @factory(dict)
+    def event():
+        @trait
+        def rich():
+            f.payload = {"a": 1}
+
+    with pytest.raises(FactoryError) as excinfo:
+        build(event, payload__kind="y")
+    assert str(excinfo.value) == (
+        "Factory 'event': payload__kind=: 'payload' isn't an association,"
+        " so a deep key has nothing to reach into. Pass the whole value: payload=..."
+    )
+
+
 @pytest.mark.parametrize("other", ["template", "template_id"])
 def test_a_deep_key_beside_the_whole_association_says_to_pass_one(other):
     with pytest.raises(FactoryError) as excinfo:

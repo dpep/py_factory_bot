@@ -486,6 +486,13 @@ class _Definition:
         passed = {**declarations, **overrides}
         for head, (given, declared) in deep.items():
             key = f"{head}__{next(iter({**declared, **given}))}"
+            value = _unwrap(attributes.get(head, everywhere[head]))
+            if not (isinstance(value, _Association) or _is_lazy(value)):
+                raise FactoryError(
+                    f"{key}=: {head!r} isn't an association, so a deep key has nothing"
+                    f" to reach into. Pass the whole value: {head}=...",
+                    factory=self.name,
+                )
             if head not in attributes:
                 owner = next(
                     t for t in self.visible_traits().values() if head in t.attributes
@@ -508,13 +515,6 @@ class _Definition:
                         f" or drop {other}= to keep the declared association.",
                         factory=self.name,
                     )
-            value = _unwrap(attributes[head])
-            if not (isinstance(value, _Association) or _is_lazy(value)):
-                raise FactoryError(
-                    f"{key}=: {head!r} isn't an association, so a deep key has nothing"
-                    f" to reach into. Pass the whole value: {head}=...",
-                    factory=self.name,
-                )
         return deep
 
 
