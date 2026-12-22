@@ -4,20 +4,19 @@
 
 ### What you must do
 
-- Declare the key whole, `f.payload__kind = ...`, or pass the value it reaches whole, `payload=...`. Applies if a model taking `**kwargs` received a key like `payload__kind="x"` while the factory declares `payload`: the key now reaches into `payload` as a deep key, an error unless `payload` is an association.
-- Pass either the whole association or a deep key into it, not both. Applies if a call to an `as_factory_boy()` class passed a deep key, `author__name=`, along with `author=` or `author_id=`, or into an `author` that the association around it passes whole, `association(post, author=...)`: the deep key made a new author in place of the one passed, and it is now the error `build()` gives.
+- Pass the whole value, `payload=...`, or declare the key itself, `f.payload__kind = ...`. Applies if a call passes a key like `payload__kind="x"` to a factory whose model takes `**kwargs` and which declares `payload` as a plain attribute: the model got the key as given, and it is now an error, since `payload__kind=` is a deep key and reaches only into an association.
+- Pass either the whole association or a deep key into it, not both. Applies if a call to an `as_factory_boy()` class passes a deep key, `author__name=`, along with `author=` or `author_id=`, or inside an association that passes `author=` whole, `association(post, author=...)`: the deep key made a new author in place of the one passed, and it is now the error `build()` gives.
 
 ### Added
 
-- Deep keys: `create(step, template__subject="Welcome")` sets an attribute of the association the factory declares, keeping its traits, keywords and anything a lambda passed it, such as `company=campaign.company`. The association is one declared with `association(...)`, or the one a lambda returns, when that is the only one it makes. Deep keys nest, follow the parent's strategy, and work in `association()`'s overrides too.
-
-- `pytest --factories` lists every factory the tests import, with its file:line, then exits without running tests. With `-v`, it adds each factory's attributes, traits and callbacks.
+- Deep keys: `create(step, template__subject="Welcome")` sets `subject` on the template the factory makes, keeping its traits, keywords and anything a lambda passed it, such as `company=campaign.company`. A deep key reaches an association declared with `association(...)`, or the one a lambda makes and returns. Deep keys nest, follow the parent's strategy, bring the association into `attributes_for`, and work in `association()`'s overrides. Anything else is an error showing what to write.
+- `pytest --factories` lists every factory the tests import, with its file:line, and exits without running tests. `-v` adds each factory's attributes, traits and callbacks, marking `name (transient)` and `name (association to factory)`.
 
 ### Changed
 
-- Reloading a module, with `importlib.reload()` or IPython's autoreload, redefines its factories instead of raising "already defined".
-- An `as_factory_boy()` class merges a deep key, `author__email="q"`, into the association the build makes, as `build(post, author__email="q")` does: the one a trait applied with `by_famous=True` declares, else the factory's own, never that of a trait left off. Keywords the declared association passes to a factory_boy class, `association(UserFactory, name=lambda: "Ann")`, are evaluated with a deep key too, as they are without one.
-- A `head__key=` the model rejects, because the factory declares no `head`, gets a note listing the associations a deep key can start from.
+- Reloading a module, with `importlib.reload()` or IPython's autoreload, redefines its factories, and their sequences restart at 1. The same name defined in another file is still "already defined", naming both files.
+- An `as_factory_boy()` class sends a deep key, `author__email="q"`, to the association the build makes, as `build(post, author__email="q")` does: the one declared by a trait the call turns on, `by_famous=True`, else the factory's own, never one from a trait left off. Keywords the declared association passes to a factory_boy class, `association(UserFactory, name=lambda: "Ann")`, are evaluated with a deep key as without one.
+- A deep key naming a trait, `author__famous=True`, suggests the whole association with the traits and keywords its declaration passes. A `head__key=` the model rejects, because the factory declares no `head`, gets a note listing the associations a deep key can start from.
 
 ## 0.2.1 - 2026-12-07
 
