@@ -5,6 +5,7 @@
 ### What you must do
 
 - Declare the key whole, `f.payload__kind = ...`, or pass the value it reaches whole, `payload=...`. Applies if a model taking `**kwargs` received a key like `payload__kind="x"` while the factory declares `payload`: the key now reaches into `payload` as a deep key, an error unless `payload` is an association.
+- Pass either the whole association or a deep key into it, not both. Applies if a call to an `as_factory_boy()` class passed a deep key, `author__name=`, along with `author=` or `author_id=`, or into an `author` that the association around it passes whole, `association(post, author=...)`: the deep key made a new author in place of the one passed, and it is now the error `build()` gives.
 
 ### Added
 
@@ -15,6 +16,7 @@
 ### Changed
 
 - Reloading a module, with `importlib.reload()` or IPython's autoreload, redefines its factories instead of raising "already defined".
+- An `as_factory_boy()` class merges a deep key, `author__email="q"`, into the association the build makes, as `build(post, author__email="q")` does: the one a trait applied with `by_famous=True` declares, else the factory's own, never that of a trait left off. Keywords the declared association passes to a factory_boy class, `association(UserFactory, name=lambda: "Ann")`, are evaluated with a deep key too, as they are without one.
 
 ## 0.2.1 - 2026-12-07
 

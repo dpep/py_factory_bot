@@ -208,46 +208,46 @@ def _flatten(kwargs):
     return flat
 
 
-def _translate(definition, kwargs):
+def _translate(definition, kwargs, passed=()):
     """factory_boy keywords as a factory_bot call, (traits, overrides).
 
     admin=True applies trait admin and admin=False leaves it off; when admin is also an
     attribute, it is set to the flag as well. author__name= becomes
-    author=association(<author's factory>, name=), translated in turn, when author is an
-    association; any other deep key is left for factory_bot to merge or refuse. factory_boy
-    refuses one into an attribute the bridged class doesn't declare, such as an association a
-    lambda makes, before it gets here.
+    author=association(<author's factory>, name=), translated in turn, when the author this
+    build makes is an association to a factory_bot factory and nothing passes author= or
+    author_id= whole; any other deep key is left for factory_bot to merge or refuse. factory_boy refuses one into an attribute the bridged class doesn't
+    declare, such as an association a lambda makes, before it gets here.
     """
     traits = definition.visible_traits()
+    chosen = [k for k, v in kwargs.items() if k in traits and v is True]
+    # The layers this build uses, so a deep key reaches the association it makes.
+    layers = [*definition.lineage(), *(traits[t] for t in chosen)]
+    built = {n: _unwrap(v) for d in layers for n, v in d.attributes.items()}
     attributes = _attributes(definition)
-    chosen, overrides, deep = [], {}, {}
+    whole = {*passed, *kwargs}  # what this call, or the association around it, passes
+    overrides, deep = {}, {}
     for key, value in kwargs.items():
         head, _, rest = key.partition("__")
+        assoc = built.get(head)
         if (
             rest
-            and head not in kwargs
-            and isinstance(attributes.get(head), _Association)
+            and not {head, f"{head}_id"} & whole
+            and isinstance(assoc, _Association)
+            and isinstance(
+                assoc.factory, str
+            )  # factory_boy reads its own deep keys and traits
         ):
             deep.setdefault(head, {})[rest] = value
         elif key in traits and isinstance(value, bool):
-            if value:
-                chosen.append(key)
             if key in attributes:
                 overrides[key] = value
         else:
             overrides[key] = value
     for head, context in deep.items():
-        overrides[head] = _associate(attributes[head], context)
+        assoc = built[head]
+        applied, given = _translate(_lookup(assoc.factory), context, assoc.overrides)
+        # The body's overrides stay declarations, evaluated as the body wrote them.
+        overrides[head] = _Association(
+            assoc.factory, (*assoc.traits, *applied), given, assoc.overrides
+        )
     return chosen, overrides
-
-
-def _associate(assoc, context):
-    if not isinstance(
-        assoc.factory, str
-    ):  # factory_boy reads its own deep keys and traits
-        return _Association(assoc.factory, assoc.traits, {**assoc.overrides, **context})
-    traits, overrides = _translate(_lookup(assoc.factory), context)
-    # The body's overrides stay declarations, evaluated as the body wrote them.
-    return _Association(
-        assoc.factory, (*assoc.traits, *traits), overrides, assoc.overrides
-    )
