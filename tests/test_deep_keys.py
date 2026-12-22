@@ -14,6 +14,7 @@ from factory_bot import (
     f,
     factory,
     persist_with,
+    sequence,
     trait,
     transient,
 )
@@ -216,6 +217,20 @@ def test_a_deep_key_into_a_plain_attribute_says_to_pass_the_whole_value():
     assert str(excinfo.value) == (
         "Factory 'note': title__lower=: 'title' isn't an association,"
         " so a deep key has nothing to reach into. Pass the whole value: title=..."
+    )
+
+
+def test_a_deep_key_into_a_sequence_says_why_it_cant_reach_it():
+    @factory(dict)
+    def drip():
+        f.template = sequence(lambda n: association("template", subject=f"#{n}"))
+
+    with pytest.raises(FactoryError) as excinfo:
+        build(drip, template__body="Hi")
+    assert str(excinfo.value) == (
+        "Factory 'drip': template__body=: 'template' is a sequence, and a deep key reaches"
+        " only an association the factory declares, or the one a lambda returns."
+        " Pass the whole value: template=..."
     )
 
 

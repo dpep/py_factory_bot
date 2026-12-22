@@ -488,9 +488,14 @@ class _Definition:
             key = f"{head}__{next(iter({**declared, **given}))}"
             value = _unwrap(attributes.get(head, everywhere[head]))
             if not (isinstance(value, _Association) or _is_lazy(value)):
+                why = (
+                    "is a sequence, and a deep key reaches only an association the factory"
+                    " declares, or the one a lambda returns"
+                    if isinstance(value, _Sequence)
+                    else "isn't an association, so a deep key has nothing to reach into"
+                )
                 raise FactoryError(
-                    f"{key}=: {head!r} isn't an association, so a deep key has nothing"
-                    f" to reach into. Pass the whole value: {head}=...",
+                    f"{key}=: {head!r} {why}. Pass the whole value: {head}=...",
                     factory=self.name,
                 )
             if head not in attributes:
