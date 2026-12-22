@@ -224,7 +224,7 @@ Each raises at definition or build, with a message that shows the fix. A clock o
 | `f.email = f.name + "@x.com"` | `f.email = lambda name: name + "@x.com"` |
 | `build(book, author__name="Bea")` where `author` is no association | `author=...`, the whole value |
 | `build(book, author__famous=True)`, where `famous` is a trait of `author` | `author=association(author, "famous")` |
-| A deep key into a lambda that makes no association, or several, or returns a list | `author=...`, the whole value; or give each association its own attribute |
+| A deep key into a lambda that makes no association, or one beside the one it returns, or returns a list | `author=...`, the whole value; or give each association its own attribute |
 | `build(user, admin=True)`, where `admin` is a trait | `build(user, "admin")` |
 | `f.tags = [sequence(...)]` (a marker in a container) | its own attribute, `transient()` if the model shouldn't get it, and a lambda that takes it |
 | `lambda name="x": ...` | `lambda name: ...` |

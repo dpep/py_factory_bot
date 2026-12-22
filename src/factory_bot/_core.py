@@ -40,6 +40,8 @@ _sequences: weakref.WeakSet["_Sequence"] = weakref.WeakSet()
 _stack: ContextVar[tuple["_Definition", ...]] = ContextVar(
     "factory_bot_stack", default=()
 )
+# True while a build makes an association that deep keys reach; nested merges leave the note to it.
+_merging: ContextVar[bool] = ContextVar("factory_bot_merging", default=False)
 _building: ContextVar[tuple["_Evaluator", ...]] = ContextVar(
     "factory_bot_building", default=()
 )
@@ -601,6 +603,15 @@ class _Association(_Marker):
     def __repr__(self):
         return f"<association {_shown(self.factory)}>"
 
+    def __getattr__(self, attr):
+        if attr.startswith("__"):
+            raise AttributeError(attr)
+        raise AttributeError(
+            f"{self!r} has no {attr!r}: deep keys reach this attribute, so association() inside"
+            " its lambda returns the association to merge into, not the object."
+            " An attribute that reads the new object can't take deep keys: pass the whole value."
+        )
+
 
 class _Transient(_Marker):
     def __init__(self, value):
@@ -630,8 +641,8 @@ class _Evaluator:
         self.values = {}
         self.resolving = []
         self.noted = None  # the exception this build last annotated
-        self.unmerged = dict(plan.deep)  # deep keys no association() has taken yet
-        self.merged = {}  # attribute -> the association a deep key reached
+        # While a lambda that deep keys reach runs: the association() calls it makes, unbuilt.
+        self.deferring = None
 
     def attributes(self):
         names = self.plan.definitions.keys()  # declaration order
@@ -657,9 +668,11 @@ class _Evaluator:
             raise self.error(f"circular dependency: {cycle}")
         self.resolving.append(name)
         try:
-            value = self.evaluate(name, self.plan.definitions[name])
+            definition = self.plan.definitions[name]
             if name in self.plan.deep:
-                self.check_merged(name, value)
+                value = self.merge(name, definition)
+            else:
+                value = self.evaluate(name, definition)
             if marker := _marker_in(value):
                 raise FactoryError(_never_evaluated(name, marker, value))
             self.values[name] = value
@@ -699,34 +712,40 @@ class _Evaluator:
             return self.call(name, value)
         return value if given else _fresh(value)
 
-    def check_merged(self, name, value):
-        """The deep keys for name reached the one association it made, and that is its value."""
+    def merge(self, name, value):
+        """The association name declares, or its lambda returns, made with its deep keys merged in."""
         given, declared = self.plan.deep[name]
         keys = ", ".join(f"{name}__{k}=" for k in {**declared, **given})
-        where = _where(_source(self.plan.definitions[name]))
-        if name in self.unmerged:
-            raise self.error(
-                f"{keys} reaches into {name!r}, but it made no association() this build,"
-                f" so there was nothing to merge into. Pass the whole value: {name}=...{where}"
-            )
-        if value is not self.merged[name]:
-            raise self.error(
-                f"{name!r} returned a {type(value).__name__}, not the association it made,"
-                f" so {keys} can't reach it. Pass the whole value: {name}=...{where}"
-            )
-
-    def take_deep(self, name, assoc):
-        """The deep keys for the association name is making now: (overrides, declarations), or None."""
-        if name not in self.plan.deep:
-            return None
-        given, declared = self.plan.deep[name]
-        keys = ", ".join(f"{name}__{k}=" for k in {**declared, **given})
-        if name in self.merged:
-            raise self.error(
-                f"{name!r} makes more than one association(), so {keys} can't tell which to"
-                f" reach. Give the other one its own attribute and take it as a parameter,"
-                f" or pass the whole value: {name}=...{_where(_source(self.plan.definitions[name]))}"
-            )
+        where = _where(_source(value))
+        while isinstance(value, _Transient):
+            value = value.value
+        if isinstance(value, _Association):
+            assoc, given_assoc = value, False
+        else:  # a lambda: resolve() refused anything else
+            made = []
+            result = self.call(name, value, defer=made)
+            if not made:
+                raise self.error(
+                    f"{keys} reaches into {name!r}, but it made no association() this build,"
+                    f" so there was nothing to merge into. Pass the whole value: {name}=...{where}"
+                )
+            if not any(result is m for m in made):
+                raise self.error(
+                    f"{name!r} returned a {type(result).__name__}, not the association it made,"
+                    f" so {keys} can't reach it. Pass the whole value: {name}=...{where}"
+                )
+            inside = {id(m) for m in _nested_associations(result)}
+            if any(m is not result and id(m) not in inside for m in made):
+                raise self.error(
+                    f"{name!r} makes more than one association(), so {keys} can't tell which to"
+                    f" reach. Give the other one its own attribute and take it as a parameter,"
+                    f" or pass the whole value: {name}=...{where}"
+                )
+            built = {}
+            for m in made:  # inner ones first, as Python made them
+                if m is not result:
+                    built[id(m)] = self.make(_built_into(m, built), name, True, None)
+            assoc, given_assoc = _built_into(result, built), True
         if isinstance(assoc.factory, str) and assoc.factory in _registry:
             target = _registry[assoc.factory]
             traits, attributes = target.visible_traits(), target.keys()
@@ -738,7 +757,16 @@ class _Evaluator:
                         f" sets an attribute. To apply the trait, pass the whole association:"
                         f" {name}=association({assoc.factory!r}, {first!r}, ...)"
                     )
-        return self.unmerged.pop(name)
+        outermost = not _merging.get()
+        token = _merging.set(True)
+        try:
+            return self.make(assoc, name, given_assoc, (given, declared))
+        except Exception as e:
+            if outermost:
+                e.add_note(f"from {keys} given to {self.plan.factory!r}")
+            raise
+        finally:
+            _merging.reset(token)
 
     def error(self, message):
         """A FactoryError raised by this build: its message says where, so it needs no note here."""
@@ -751,8 +779,11 @@ class _Evaluator:
             e.add_note(f"while {verb} factory {self.plan.factory!r}{detail}")
             self.noted = e
 
-    def call(self, name, fn, *leading, kind="attribute"):
-        """kind: "callback" when fn is one, taking the instance first."""
+    def call(self, name, fn, *leading, kind="attribute", defer=None):
+        """kind: "callback" when fn is one, taking the instance first.
+
+        defer: a list that collects the association() calls fn makes, unbuilt, instead of building them.
+        """
         if _is_async(fn):
             raise self.error(
                 f"{name!r} is an async def, so calling it gives a coroutine, not a value."
@@ -788,7 +819,12 @@ class _Evaluator:
                     f"{self.missing_hint(dep, kind)}{_where(fn)}"
                 )
         args = [self.get(dep) for dep in positional]
-        result = fn(*leading, *args, **{dep: self.get(dep) for dep in keyword})
+        kwargs = {dep: self.get(dep) for dep in keyword}
+        outer, self.deferring = self.deferring, defer
+        try:
+            result = fn(*leading, *args, **kwargs)
+        finally:
+            self.deferring = outer
         if inspect.iscoroutine(result):
             result.close()  # else Python warns it was never awaited
             raise self.error(
@@ -827,20 +863,11 @@ class _Evaluator:
         return ""
 
     def associate(self, assoc, name=None, given=True):
+        if self.deferring is not None:
+            self.deferring.append(assoc)
+            return assoc
         name = name or (self.resolving[-1] if self.resolving else None)
-        deep = self.take_deep(name, assoc)
-        if deep is None:
-            return self.make(assoc, name, given, deep)
-        try:
-            made = self.merged[name] = self.make(assoc, name, given, deep)
-        except Exception as e:
-            keys = ", ".join(f"{name}__{k}=" for k in {**deep[1], **deep[0]})
-            e.add_note(
-                f"{keys} went to association({_shown(assoc.factory)}),"
-                f" the first association() {name!r} made."
-            )
-            raise
-        return made
+        return self.make(assoc, name, given, None)
 
     def make(self, assoc, name, given, deep):
         # attributes_for omits associations, but a dependent attribute may still need the object.
@@ -1516,6 +1543,34 @@ def _code_is(fn, *checks):
 
 def _is_async(fn):
     return _code_is(fn, inspect.iscoroutinefunction, inspect.isasyncgenfunction)
+
+
+def _nested_associations(value):
+    """The association markers nested in value: in an association's overrides, and in lists, tuples and dicts."""
+    if isinstance(value, _Association):
+        value = value.overrides
+    items = value.values() if isinstance(value, dict) else value
+    if isinstance(value, (dict, list, tuple)):
+        for v in items:
+            if isinstance(v, _Association):
+                yield v
+            yield from _nested_associations(v)
+
+
+def _built_into(assoc, built):
+    """assoc, with each nested association marker replaced by the object built for it."""
+
+    def swap(v):
+        if isinstance(v, _Association):
+            return built[id(v)]
+        if isinstance(v, (list, tuple)):
+            return type(v)(swap(x) for x in v)
+        if isinstance(v, dict):
+            return {k: swap(x) for k, x in v.items()}
+        return v
+
+    overrides = {k: swap(v) for k, v in assoc.overrides.items()}
+    return _Association(assoc.factory, assoc.traits, overrides, assoc.declarations)
 
 
 def _unwrap(value):

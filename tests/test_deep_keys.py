@@ -247,20 +247,70 @@ def test_a_lambda_that_makes_no_association_is_refused():
     assert build(post, anonymous=False, author__name="Bea")["author"].name == "Bea"
 
 
-def test_a_lambda_that_makes_two_associations_is_refused():
+def test_a_deep_key_reaches_the_association_a_lambda_returns_not_one_nested_in_it():
     @factory(dict)
     def pair():
-        f.template = lambda: association("template", company=association("company"))
+        f.template = lambda: association(
+            "template", company=association("company", name="Inner")
+        )
 
-    with pytest.raises(TypeError, match="'subject'") as excinfo:
-        build(pair, template__subject="Hi")  # the inner one takes it
-    assert (
-        "went to association('company'), the first association() 'template' made"
-        in ("\n".join(excinfo.value.__notes__))
-    )
-    with pytest.raises(FactoryError, match=r"more than one association\(\)"):
-        build(pair, template__name="Hi")  # company takes name; then template is refused
-    assert build(pair)["template"].company.name == "Acme"  # without one, still fine
+    made = build(pair, template__subject="Welcome")["template"]
+    assert (made.subject, made.company.name) == ("Welcome", "Inner")
+
+
+def test_associations_nested_in_a_list_or_dict_are_built_and_passed():
+    @factory(dict)
+    def tagged():
+        f.label = "x"
+        f.owners = list
+        f.meta = dict
+
+    @factory(dict)
+    def shelf():
+        f.item = lambda: association(
+            "tagged",
+            owners=[association("company", name="A")],
+            meta={"by": (association("company", name="B"),)},
+        )
+
+    item = build(shelf, item__label="y")["item"]
+    assert item["label"] == "y"
+    assert [c.name for c in item["owners"]] == ["A"]
+    assert item["meta"]["by"][0].name == "B"
+
+
+def test_a_lambda_that_makes_two_separate_associations_is_refused_before_building():
+    built = []
+
+    @factory(dict)
+    def pair():
+        f.template = lambda: (association("logged_company"), association("template"))[1]
+
+    @factory(Company)
+    def logged_company():
+        f.name = lambda: built.append("company") or "Acme"
+
+    with pytest.raises(FactoryError, match=r"more than one association\(\)") as excinfo:
+        build(pair, template__subject="Hi")
+    assert "pass the whole value: template=..." in str(excinfo.value)
+    assert built == []
+    assert build(pair)["template"].subject == "Hi"  # without deep keys, still fine
+
+
+def test_a_misspelt_deep_key_names_the_key_as_given():
+    with pytest.raises(TypeError, match="'nme'") as excinfo:
+        build("step", campaign__company__nme="x")
+    notes = [n for n in excinfo.value.__notes__ if n.startswith("from ")]
+    assert notes == ["from campaign__company__nme= given to 'step'"]
+
+
+def test_reading_the_new_object_in_a_lambda_that_deep_keys_reach_says_why_it_cant():
+    @factory(dict)
+    def owner():
+        f.name = lambda: association("campaign").company.name
+
+    with pytest.raises(AttributeError, match="returns the association to merge into"):
+        build(owner, name__x="y")
 
 
 def test_a_lambda_that_returns_a_list_of_associations_is_refused():
