@@ -214,7 +214,9 @@ def _translate(definition, kwargs):
     admin=True applies trait admin and admin=False leaves it off; when admin is also an
     attribute, it is set to the flag as well. author__name= becomes
     author=association(<author's factory>, name=), translated in turn, when author is an
-    association; any other deep key is left for factory_bot to refuse.
+    association; any other deep key is left for factory_bot to merge or refuse. factory_boy
+    refuses one into an attribute the bridged class doesn't declare, such as an association a
+    lambda makes, before it gets here.
     """
     traits = definition.visible_traits()
     attributes = _attributes(definition)
