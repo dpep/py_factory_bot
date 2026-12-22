@@ -548,7 +548,9 @@ def _register(definition):
         first, again = existing.body, definition.body
         run = existing.import_run  # specs are equal by value: compare identity
         reloaded = run is not None and run is not definition.import_run
-        if reloaded and first.__module__ == again.__module__:
+        # One module name can hold two files: pytest loads each rootless conftest.py as "conftest".
+        same_file = first.__code__.co_filename == again.__code__.co_filename
+        if reloaded and same_file and first.__module__ == again.__module__:
             _registry[definition.name] = definition
             return
         same_line = _where(first, full=True) == _where(again, full=True)
@@ -557,10 +559,13 @@ def _register(definition):
                 f": the same file was imported twice, as {first.__module__!r}"
                 f" and as {again.__module__!r}. Import it under one name."
             )
-        else:
+        elif same_file:
             fix = ". To redefine it, e.g. in a REPL, call clear_factories() first."
+        else:
+            fix = ". Give one another name, or define it once and import it where it's used."
+        again_at = "" if same_line else f", and again{_where(again, full=True)}"
         raise FactoryError(
-            f"Factory {definition.name!r} is already defined{_where(first, full=True)}{fix}"
+            f"Factory {definition.name!r} is already defined{_where(first, full=True)}{again_at}{fix}"
         )
     _registry[definition.name] = definition
 

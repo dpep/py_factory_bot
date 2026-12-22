@@ -180,8 +180,30 @@ def test_two_modules_defining_a_name_is_an_error(tmp_path, monkeypatch):
         "from factory_bot import factory\n\n@factory(dict)\ndef user():\n    pass\n"
     )
     _import_factories(tmp_path, monkeypatch, source, name="first_factories")
-    with pytest.raises(FactoryError, match=r"first_factories\.py:3\)\. To redefine it"):
+    with pytest.raises(
+        FactoryError,
+        match=r"first_factories\.py:3\), and again \(.*second_factories\.py:3\)\. Give one another name",
+    ):
         _import_factories(tmp_path, monkeypatch, source, name="second_factories")
+
+
+def test_two_files_imported_under_one_name_is_an_error(tmp_path, monkeypatch):
+    # pytest's default import mode loads each rootless conftest.py as module "conftest".
+    source = (
+        "from factory_bot import factory\n\n@factory(dict)\ndef user():\n    pass\n"
+    )
+    (tmp_path / "unit").mkdir()
+    (tmp_path / "integration").mkdir()
+    _import_factories(tmp_path / "unit", monkeypatch, source, name="conftest")
+    with pytest.raises(FactoryError) as excinfo:
+        _import_factories(
+            tmp_path / "integration", monkeypatch, source, name="conftest"
+        )
+    assert str(excinfo.value).startswith(
+        f"Factory 'user' is already defined ({tmp_path / 'unit' / 'conftest.py'}:3),"
+        f" and again ({tmp_path / 'integration' / 'conftest.py'}:3)."
+        " Give one another name, or define it once and import it where it's used."
+    )
 
 
 def test_a_module_defining_a_name_twice_is_an_error(tmp_path, monkeypatch):
@@ -191,7 +213,8 @@ def test_a_module_defining_a_name_twice_is_an_error(tmp_path, monkeypatch):
         "@factory(dict)\ndef user():\n    pass\n"
     )
     with pytest.raises(
-        FactoryError, match=r"^Factory 'user' is already defined \(.*:3\)\."
+        FactoryError,
+        match=r"^Factory 'user' is already defined \(.*:3\), and again \(.*:7\)\.",
     ):
         _import_factories(tmp_path, monkeypatch, source)
 
@@ -211,7 +234,8 @@ def test_duplicate_factory_names_are_rejected():
 
     with pytest.raises(
         FactoryError,
-        match=rf"^Factory 'user' is already defined \({re.escape(__file__)}:\d+\)\."
+        match=rf"^Factory 'user' is already defined \({re.escape(__file__)}:\d+\),"
+        rf" and again \({re.escape(__file__)}:\d+\)\."
         r" To redefine it, e\.g\. in a REPL, call clear_factories\(\) first\.",
     ):
 
