@@ -95,9 +95,9 @@ def book():
 
 
 assert build(book)["author"] == {"name": "Frank"}
-assert build(book, author__name="Bea")["author"] == {
-    "name": "Bea"
-}  # into the declared one
+assert (
+    build(book, author__name="Bea")["author"]["name"] == "Bea"
+)  # into the declared one
 assert build(book, author_id=7) == {"title": "Dune", "author_id": 7}  # makes none
 ```
 
@@ -222,9 +222,8 @@ Each raises at definition or build, with a message that shows the fix. A clock o
 | `f.created = datetime.now()` or `f.id = str(uuid4())` | `f.created = datetime.now`, or `f.id = lambda: str(uuid4())` |
 | `f.author = build(author)` in a body | `f.author = association(author)` |
 | `f.email = f.name + "@x.com"` | `f.email = lambda name: name + "@x.com"` |
-| `build(book, author__name="Bea")` where `author` is no association | `author=...`, the whole value |
+| `build(book, author__name="Bea")` where `author` is no association, or a lambda that doesn't return the one `association()` it makes | `author=...`, the whole value; or give each other association its own attribute |
 | `build(book, author__famous=True)`, where `famous` is a trait of `author` | `author=association(author, "famous")` |
-| A deep key into a lambda that makes no association, or one beside the one it returns, or returns a list | `author=...`, the whole value; or give each association its own attribute |
 | `build(user, admin=True)`, where `admin` is a trait | `build(user, "admin")` |
 | `f.tags = [sequence(...)]` (a marker in a container) | its own attribute, `transient()` if the model shouldn't get it, and a lambda that takes it |
 | `lambda name="x": ...` | `lambda name: ...` |

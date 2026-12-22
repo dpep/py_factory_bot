@@ -114,7 +114,7 @@ def test_a_deep_key_into_a_value_the_lambda_passed_is_refused():
         build("step", template__company__name="Globex")
     message = str(excinfo.value)
     assert message.startswith(
-        "Factory 'step': 'template__company__name' reaches into company=,"
+        "Factory 'step': template__company__name= reaches into company=,"
         " which 'template' passes its association itself"
     )
     assert "test_deep_keys.py:" in message
@@ -198,7 +198,7 @@ def test_a_deep_key_into_a_plain_attribute_says_to_pass_the_whole_value():
     with pytest.raises(FactoryError) as excinfo:
         build(note, title__lower="hi")
     assert str(excinfo.value) == (
-        "Factory 'note': 'title__lower': 'title' isn't an association,"
+        "Factory 'note': title__lower=: 'title' isn't an association,"
         " so a deep key has nothing to reach into. Pass the whole value: title=..."
     )
 
@@ -208,7 +208,7 @@ def test_a_deep_key_beside_the_whole_association_says_to_pass_one(other):
     with pytest.raises(FactoryError) as excinfo:
         build("step", template__subject="Hi", **{other: None})
     assert str(excinfo.value).startswith(
-        f"Factory 'step': 'template__subject' reaches into 'template', but {other}= is given too, and replaces it."
+        f"Factory 'step': template__subject= reaches into 'template', but {other}= is given too, and replaces it."
     )
 
 
@@ -222,7 +222,7 @@ def test_a_deep_key_into_an_unapplied_traits_association_says_to_apply_it():
     with pytest.raises(FactoryError) as excinfo:
         build(newsletter, template__subject="Hi", template__body=object())
     assert str(excinfo.value) == (
-        "Factory 'newsletter': 'template__subject': 'template' is declared only in"
+        "Factory 'newsletter': template__subject=: 'template' is declared only in"
         " trait 'templated'. Apply it:"
         " build(newsletter, \"templated\", template__subject='Hi', template__body=<value>)"
     )
@@ -232,7 +232,7 @@ def test_a_deep_key_naming_a_trait_says_to_pass_the_association():
     with pytest.raises(FactoryError) as excinfo:
         build("step", template__welcome=True)
     message = str(excinfo.value)
-    assert "'template__welcome': 'welcome' is a trait of 'template'" in message
+    assert "template__welcome=: 'welcome' is a trait of 'template'" in message
     assert "template=association('template', 'welcome', ...)" in message
 
 
@@ -242,61 +242,45 @@ def test_a_lambda_that_makes_no_association_is_refused():
         f.anonymous = transient(True)
         f.author = lambda anonymous: None if anonymous else association("company")
 
-    with pytest.raises(FactoryError, match=r"made no association\(\)") as excinfo:
+    with pytest.raises(FactoryError) as excinfo:
         build(post, author__name="Bea")
-    assert "Pass the whole value: author=..." in str(excinfo.value)
+    assert (
+        "must return the one association() it makes, and this build it made none"
+        in str(excinfo.value)
+    )
+    assert "Or pass the whole value: author=..." in str(excinfo.value)
     assert "test_deep_keys.py:" in str(excinfo.value)
     assert build(post, anonymous=False, author__name="Bea")["author"].name == "Bea"
 
 
-def test_a_deep_key_reaches_the_association_a_lambda_returns_not_one_nested_in_it():
-    @factory(dict)
-    def pair():
-        f.template = lambda: association(
-            "template", company=association("company", name="Inner")
-        )
-
-    made = build(pair, template__subject="Welcome")["template"]
-    assert (made.subject, made.company.name) == ("Welcome", "Inner")
-
-
-def test_associations_nested_in_a_list_or_dict_are_built_and_passed():
-    @factory(dict)
-    def tagged():
-        f.label = "x"
-        f.owners = list
-        f.meta = dict
-
-    @factory(dict)
-    def shelf():
-        f.item = lambda: association(
-            "tagged",
-            owners=[association("company", name="A")],
-            meta={"by": (association("company", name="B"),)},
-        )
-
-    item = build(shelf, item__label="y")["item"]
-    assert item["label"] == "y"
-    assert [c.name for c in item["owners"]] == ["A"]
-    assert item["meta"]["by"][0].name == "B"
-
-
-def test_a_lambda_that_makes_two_separate_associations_is_refused_before_building():
+@pytest.mark.parametrize(
+    "make",
+    [
+        lambda: association("template", company=association("logged_company")),
+        lambda: association("template", subject=str(association("logged_company"))),
+    ],
+    ids=["nested", "used"],
+)
+def test_a_lambda_that_makes_more_than_one_association_is_refused_before_building(make):
     built = []
-
-    @factory(dict)
-    def pair():
-        f.template = lambda: (association("logged_company"), association("template"))[1]
 
     @factory(Company)
     def logged_company():
         f.name = lambda: built.append("company") or "Acme"
 
-    with pytest.raises(FactoryError, match=r"more than one association\(\)") as excinfo:
-        build(pair, template__subject="Hi")
-    assert "pass the whole value: template=..." in str(excinfo.value)
+    @factory(dict)
+    def pair():
+        f.template = make
+
+    with pytest.raises(FactoryError) as excinfo:
+        build(pair, template__body="Hi")
+    assert "and this build it made 2: give each other one its own attribute" in str(
+        excinfo.value
+    )
     assert built == []
-    assert build(pair)["template"].subject == "Hi"  # without deep keys, still fine
+    assert (
+        build(pair)["template"].company.name == "Acme"
+    )  # without deep keys, as before
 
 
 def test_a_misspelt_deep_key_names_the_key_as_given():
@@ -320,7 +304,7 @@ def test_a_lambda_that_returns_a_list_of_associations_is_refused():
     def digest():
         f.templates = lambda: [association("template")]
 
-    with pytest.raises(FactoryError, match=r"returned a list, not the association"):
+    with pytest.raises(FactoryError, match=r"this build it returned a list"):
         build(digest, templates__subject="Hi")
 
 
