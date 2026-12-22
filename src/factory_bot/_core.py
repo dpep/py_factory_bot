@@ -1207,6 +1207,17 @@ def _note_unknown_keywords(e, evaluator, attributes):
                 f"{name!r} is declared by f.{name} = ...{f' ({site})' if site else ''},"
                 f" and {model} doesn't take it.{_suggest(name, fields)}"
             )
+        elif "__" in name.strip("_"):  # a deep key whose head isn't declared
+            heads = [
+                n
+                for n, v in plan.definitions.items()
+                if n in plan.declared
+                and (isinstance(_unwrap(v), _Association) or _is_lazy(_unwrap(v)))
+            ]
+            e.add_note(
+                f"{name}= isn't a deep key: {plan.factory!r} declares no {name.partition('__')[0]!r}."
+                f" Deep keys start at an association it declares: {', '.join(heads) or '(none)'}"
+            )
         elif name == "count" and isinstance(count := attributes[name], int):
             function = "create_list" if evaluator.strategy == "create" else "build_list"
             e.add_note(f"To make {count}, use {function}({plan.factory}, {count}).")
