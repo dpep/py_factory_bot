@@ -627,8 +627,8 @@ The two libraries seed separately: the factory_bot plugin doesn't reseed factory
 | factory_boy | Workaround |
 |---|---|
 | `django_get_or_create`, `sqlalchemy_get_or_create` | Pass a shared row in, or look it up in a model function: [get_or_create](#get_or_create). Until then, keep that factory in factory_boy: `association(AuthorFactory)` honors it. |
-| A deep key naming a trait, `author__verified=True` | `author=association(author, "verified")`. Deep keys that set attributes, `author__name=`, work as before, merged into the declared association. |
-| A child reading its parent, `SelfAttribute("..x")` | The parent passes the value in a lambda. That association no longer skips on `author_id=`. |
+| A deep key naming a trait, `author__verified=True` | `author=association(author, "verified")`. A deep key that sets an attribute, `author__name=`, works, merged into the declared association. |
+| A child reading its parent, `SelfAttribute("..x")` | The parent passes the value in a lambda. An association a lambda makes doesn't skip on `author_id=`. |
 | `reset_sequence(100)`, per factory | `reset_sequences()` restarts them all; write the offset in: `sequence(lambda n: n + 99)`. |
 | A subclass turning a trait on by default | The child factory sets the trait's attributes itself. |
 | `Transformer` applied to overrides | A transient plus a lambda: pass `raw=`, and the lambda computes the attribute from it. For `django.Password`, see [Django passwords](guide.md#django-passwords). |
