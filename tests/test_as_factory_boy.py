@@ -161,6 +161,47 @@ def test_deep_keys_nest_and_name_traits(post):
     assert made.post.author.admin
 
 
+@pytest.mark.parametrize(
+    ("flags", "traits", "expected"),
+    [
+        ({}, [], ("Bea", "Beason", False)),
+        ({"by_admin": True}, ["by_admin"], ("Bea", "Root", True)),
+    ],
+)
+def test_a_deep_key_merges_into_the_association_the_build_uses(
+    user, flags, traits, expected
+):
+    @bot_factory(Post)
+    def post():
+        f.author = association(user, last_name=lambda first_name: f"{first_name}son")
+
+        @trait
+        def by_admin():
+            f.author = association(user, "admin", last_name="Root")
+
+    bridged = as_factory_boy(post).build(**flags, author__first_name="Bea").author
+    direct = build(post, *traits, author__first_name="Bea").author
+    assert (bridged.first_name, bridged.last_name, bridged.admin) == expected
+    assert bridged == direct
+
+
+def test_a_deep_key_into_what_the_association_passes_itself_is_an_error(user, post):
+    @bot_factory(Comment)
+    def comment():
+        f.post = association(post, author=association(user, first_name="Zed"))
+
+    with pytest.raises(
+        FactoryError,
+        match=r"author__last_name= reaches into 'author', but author= is given too",
+    ):
+        as_factory_boy(comment).build(post__author__last_name="Q")
+
+
+def test_a_deep_key_with_the_association_s_id_is_an_error(post):
+    with pytest.raises(FactoryError, match=r"but author_id= is given too"):
+        as_factory_boy(post).build(author_id=7, author__first_name="Bea")
+
+
 def test_a_deep_key_into_a_factory_boy_association_passes_through(user):
     class AuthorFactory(factory.Factory):
         class Meta:
@@ -170,7 +211,7 @@ def test_a_deep_key_into_a_factory_boy_association_passes_through(user):
 
     @bot_factory(Post)
     def post():
-        f.author = association(AuthorFactory, last_name="Lee")
+        f.author = association(AuthorFactory, last_name=lambda: "Lee")
 
     author = as_factory_boy(post).build(author__first_name="Bea").author
     assert (author.first_name, author.last_name) == ("Bea", "Lee")

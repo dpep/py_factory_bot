@@ -577,7 +577,7 @@ assert build(paperback, author_id=7).author is None
 A factory_boy parent reaches a moved factory through `as_factory_boy()`, which returns a factory_boy class (`BookFactory` for `book`, with `Book` as its model, the same class on every call):
 
 - Its `build` and `create` run factory_bot's, to match the parent, so `create` saves through `persist_with`.
-- It reads keywords the way factory_boy writes them: `book__author__name=` becomes `author=association(author, name=...)`, at any depth, for an attribute declared as `association(...)`. An association a lambda makes isn't declared on the class, so factory_boy refuses a deep key into it (`Received deep context for unknown fields`): call the factory_bot factory instead, `build(book, author__name=...)`. A trait name with `True` turns that trait on; `False` leaves it off.
+- It reads keywords the way factory_boy writes them. A deep key, `book__author__name=`, at any depth, goes into the association the build makes, keeping its traits and keywords, as `build(book, author__name=...)` does; one naming a trait, `author__famous=True`, turns it on. An association a lambda makes isn't declared on the class, so factory_boy refuses a deep key into it (`Received deep context for unknown fields`): call the factory_bot factory instead, `build(book, author__name=...)`. A trait name with `True` turns that trait on; `False` leaves it off.
 - `build_batch` and `create_batch` work. For a factory whose model is a class, `factory.build(dict, FACTORY_CLASS=...)` gives `attributes_for`.
 
 ```python

@@ -704,7 +704,7 @@ def test_factories_verbose_adds_attributes_traits_and_callbacks(listed):
             "    trait flagship  app_b/factories.py:15",
             "        floors",
             "office  app_b/factories.py:3",
-            "    vendor (transient), city, company -> company",
+            "    vendor (transient), city, company (association to company)",
             "    trait remote  app_b/factories.py:9",
             "        city",
         ],
