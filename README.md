@@ -108,7 +108,7 @@ def session():
         yield session
 ```
 
-For anything else, `persist_with(fn)` saves with your function. See [Saving](https://github.com/dpep/py_factory_bot/blob/main/docs/guide.md#saving) for the rest, and [SQLAlchemy fixtures](https://github.com/dpep/py_factory_bot/blob/main/docs/guide.md#sqlalchemy-fixtures) for a fixture that rolls back.
+For anything else, `persist_with(fn)` saves with your function. A plain dataclass or class with no `save()` needs one before `create` works: call `persist_with(...)` at the top of `tests/conftest.py`. See [Saving](https://github.com/dpep/py_factory_bot/blob/main/docs/guide.md#saving) for the rest, and [SQLAlchemy fixtures](https://github.com/dpep/py_factory_bot/blob/main/docs/guide.md#sqlalchemy-fixtures) for a fixture that rolls back.
 
 
 ## Reproducible data

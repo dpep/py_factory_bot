@@ -95,13 +95,12 @@ def book():
 
 
 assert build(book)["author"] == {"name": "Frank"}
-assert (
-    build(book, author__name="Bea")["author"]["name"] == "Bea"
-)  # into the declared one
+# a deep key: into the declared one
+assert build(book, author__name="Bea")["author"]["name"] == "Bea"
 assert build(book, author_id=7) == {"title": "Dune", "author_id": 7}  # makes none
 ```
 
-An association follows the parent's strategy: `build` builds it, `create` creates it first, `attributes_for` leaves it out. A deep key, `author__name="Bea"`, sets an attribute of the association the factory makes, keeping its traits, keywords and anything it took from other attributes, even when a lambda makes it; nest for deeper levels. To replace it instead: an object (`author=ann`), another association (`author=association(author, "famous")`), `author_id=7`, or `author=None`. Details: [Associations](guide.md#associations).
+An association follows the parent's strategy: `build` builds it, `create` creates it first, `attributes_for` leaves it out unless you pass it or a deep key reaches it. A deep key, `author__name="Bea"`, sets an attribute of the association the factory makes, keeping its traits, keywords and anything it took from other attributes, even when a lambda makes it; nest for deeper levels. To replace it instead: an object (`author=ann`), another association (`author=association(author, "famous")`), `author_id=7`, or `author=None`. An object passed whole skips the declaration's keywords and what a lambda derives; a deep key keeps them. Two siblings that share a parent: `f.template = lambda campaign: association(template, company=campaign.company)`. Details: [Associations](guide.md#associations).
 
 **Has-many.** When each child holds the key to its parent, as `book["author"]` does, create the children after the parent is saved, and pass the parent in:
 
@@ -133,7 +132,7 @@ saved = create_list(user, 2)
 assert attributes_for(user, name="Bo") == {"name": "Bo", "email": "bo@example.com"}
 ```
 
-Every strategy takes `(factory, *traits, **overrides)`; the list forms take `(factory, n, *traits, **overrides)`. `attributes_for` returns a dict of Python objects, without associations or transients. Callbacks: `build` runs `after_build`, `create` runs both, `attributes_for` neither. Details: [Strategies](guide.md#strategies).
+Every strategy takes `(factory, *traits, **overrides)`; the list forms take `(factory, n, *traits, **overrides)`. `attributes_for` returns a dict of Python objects, without transients, and without associations unless you pass one or a deep key reaches it. Callbacks: `build` runs `after_build`, `create` runs both, `attributes_for` neither. Details: [Strategies](guide.md#strategies).
 
 
 ## Saving
@@ -149,7 +148,7 @@ assert len(rows) == 2
 persist_with(None)  # back to obj.save()
 ```
 
-`persist_with(session)` adds each object to a SQLAlchemy session and flushes, never commits. Under pytest, a `persist_with` lasts until the test or fixture that set it ends; one made at import applies to every test. Details: [Saving](guide.md#saving), [SQLAlchemy fixtures](guide.md#sqlalchemy-fixtures).
+A model with no `save()`, such as a plain dataclass, needs a `persist_with` before `create`; put it in `tests/conftest.py`. `persist_with(session)` adds each object to a SQLAlchemy session and flushes, never commits. Under pytest, a `persist_with` lasts until the test or fixture that set it ends; one made at import applies to every test. Details: [Saving](guide.md#saving), [SQLAlchemy fixtures](guide.md#sqlalchemy-fixtures).
 
 
 ## Fake data and seeding
@@ -207,7 +206,7 @@ assert ShelfFactory.build(book__title="Emma")["book"]["title"] == "Emma"
 
 It's on once factory_bot is installed. It reseeds `fake` for every test and fixture, so a test gets the same data alone, in the suite, in any order, and under pytest-xdist; with pytest-randomly, `--randomly-seed=N` replays a run. It ends each `persist_with` with the test or fixture that set it. Sequences keep counting across tests unless you set `factory_bot_reset_sequences = true` in `[tool.pytest.ini_options]`, so don't assert on a sequence value. `reset_sequences()` restarts them by hand. `pytest -p no:factory_bot` turns the plugin off. Details: [Test isolation](guide.md#test-isolation), [Organizing factories](guide.md#organizing-factories).
 
-`pytest --factories` lists every factory the tests import, with its file:line; `-v` adds attributes and traits. Details: [Organizing factories](guide.md#organizing-factories).
+`pytest --factories` lists every factory the tests import, with its file:line; `-v` adds attributes, traits and callbacks. Details: [Organizing factories](guide.md#organizing-factories).
 
 To see every object a test built, run `pytest --log-level=DEBUG`: the `factory_bot` logger writes one line per object. Details: [Logging](guide.md#logging).
 
