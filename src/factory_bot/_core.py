@@ -758,14 +758,35 @@ class _Evaluator:
         if isinstance(assoc.factory, str) and assoc.factory in _registry:
             target = _registry[assoc.factory]
             traits, attributes = target.visible_traits(), target.keys()
-            for key in {**declared, **given}:
-                first = key.partition("__")[0]
-                if first in traits and first not in attributes:
-                    raise self.error(
-                        f"{name}__{key}=: {first!r} is a trait of {assoc.factory!r}, and a deep key"
-                        f" sets an attribute. To apply the trait, pass the whole association:"
-                        f" {name}=association({assoc.factory!r}, {first!r}, ...)"
-                    )
+            deep = {**declared, **given}
+            heads = {k: k.partition("__")[0] for k in deep}
+            named = [k for k, h in heads.items() if h in traits and h not in attributes]
+            if named:
+                # Replacing the association drops what its declaration passes: repeat it.
+                keywords = {
+                    **passes,
+                    **{k: v for k, v in deep.items() if k not in named},
+                }
+                args = ", ".join(
+                    [
+                        repr(assoc.factory),
+                        *(
+                            repr(t)
+                            for t in dict.fromkeys(
+                                [*assoc.traits, *(heads[k] for k in named)]
+                            )
+                        ),
+                        *(f"{k}={_pasteable(v)}" for k, v in keywords.items()),
+                    ]
+                )
+                keeping = (
+                    f", keeping what its declaration{where} passes" if passes else ""
+                )
+                raise self.error(
+                    f"{name}__{named[0]}=: {heads[named[0]]!r} is a trait of {assoc.factory!r}, and a deep key"
+                    f" sets an attribute. To apply the trait, pass the whole association{keeping}:"
+                    f" {name}=association({args})"
+                )
         outermost = not _merging.get()
         token = _merging.set(True)
         try:

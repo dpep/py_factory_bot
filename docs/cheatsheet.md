@@ -223,7 +223,7 @@ Each raises at definition or build, with a message that shows the fix. A clock o
 | `f.author = build(author)` in a body | `f.author = association(author)` |
 | `f.email = f.name + "@x.com"` | `f.email = lambda name: name + "@x.com"` |
 | `build(book, author__name="Bea")` where `author` is no association, or a lambda that doesn't return the one `association()` it makes | `author=...`, the whole value; or give each other association its own attribute |
-| `build(book, author__famous=True)`, where `famous` is a trait of `author` | `author=association(author, "famous")` |
+| `build(book, author__famous=True)`, where `famous` is a trait of `author` | `author=association(author, "famous")`, repeating the keywords its declaration passes |
 | `build(user, admin=True)`, where `admin` is a trait | `build(user, "admin")` |
 | `f.tags = [sequence(...)]` (a marker in a container) | its own attribute, `transient()` if the model shouldn't get it, and a lambda that takes it |
 | `lambda name="x": ...` | `lambda name: ...` |

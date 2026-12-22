@@ -259,12 +259,31 @@ def test_a_deep_key_into_an_unapplied_traits_association_says_to_apply_it():
     )
 
 
-def test_a_deep_key_naming_a_trait_says_to_pass_the_association():
+def test_a_deep_key_naming_a_trait_says_to_pass_the_association_with_what_its_lambda_passes():
     with pytest.raises(FactoryError) as excinfo:
         build("step", template__welcome=True)
     message = str(excinfo.value)
-    assert "template__welcome=: 'welcome' is a trait of 'template'" in message
-    assert "template=association('template', 'welcome', ...)" in message
+    assert message.startswith(
+        "Factory 'step': template__welcome=: 'welcome' is a trait of 'template',"
+        " and a deep key sets an attribute. To apply the trait, pass the whole association,"
+        " keeping what its declaration (test_deep_keys.py:"
+    )
+    assert message.endswith(
+        " passes: template=association('template', 'welcome', company=<value>)"
+    )
+
+
+def test_a_deep_key_naming_a_trait_says_to_pass_the_association_with_its_keywords():
+    @factory(dict)
+    def newsletter():
+        f.template = association("template", body="News")
+
+    with pytest.raises(FactoryError) as excinfo:
+        build(newsletter, template__welcome=True, template__subject="S")
+    assert str(excinfo.value).endswith(
+        " pass the whole association, keeping what its declaration passes:"
+        " template=association('template', 'welcome', body='News', subject='S')"
+    )
 
 
 def test_a_lambda_that_makes_no_association_is_refused():
