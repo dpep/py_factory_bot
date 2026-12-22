@@ -916,12 +916,12 @@ class _Evaluator:
                 f"{what} to {assoc.factory!r}, but no factory named {assoc.factory!r}"
                 f" is registered{hint}"
             )
-        # The same association with the same overrides, inside itself, never ends. The
-        # key is the marker's own overrides: a per-build copy would never repeat.
+        # The same association with the same keywords, inside itself, never ends. The key
+        # holds the values' ids, deep keys merged in: a per-build copy would never repeat.
         key = (
             assoc.factory,
             assoc.traits,
-            [(k, id(v)) for k, v in assoc.overrides.items()],
+            [(k, id(v)) for k, v in {**declarations, **overrides}.items()],
         )
         label = f"{self.plan.factory}.{name}" if name else self.plan.factory
         building = _building.get()

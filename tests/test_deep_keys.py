@@ -187,6 +187,22 @@ def test_attributes_for_includes_an_association_a_deep_key_reaches():
     assert not made["template"].saved
 
 
+def test_a_deep_key_can_give_an_association_to_the_same_factory():
+    @factory(dict)
+    def employee():
+        f.name = "Ann"
+        f.manager = None
+
+    @factory(dict)
+    def task():
+        f.owner = association(employee)
+
+    made = build(task, owner__manager=association(employee))
+    assert made == {
+        "owner": {"name": "Ann", "manager": {"name": "Ann", "manager": None}}
+    }
+
+
 # Refusals
 
 
