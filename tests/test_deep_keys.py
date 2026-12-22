@@ -1,5 +1,6 @@
 """Deep keys, `template__subject=`, merge into the association the factory declares."""
 
+from collections import defaultdict
 from dataclasses import dataclass, field
 
 import pytest
@@ -111,12 +112,13 @@ def test_deep_keys_nest_and_what_was_derived_follows():
 def test_a_deep_key_into_a_value_the_lambda_passed_is_refused():
     with pytest.raises(FactoryError) as excinfo:
         build("step", template__company__name="Globex")
-    assert str(excinfo.value).startswith(
-        "Factory 'template': 'company__name' reaches into 'company', but company= is given too"
+    message = str(excinfo.value)
+    assert message.startswith(
+        "Factory 'step': 'template__company__name' reaches into company=,"
+        " which 'template' passes its association itself"
     )
-    assert "while building factory 'step', attribute 'template'" in "\n".join(
-        excinfo.value.__notes__
-    )
+    assert "test_deep_keys.py:" in message
+    assert "pass the whole value: template=..." in message
 
 
 def test_a_deep_key_in_a_body_is_evaluated_in_the_target():
@@ -336,3 +338,45 @@ def test_a_misspelt_deep_key_is_refused_by_the_target():
     assert "while building factory 'jar', attribute 'label'" in "\n".join(
         excinfo.value.__notes__
     )
+
+
+def test_merging_keeps_the_objects_a_lambda_passes():
+    @factory(dict)
+    def options():
+        f.flags = None
+        f.subject = "Hi"
+        f.company = None
+
+    @factory(dict)
+    def mailer():
+        f.company = association("company")
+        f.options = lambda company: association(
+            options, company=company, flags=defaultdict(int)
+        )
+
+    made = build(mailer, options__subject="W")
+    assert made["options"]["company"] is made["company"]
+    assert type(made["options"]["flags"]) is defaultdict
+
+
+def test_merging_passes_a_value_that_refers_to_itself():
+    @factory(dict)
+    def node():
+        f.parent = None
+        f.label = "x"
+
+    @factory(dict)
+    def tree():
+        f.root = dict
+        f.leaf = lambda root: association(node, parent=root)
+
+    root = {}
+    root["self"] = root
+    made = build(tree, root=root, leaf__label="y")
+    assert made["leaf"]["parent"] is root
+
+
+def test_reading_an_associations_attribute_in_a_body_is_a_plain_attribute_error():
+    with pytest.raises(AttributeError) as excinfo:
+        _ = association("company").name
+    assert "deep keys" not in str(excinfo.value)

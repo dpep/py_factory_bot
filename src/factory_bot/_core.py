@@ -604,8 +604,11 @@ class _Association(_Marker):
         return f"<association {_shown(self.factory)}>"
 
     def __getattr__(self, attr):
-        if attr.startswith("__"):
-            raise AttributeError(attr)
+        building = _building.get()
+        if attr.startswith("__") or not (
+            building and building[-1].deferring is not None
+        ):
+            raise AttributeError(f"{self!r} has no attribute {attr!r}")
         raise AttributeError(
             f"{self!r} has no {attr!r}: deep keys reach this attribute, so association() inside"
             " its lambda returns the association to merge into, not the object."
@@ -746,6 +749,16 @@ class _Evaluator:
                 if m is not result:
                     built[id(m)] = self.make(_built_into(m, built), name, True, None)
             assoc, given_assoc = _built_into(result, built), True
+        passes = {**(assoc.declarations or {}), **assoc.overrides}
+        for key in {**declared, **given}:
+            head, _, rest = key.partition("__")
+            for other in (head, f"{head}_id"):
+                if rest and other in passes:
+                    raise self.error(
+                        f"'{name}__{key}' reaches into {other}=, which {name!r} passes its"
+                        f" association itself{where}, so a deep key can't reach it."
+                        f" Change the value where it comes from, or pass the whole value: {name}=..."
+                    )
         if isinstance(assoc.factory, str) and assoc.factory in _registry:
             target = _registry[assoc.factory]
             traits, attributes = target.visible_traits(), target.keys()
@@ -1545,29 +1558,34 @@ def _is_async(fn):
     return _code_is(fn, inspect.iscoroutinefunction, inspect.isasyncgenfunction)
 
 
-def _nested_associations(value):
-    """The association markers nested in value: in an association's overrides, and in lists, tuples and dicts."""
+def _nested_associations(value, seen=None):
+    """The association markers nested in value: in an association's keywords, and in lists, tuples and dicts."""
+    seen = set() if seen is None else seen
     if isinstance(value, _Association):
         value = value.overrides
-    items = value.values() if isinstance(value, dict) else value
-    if isinstance(value, (dict, list, tuple)):
-        for v in items:
-            if isinstance(v, _Association):
-                yield v
-            yield from _nested_associations(v)
+    if type(value) not in (dict, list, tuple) or id(value) in seen:
+        return
+    seen.add(id(value))
+    for v in value.values() if type(value) is dict else value:
+        if isinstance(v, _Association):
+            yield v
+        yield from _nested_associations(v, seen)
 
 
 def _built_into(assoc, built):
-    """assoc, with each nested association marker replaced by the object built for it."""
+    """assoc, with each nested association marker replaced by the object built for it.
+
+    Only containers holding a marker are copied: anything else passes as the same object.
+    """
 
     def swap(v):
         if isinstance(v, _Association):
             return built[id(v)]
-        if isinstance(v, (list, tuple)):
-            return type(v)(swap(x) for x in v)
-        if isinstance(v, dict):
+        if not next(_nested_associations(v), None):
+            return v
+        if type(v) is dict:
             return {k: swap(x) for k, x in v.items()}
-        return v
+        return type(v)(swap(x) for x in v)
 
     overrides = {k: swap(v) for k, v in assoc.overrides.items()}
     return _Association(assoc.factory, assoc.traits, overrides, assoc.declarations)
