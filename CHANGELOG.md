@@ -17,6 +17,7 @@
 
 - Reloading a module, with `importlib.reload()` or IPython's autoreload, redefines its factories instead of raising "already defined".
 - An `as_factory_boy()` class merges a deep key, `author__email="q"`, into the association the build makes, as `build(post, author__email="q")` does: the one a trait applied with `by_famous=True` declares, else the factory's own, never that of a trait left off. Keywords the declared association passes to a factory_boy class, `association(UserFactory, name=lambda: "Ann")`, are evaluated with a deep key too, as they are without one.
+- A `head__key=` the model rejects, because the factory declares no `head`, gets a note listing the associations a deep key can start from.
 
 ## 0.2.1 - 2026-12-07
 

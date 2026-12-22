@@ -40,8 +40,8 @@ _sequences: weakref.WeakSet["_Sequence"] = weakref.WeakSet()
 _stack: ContextVar[tuple["_Definition", ...]] = ContextVar(
     "factory_bot_stack", default=()
 )
-# True while a build makes an association that deep keys reach; nested merges leave the note to it.
-_merging: ContextVar[bool] = ContextVar("factory_bot_merging", default=False)
+# While a build makes an association that deep keys reach: their path as written, `head__`.
+_merging: ContextVar[str] = ContextVar("factory_bot_merging", default="")
 _building: ContextVar[tuple["_Evaluator", ...]] = ContextVar(
     "factory_bot_building", default=()
 )
@@ -486,6 +486,18 @@ class _Definition:
         passed = {**declarations, **overrides}
         for head, (given, declared) in deep.items():
             key = f"{head}__{next(iter({**declared, **given}))}"
+            value = _unwrap(attributes.get(head, everywhere[head]))
+            if not (isinstance(value, _Association) or _is_lazy(value)):
+                why = (
+                    "is a sequence, and a deep key reaches only an association the factory"
+                    " declares, or the one a lambda returns"
+                    if isinstance(value, _Sequence)
+                    else "isn't an association, so a deep key has nothing to reach into"
+                )
+                raise FactoryError(
+                    f"{key}=: {head!r} {why}. Pass the whole value: {head}=...",
+                    factory=self.name,
+                )
             if head not in attributes:
                 owner = next(
                     t for t in self.visible_traits().values() if head in t.attributes
@@ -508,13 +520,6 @@ class _Definition:
                         f" or drop {other}= to keep the declared association.",
                         factory=self.name,
                     )
-            value = _unwrap(attributes[head])
-            if not (isinstance(value, _Association) or _is_lazy(value)):
-                raise FactoryError(
-                    f"{key}=: {head!r} isn't an association, so a deep key has nothing"
-                    f" to reach into. Pass the whole value: {head}=...",
-                    factory=self.name,
-                )
         return deep
 
 
@@ -758,16 +763,37 @@ class _Evaluator:
         if isinstance(assoc.factory, str) and assoc.factory in _registry:
             target = _registry[assoc.factory]
             traits, attributes = target.visible_traits(), target.keys()
-            for key in {**declared, **given}:
-                first = key.partition("__")[0]
-                if first in traits and first not in attributes:
-                    raise self.error(
-                        f"{name}__{key}=: {first!r} is a trait of {assoc.factory!r}, and a deep key"
-                        f" sets an attribute. To apply the trait, pass the whole association:"
-                        f" {name}=association({assoc.factory!r}, {first!r}, ...)"
-                    )
-        outermost = not _merging.get()
-        token = _merging.set(True)
+            deep = {**declared, **given}
+            heads = {k: k.partition("__")[0] for k in deep}
+            named = [k for k, h in heads.items() if h in traits and h not in attributes]
+            if named:
+                # Replacing the association drops what its declaration passes: repeat it.
+                keywords = {
+                    **passes,
+                    **{k: v for k, v in deep.items() if k not in named},
+                }
+                args = ", ".join(
+                    [
+                        repr(assoc.factory),
+                        *(
+                            repr(t)
+                            for t in dict.fromkeys(
+                                [*assoc.traits, *(heads[k] for k in named)]
+                            )
+                        ),
+                        *(f"{k}={_pasteable(v)}" for k, v in keywords.items()),
+                    ]
+                )
+                keeping = (
+                    f", keeping what its declaration{where} passes" if passes else ""
+                )
+                raise self.error(
+                    f"{name}__{named[0]}=: {heads[named[0]]!r} is a trait of {assoc.factory!r}, and a deep key"
+                    f" sets an attribute. To apply the trait, pass the whole association{keeping}:"
+                    f" {name}=association({args})"
+                )
+        outermost = not _merging.get()  # nested merges leave the note to it
+        token = _merging.set(f"{_merging.get()}{name}__")
         try:
             return self.make(assoc, name, given_assoc, (given, declared))
         except Exception as e:
@@ -887,8 +913,10 @@ class _Evaluator:
             if given
             else ({}, assoc.overrides)
         )
+        written = {}
         if deep is not None:  # a deep key beats what the factory declared, given or not
             more_given, more_declared = deep
+            written = {k: _merging.get() + k for k in {**more_declared, **more_given}}
             declarations = {
                 **{k: v for k, v in declarations.items() if k not in more_given},
                 **more_declared,
@@ -916,12 +944,12 @@ class _Evaluator:
                 f"{what} to {assoc.factory!r}, but no factory named {assoc.factory!r}"
                 f" is registered{hint}"
             )
-        # The same association with the same overrides, inside itself, never ends. The
-        # key is the marker's own overrides: a per-build copy would never repeat.
+        # The same association with the same keywords, inside itself, never ends. The key
+        # holds the values' ids, deep keys merged in: a per-build copy would never repeat.
         key = (
             assoc.factory,
             assoc.traits,
-            [(k, id(v)) for k, v in assoc.overrides.items()],
+            [(k, id(v)) for k, v in {**declarations, **overrides}.items()],
         )
         label = f"{self.plan.factory}.{name}" if name else self.plan.factory
         building = _building.get()
@@ -932,7 +960,13 @@ class _Evaluator:
                     f"circular association: {' -> '.join([*chain, label])}"
                 )
         return _run(
-            strategy, assoc.factory, assoc.traits, overrides, (label, key), declarations
+            strategy,
+            assoc.factory,
+            assoc.traits,
+            overrides,
+            (label, key),
+            declarations,
+            written,
         )
 
 
@@ -940,7 +974,10 @@ class _Evaluator:
 _FACTORY_BOY_PARAMETERS = {"o", "obj", "self", "instance", "create", "extracted"}
 
 
-def _run(strategy, factory, traits, overrides, via=None, declarations=None):
+def _run(
+    strategy, factory, traits, overrides, via=None, declarations=None, written=None
+):
+    """written: the keys deep keys gave, as the caller wrote them."""
     target = _target(factory)
     if _defining_factory() is not None:
         shown = _shown(target)
@@ -961,7 +998,7 @@ def _run(strategy, factory, traits, overrides, via=None, declarations=None):
     is_dict = isinstance(plan.model, type) and issubclass(plan.model, dict)
     _reject_trait_keywords(strategy, definition, overrides, is_dict)
     if is_dict:
-        _reject_undeclared(strategy, definition, to_model)
+        _reject_undeclared(strategy, definition, to_model, written or {})
     elif strategy == "attributes_for" or definition.takes_any_keyword:
         _reject_near_misses(strategy, definition, to_model)
     building = _building.get()
@@ -1073,12 +1110,25 @@ def _reject_trait_keywords(strategy, definition, overrides, is_dict):
         )
 
 
-def _reject_undeclared(strategy, definition, passed):
+def _reject_undeclared(strategy, definition, passed, written):
     # A dict model takes any key, so nothing downstream would catch a typo.
     model = definition.resolved_model()
     keys = definition.keys() | getattr(model, "__required_keys__", set())
     keys |= getattr(model, "__optional_keys__", set())  # a TypedDict's own
     for name in passed:
+        if name in written and name not in keys:
+            path = written[name].removesuffix(name)
+            close = difflib.get_close_matches(name, list(keys), n=1)
+            fix = (
+                f" Did you mean {path}{close[0]}=?"
+                if close
+                else " A deep key sets an attribute the factory declares; to add another key,"
+                f" pass the whole value: {path.removesuffix('__')}=..."
+            )
+            raise FactoryError(
+                f"{written[name]}=: {definition.name!r} declares no {name!r}.{fix}",
+                factory=definition.name,
+            )
         if name not in keys:
             raise FactoryError(
                 f"{name!r} is not an attribute of this factory.{_suggest(name, keys)}"
@@ -1185,6 +1235,17 @@ def _note_unknown_keywords(e, evaluator, attributes):
             e.add_note(
                 f"{name!r} is declared by f.{name} = ...{f' ({site})' if site else ''},"
                 f" and {model} doesn't take it.{_suggest(name, fields)}"
+            )
+        elif "__" in name.strip("_"):  # a deep key whose head isn't declared
+            heads = [
+                n
+                for n, v in plan.definitions.items()
+                if n in plan.declared
+                and (isinstance(_unwrap(v), _Association) or _is_lazy(_unwrap(v)))
+            ]
+            e.add_note(
+                f"{name}= isn't a deep key: {plan.factory!r} declares no {name.partition('__')[0]!r}."
+                f" Deep keys start at an association it declares: {', '.join(heads) or '(none)'}"
             )
         elif name == "count" and isinstance(count := attributes[name], int):
             function = "create_list" if evaluator.strategy == "create" else "build_list"

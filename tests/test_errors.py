@@ -62,6 +62,34 @@ def test_an_unknown_keyword_suggests_an_attribute_of_the_factory():
     ]
 
 
+def test_a_deep_key_the_model_rejects_names_the_associations_a_deep_key_can_start_from():
+    @dataclass
+    class Step:
+        campaign: object
+        template: object
+        position: int = 0
+
+    @factory(dict)
+    def campaign():
+        f.name = "Launch"
+
+    @factory(Step)
+    def step():
+        f.campaign = association(campaign)
+        f.template = lambda campaign: association("campaign", name=campaign["name"])
+        f.position = 1
+
+    with pytest.raises(TypeError, match="company__name") as excinfo:
+        build(step, company__name="Acme")
+    assert notes(excinfo) == [
+        "while building factory 'step'",
+        (
+            "company__name= isn't a deep key: 'step' declares no 'company'."
+            " Deep keys start at an association it declares: campaign, template"
+        ),
+    ]
+
+
 def test_an_unknown_keyword_suggests_a_field_of_the_model_once():
     @dataclass
     class Account:

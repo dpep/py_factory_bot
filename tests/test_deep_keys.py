@@ -14,6 +14,7 @@ from factory_bot import (
     f,
     factory,
     persist_with,
+    sequence,
     trait,
     transient,
 )
@@ -187,6 +188,22 @@ def test_attributes_for_includes_an_association_a_deep_key_reaches():
     assert not made["template"].saved
 
 
+def test_a_deep_key_can_give_an_association_to_the_same_factory():
+    @factory(dict)
+    def employee():
+        f.name = "Ann"
+        f.manager = None
+
+    @factory(dict)
+    def task():
+        f.owner = association(employee)
+
+    made = build(task, owner__manager=association(employee))
+    assert made == {
+        "owner": {"name": "Ann", "manager": {"name": "Ann", "manager": None}}
+    }
+
+
 # Refusals
 
 
@@ -200,6 +217,35 @@ def test_a_deep_key_into_a_plain_attribute_says_to_pass_the_whole_value():
     assert str(excinfo.value) == (
         "Factory 'note': title__lower=: 'title' isn't an association,"
         " so a deep key has nothing to reach into. Pass the whole value: title=..."
+    )
+
+
+def test_a_deep_key_into_a_sequence_says_why_it_cant_reach_it():
+    @factory(dict)
+    def drip():
+        f.template = sequence(lambda n: association("template", subject=f"#{n}"))
+
+    with pytest.raises(FactoryError) as excinfo:
+        build(drip, template__body="Hi")
+    assert str(excinfo.value) == (
+        "Factory 'drip': template__body=: 'template' is a sequence, and a deep key reaches"
+        " only an association the factory declares, or the one a lambda returns."
+        " Pass the whole value: template=..."
+    )
+
+
+def test_a_deep_key_into_an_unapplied_traits_plain_attribute_says_to_pass_the_whole_value():
+    @factory(dict)
+    def event():
+        @trait
+        def rich():
+            f.payload = {"a": 1}
+
+    with pytest.raises(FactoryError) as excinfo:
+        build(event, payload__kind="y")
+    assert str(excinfo.value) == (
+        "Factory 'event': payload__kind=: 'payload' isn't an association,"
+        " so a deep key has nothing to reach into. Pass the whole value: payload=..."
     )
 
 
@@ -228,12 +274,31 @@ def test_a_deep_key_into_an_unapplied_traits_association_says_to_apply_it():
     )
 
 
-def test_a_deep_key_naming_a_trait_says_to_pass_the_association():
+def test_a_deep_key_naming_a_trait_says_to_pass_the_association_with_what_its_lambda_passes():
     with pytest.raises(FactoryError) as excinfo:
         build("step", template__welcome=True)
     message = str(excinfo.value)
-    assert "template__welcome=: 'welcome' is a trait of 'template'" in message
-    assert "template=association('template', 'welcome', ...)" in message
+    assert message.startswith(
+        "Factory 'step': template__welcome=: 'welcome' is a trait of 'template',"
+        " and a deep key sets an attribute. To apply the trait, pass the whole association,"
+        " keeping what its declaration (test_deep_keys.py:"
+    )
+    assert message.endswith(
+        " passes: template=association('template', 'welcome', company=<value>)"
+    )
+
+
+def test_a_deep_key_naming_a_trait_says_to_pass_the_association_with_its_keywords():
+    @factory(dict)
+    def newsletter():
+        f.template = association("template", body="News")
+
+    with pytest.raises(FactoryError) as excinfo:
+        build(newsletter, template__welcome=True, template__subject="S")
+    assert str(excinfo.value).endswith(
+        " pass the whole association, keeping what its declaration passes:"
+        " template=association('template', 'welcome', body='News', subject='S')"
+    )
 
 
 def test_a_lambda_that_makes_no_association_is_refused():
@@ -315,12 +380,26 @@ def test_a_misspelt_deep_key_is_refused_by_the_target():
 
     @factory(dict)
     def jar():
-        f.label = association(label)
+        f.lid = association(label)
 
-    with pytest.raises(FactoryError, match=r"'txt' is not an attribute") as excinfo:
-        build(jar, label__txt="y")
-    assert "while building factory 'jar', attribute 'label'" in "\n".join(
+    @factory(dict)
+    def shelf():
+        f.jar = association(jar)
+
+    with pytest.raises(FactoryError) as excinfo:
+        build(jar, lid__txt="y")
+    assert str(excinfo.value) == (
+        "Factory 'label': lid__txt=: 'label' declares no 'txt'. Did you mean lid__text=?"
+    )
+    assert "while building factory 'jar', attribute 'lid'" in "\n".join(
         excinfo.value.__notes__
+    )
+    with pytest.raises(FactoryError) as excinfo:
+        build(shelf, jar__lid__colour="red")
+    assert str(excinfo.value) == (
+        "Factory 'label': jar__lid__colour=: 'label' declares no 'colour'."
+        " A deep key sets an attribute the factory declares; to add another key,"
+        " pass the whole value: jar__lid=..."
     )
 
 
