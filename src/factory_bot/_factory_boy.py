@@ -282,6 +282,10 @@ def _translate(definition, kwargs, passed=()):
         applied, given = _translate(_lookup(assoc.factory), context, assoc.overrides)
         # The body's overrides stay declarations, evaluated as the body wrote them.
         overrides[head] = _Association(
-            assoc.factory, (*assoc.traits, *applied), given, assoc.overrides
+            assoc.factory,
+            (*assoc.traits, *applied),
+            given,
+            assoc.overrides,
+            create=assoc.create,
         )
     return chosen, overrides

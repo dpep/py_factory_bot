@@ -344,3 +344,35 @@ def test_an_association_override_passed_at_build_time_is_used_as_given(people):
     built = build("team", lead=association("person", name=str.upper))
     assert built["lead"]["name"] is str.upper
     assert built["member"]["name"] is str.upper
+
+
+@pytest.fixture
+def order_form(post_factory):
+    @factory(dict)
+    def order_form():
+        f.customer = association.create("user", "admin", last_name="Lee")
+
+    return order_form
+
+
+def test_association_create_saves_it_when_the_parent_is_built(order_form):
+    customer = build(order_form)["customer"]
+    assert (customer.admin, customer.last_name, customer.saved) == (True, "Lee", True)
+
+
+def test_association_create_takes_deep_keys_and_an_id(order_form):
+    customer = build(order_form, customer__first_name="Bea")["customer"]
+    assert (customer.first_name, customer.last_name, customer.saved) == (
+        "Bea",
+        "Lee",
+        True,
+    )
+    assert build(order_form, customer_id=7) == {"customer_id": 7}
+
+
+def test_association_create_in_a_lambda_saves_it(post_factory):
+    @factory(dict)
+    def order_form():
+        f.customer = lambda: association.create("user")
+
+    assert build(order_form)["customer"].saved

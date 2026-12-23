@@ -300,23 +300,44 @@ def sequence(fn: Callable[..., Any], /) -> object:
     return _Sequence(fn)
 
 
-def association(
-    factory: str | Factory[Any] | type[_FactoryBoy[Any]],
-    /,
-    *traits: str,
-    **overrides: Any,
-) -> Any:
-    """Another factory's object, built or created along with this one.
+class _AssociationFunction:
+    """Another factory's object, built or created along with this one: association(post).
 
     Called while a build is running (from a lazy attribute or callback), it builds now.
+    association.create(post) always creates it, even when this one is only built.
     """
+
+    def __call__(
+        self,
+        factory: str | Factory[Any] | type[_FactoryBoy[Any]],
+        /,
+        *traits: str,
+        **overrides: Any,
+    ) -> Any:
+        return _associate(factory, traits, overrides, create=False)
+
+    def create(
+        self,
+        factory: str | Factory[Any] | type[_FactoryBoy[Any]],
+        /,
+        *traits: str,
+        **overrides: Any,
+    ) -> Any:
+        """Another factory's object, created even when this one is only built."""
+        return _associate(factory, traits, overrides, create=True)
+
+
+association = _AssociationFunction()
+
+
+def _associate(factory, traits, overrides, create):
     target = _target(factory)
     building = _building.get()
     if isinstance(target, str):  # factory_boy evaluates its own declarations
         in_body = not building and _defining_factory() is not None
         for name, value in overrides.items():
             _refuse_factory_boy_declaration(name, value, target, called=in_body)
-    marker = _Association(target, traits, overrides)
+    marker = _Association(target, traits, overrides, create=create)
     if building:
         return building[-1].associate(marker)
     return marker
@@ -610,9 +631,12 @@ class _Sequence(_Marker):
 
 
 class _Association(_Marker):
-    def __init__(self, factory, traits, overrides, declarations=None):
+    def __init__(self, factory, traits, overrides, declarations=None, create=False):
         # A factory_bot factory's name, or a factory_boy class.
         self.factory, self.traits, self.overrides = factory, traits, overrides
+        self.create = (
+            create  # association.create: created whatever the parent's strategy
+        )
         # A given association's overrides from a body, evaluated as declarations.
         self.declarations = declarations
 
@@ -919,7 +943,7 @@ class _Evaluator:
 
     def make(self, assoc, name, given, deep):
         # attributes_for omits associations, but a dependent attribute may still need the object.
-        strategy = "create" if self.strategy == "create" else "build"
+        strategy = "create" if self.strategy == "create" or assoc.create else "build"
         # Written in a body, overrides are declarations: evaluated like this factory's attributes.
         overrides, declarations = (
             (assoc.overrides, assoc.declarations or {})
