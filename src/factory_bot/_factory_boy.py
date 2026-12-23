@@ -12,6 +12,7 @@ from ._core import (
     _Association,
     _building,
     _Definition,
+    _is_lazy,
     _lookup,
     _registry,
     _run,
@@ -50,14 +51,18 @@ def _refuse_cycle(definition, kwargs):
 
 
 class _Context:
-    """The `name__key=` overrides factory_boy handed to one association."""
+    """What factory_boy handed one declared attribute: `name__key=` overrides, and `name=` under ''."""
 
     def __init__(self, overrides):
         self.overrides = overrides
 
 
 class _Deep(BaseDeclaration):
-    """An association declared so factory_boy hands it its deep keys, and not wired."""
+    """An attribute declared so factory_boy hands it its deep keys, and not wired."""
+
+    # A value passed whole arrives with the deep keys, not in place of them, so factory_bot
+    # refuses the two together; factory_boy would drop the deep keys.
+    CAPTURE_OVERRIDES = True
 
     def evaluate(self, instance, step, extra):
         return _Context(extra)
@@ -75,6 +80,8 @@ class _Wired(SubFactory):
         super().__init__(Factory)
         self.model = model
 
+    CAPTURE_OVERRIDES = True
+
     def get_factory(self):
         meta = type("Meta", (), {"model": self.model})
         return type(f"{self.model.__name__}StandIn", (Factory,), {"Meta": meta})
@@ -85,14 +92,13 @@ class _Wired(SubFactory):
 
 def _make_class(definition):
     model = definition.resolved_model()
-    attributes = _attributes(definition)
-    associations = [n for n, v in attributes.items() if isinstance(v, _Association)]
-    # Each association is declared on the class under its own name, so factory_boy hands it
-    # its deep keys and pytest-factoryboy wires it; renaming it would lose both.
-    for name in associations:
+    declarations = _declarations(definition, _attributes(definition))
+    # Each is declared on the class under its own name, so factory_boy hands it its deep keys
+    # and pytest-factoryboy wires it; renaming it would lose both.
+    for name in declarations:
         if name in ("Meta", "Params") or hasattr(Factory, name):
             raise FactoryError(
-                f"as_factory_boy({definition.name!r}): association {name!r} has a name"
+                f"as_factory_boy({definition.name!r}): attribute {name!r} takes deep keys and has a name"
                 " factory_boy's Factory class uses itself, so it can't be declared there."
                 " Rename the attribute."
             )
@@ -133,15 +139,15 @@ def _make_class(definition):
             "Meta": type("Meta", (), {"model": model}),
             "_build": delegate("build"),
             "_create": delegate("create"),
-            **_declarations(definition, attributes),
+            **declarations,
         },
     )
 
 
 def _declarations(definition, attributes):
-    """The associations, declared so factory_boy hands each its deep keys.
+    """What a deep key can reach, an association or a lambda, declared so factory_boy hands it on.
 
-    A bare one pytest-factoryboy can wire is a SubFactory to its target's model. Plain
+    A bare association pytest-factoryboy can wire is a SubFactory to its target's model. Plain
     attributes stay off, so factory_boy passes them through and factory_bot computes the rest.
     """
     own = {n: _unwrap(v) for d in definition.lineage() for n, v in d.attributes.items()}
@@ -150,7 +156,7 @@ def _declarations(definition, attributes):
         if isinstance(assoc := own.get(name), _Association):
             model = _wired_model(definition, name, assoc)
             declarations[name] = _Wired(model) if model else _Deep()
-        elif isinstance(value, _Association):
+        elif isinstance(value, _Association) or _is_lazy(value):
             declarations[name] = _Deep()
     return declarations
 
@@ -196,15 +202,18 @@ def _attributes(definition):
     return {n: _unwrap(v) for d in layers for n, v in d.attributes.items()}
 
 
-def _flatten(kwargs):
-    """Deep keys back as factory_boy's caller wrote them: author=_Context({name: x}) is author__name=x."""
+def _flatten(kwargs, prefix=""):
+    """Keys back as factory_boy's caller wrote them: author=_Context({name: x}) is author__name=x.
+
+    A context inside one is the declaration passed back to itself, as pytest-factoryboy does.
+    """
     flat = {}
     for key, value in kwargs.items():
-        if not isinstance(value, _Context):
-            flat[key] = value
-            continue
-        for sub, v in value.overrides.items():
-            flat[f"{key}__{sub}"] = v
+        name = f"{prefix}__{key}" if prefix and key else prefix or key
+        if isinstance(value, _Context):
+            flat.update(_flatten(value.overrides, name))
+        else:
+            flat[name] = value
     return flat
 
 
@@ -215,8 +224,8 @@ def _translate(definition, kwargs, passed=()):
     attribute, it is set to the flag as well. author__name= becomes
     author=association(<author's factory>, name=), translated in turn, when the author this
     build makes is an association to a factory_bot factory and nothing passes author= or
-    author_id= whole; any other deep key is left for factory_bot to merge or refuse. factory_boy refuses one into an attribute the bridged class doesn't
-    declare, such as an association a lambda makes, before it gets here.
+    author_id= whole; any other deep key, such as one into the association a lambda makes, is
+    left for factory_bot to merge or refuse.
     """
     traits = definition.visible_traits()
     chosen = [k for k, v in kwargs.items() if k in traits and v is True]

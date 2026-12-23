@@ -5,10 +5,15 @@
 ### What you must do
 
 - Pass the association, `attributes_for(campaign, template=association(template))`, or a deep key, `attributes_for(campaign, template__subject="Hi")`, to keep it in the result. Applies if `attributes_for` runs a factory with a lambda that makes and returns an association, `f.template = lambda company: association(template, company=company)`: the result included it, and now leaves it out, as it does an association declared with `association(...)`.
+- Pass either the whole value or a deep key, not both, and rename a lambda attribute named like a factory_boy `Factory` member, such as `create`. Applies if a call to an `as_factory_boy()` class passes `author=` with `author__name=`: factory_boy dropped the deep key, and it is now the error `build()` gives; or if `as_factory_boy()` bridges a factory with such a lambda, which it now refuses, as it does such an association.
 
 ### Added
 
 - `FactoryBotMixin` gives `python -m unittest` and Django's `manage.py test` what the pytest plugin gives: `class MyTests(FactoryBotMixin, TestCase)` reseeds `fake` from each test's id, seeds `setUpClass` and `setUpTestData` from the class, and ends each `persist_with` with the test or class that set it. Listing it after `TestCase` is an error showing the right order.
+
+### Changed
+
+- An `as_factory_boy()` class takes a deep key into the association a lambda makes, `OfficeFactory.build(record__subdomain="x")`, as `build(office, record__subdomain="x")` does, keeping what the lambda passes it. pytest-factoryboy's `register()` gives such an attribute a value fixture, as it does an association.
 
 ## 0.3.0 - 2026-12-22
 
