@@ -217,6 +217,84 @@ def test_a_deep_key_into_a_factory_boy_association_passes_through(user):
     assert (author.first_name, author.last_name) == ("Bea", "Lee")
 
 
+@pytest.fixture
+def office():
+    @bot_factory(dict)
+    def company():
+        f.name = "Acme"
+
+    @bot_factory(dict)
+    def owner():
+        f.name = "Olu"
+
+    @bot_factory(dict)
+    def record():
+        f.company = association(company)
+        f.owner = association(owner)
+        f.subdomain = "acme"
+
+    @bot_factory(dict)
+    def office():
+        f.company = association(company)
+        f.record = lambda company: association(record, company=company)
+        f.code = lambda: "HQ"
+        f.annex = None
+
+        @trait
+        def with_annex():
+            f.annex = lambda company: association(record, company=company)
+
+    return office
+
+
+@pytest.mark.parametrize(
+    ("traits", "keywords", "path", "value"),
+    [
+        ((), {}, ("record", "subdomain"), "acme"),
+        ((), {"record__subdomain": "x"}, ("record", "subdomain"), "x"),
+        ((), {"record__owner__name": "x"}, ("record", "owner", "name"), "x"),
+        (("with_annex",), {"annex__subdomain": "x"}, ("annex", "subdomain"), "x"),
+    ],
+)
+def test_a_deep_key_reaches_the_association_a_lambda_makes(
+    office, traits, keywords, path, value
+):
+    flags = dict.fromkeys(traits, True)
+    bridged = as_factory_boy(office).build(**flags, **keywords)
+    direct = build(office, *traits, **keywords)
+    head, *rest = path
+    made = bridged[head]
+    for key in rest:
+        made = made[key]
+    assert made == value
+    # The lambda still passes what it reads.
+    assert bridged[head]["company"] is bridged["company"]
+    assert bridged == direct
+
+
+@pytest.mark.parametrize(
+    ("keywords", "error"),
+    [
+        ({"code__x": 1}, r"code__x= reaches into 'code', so its lambda must return"),
+        (
+            {"record": {}, "record__subdomain": "x"},
+            r"record__subdomain= reaches into 'record', but record= is given too",
+        ),
+        (
+            {"company": {}, "company__name": "x"},
+            r"company__name= reaches into 'company', but company= is given too",
+        ),
+    ],
+)
+def test_a_deep_key_into_a_lambda_is_refused_as_build_refuses_it(
+    office, keywords, error
+):
+    with pytest.raises(FactoryError, match=error):
+        build(office, **keywords)
+    with pytest.raises(FactoryError, match=error):
+        as_factory_boy(office).build(**keywords)
+
+
 @pytest.mark.parametrize(("flag", "admin"), [(True, True), (False, False)])
 def test_a_trait_is_a_flag(user, flag, admin):
     assert as_factory_boy(user).build(admin=flag).admin is admin
@@ -322,14 +400,20 @@ def test_a_trait_flag_that_is_also_an_attribute_sets_it(flag):
     assert as_factory_boy(post).build(author__admin=flag).author.admin is flag
 
 
-@pytest.mark.parametrize("name", ["build", "_meta", "Params"])
-def test_an_association_named_like_a_factory_boy_member_is_refused(user, name):
+@pytest.mark.parametrize(
+    ("name", "lazy"),
+    [("build", False), ("_meta", False), ("Params", False), ("create", True)],
+)
+def test_an_attribute_that_takes_deep_keys_named_like_a_factory_boy_member_is_refused(
+    user, name, lazy
+):
     @bot_factory(Post)
     def post():
-        setattr(f, name, association(user))
+        setattr(f, name, (lambda: association(user)) if lazy else association(user))
 
     with pytest.raises(
-        FactoryError, match=f"association '{name}'.*factory_boy's Factory class"
+        FactoryError,
+        match=f"attribute '{name}' takes deep keys.*factory_boy's Factory class",
     ):
         as_factory_boy(post)
 
@@ -533,6 +617,36 @@ def test_a_plain_attribute_gets_no_value_fixture(wired):
     """)
     result.assert_outcomes(errors=1)
     result.stdout.fnmatch_lines(["*function uses no argument 'entry__title'*"])
+
+
+def test_an_association_a_lambda_makes_is_registered_and_left_unwired(wired):
+    # Its value fixture hands the declaration back, so factory_bot runs the lambda.
+    wired("""
+        import pytest
+        from pytest_factoryboy import register
+
+        from factory_bot import as_factory_boy, association, f
+        from factory_bot import factory as bot_factory
+        import models
+
+
+        @bot_factory(models.Comment)
+        def note():
+            f.body = "Nice"
+            f.entry = lambda body: association(models.entry, title=body)
+
+
+        register(as_factory_boy(note))
+
+
+        def test_comment(comment):
+            assert comment.entry.title == "Nice" and comment.entry.blog.name == "Bot"
+
+
+        @pytest.mark.parametrize("comment__entry", [models.Entry("Pinned")])
+        def test_the_value_fixture(comment):
+            assert comment.entry.title == "Pinned"
+    """).assert_outcomes(passed=2)
 
 
 def test_a_hand_written_target_fixture_is_used(wired):
