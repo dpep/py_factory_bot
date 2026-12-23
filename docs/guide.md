@@ -471,7 +471,7 @@ Database rows are your test framework's job: Django's `TestCase` and the SQLAlch
 
 ## Without pytest
 
-Under `python -m unittest` or Django's `manage.py test`, list `FactoryBotMixin` first among a test case's bases. It gives the plugin's guarantees: each test reseeds `fake` from its id, so it gets the same data alone, in the suite and in any order; `setUpClass`, and with it Django's `setUpTestData`, gets a seed of its own; and a `persist_with` ends with the test, or the class, that set it.
+Under `python -m unittest` or Django's `manage.py test`, list `FactoryBotMixin` before `TestCase` among a test case's bases. It gives the plugin's guarantees: each test reseeds `fake` from its id, so it gets the same data alone, in the suite and in any order; `setUpClass`, and with it Django's `setUpTestData`, gets a seed of its own; and a `persist_with` ends with the test, or the class, that set it.
 
 <!-- doctest: unittest-mixin -->
 ```python
