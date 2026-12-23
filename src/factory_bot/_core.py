@@ -487,7 +487,7 @@ class _Definition:
         for head, (given, declared) in deep.items():
             key = f"{head}__{next(iter({**declared, **given}))}"
             value = _unwrap(attributes.get(head, everywhere[head]))
-            if not (isinstance(value, _Association) or _is_lazy(value)):
+            if not _takes_deep_keys(value):
                 why = (
                     "is a sequence, and a deep key reaches only an association the factory"
                     " declares, or the one a lambda returns"
@@ -1247,8 +1247,7 @@ def _note_unknown_keywords(e, evaluator, attributes):
             heads = [
                 n
                 for n, v in plan.definitions.items()
-                if n in plan.declared
-                and (isinstance(_unwrap(v), _Association) or _is_lazy(_unwrap(v)))
+                if n in plan.declared and _takes_deep_keys(_unwrap(v))
             ]
             e.add_note(
                 f"{name}= isn't a deep key: {plan.factory!r} declares no {name.partition('__')[0]!r}."
@@ -1583,6 +1582,13 @@ def _is_lazy(value):
     # callable: isroutine also counts descriptors, like a cached_property, that can't be called.
     return callable(value) and (
         inspect.isroutine(value) or isinstance(value, functools.partial)
+    )
+
+
+def _takes_deep_keys(value):
+    """An association, or a lambda that may return one: a Faker method never does."""
+    return isinstance(value, _Association) or (
+        _is_lazy(value) and not _is_faker_method(value)
     )
 
 
