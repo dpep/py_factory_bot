@@ -4,7 +4,7 @@ Generate realistic test data with ease.
 
 **Writing tests with factory_bot, or a coding agent doing it for you? Start with the [cheat sheet](https://github.com/dpep/py_factory_bot/blob/main/docs/cheatsheet.md):** the whole API on one page, with links to the details.
 
-Describe your test data once, and each test asks only for the fields it cares about: `build(user)`, `create(user, "admin", first_name="Jane")`, `build_list(post, 3)`. The factory fills in the rest, with fake values from [Faker](https://faker.readthedocs.io) where you want them. It works with anything that takes keyword arguments: classes, dataclasses, dicts, Django and SQLAlchemy models. Under pytest, a test gets the same fake data alone, in the suite, or in any order.
+Describe your test data once, and each test asks only for the fields it cares about: `build(user)`, `create(user, "admin", first_name="Jane")`, `build_list(post, 3)`. The factory fills in the rest, with fake values from [Faker](https://faker.readthedocs.io) where you want them. It works with anything that takes keyword arguments: classes, dataclasses, dicts, Django and SQLAlchemy models. Under pytest, or `python -m unittest` and Django's `manage.py test` with `FactoryBotMixin`, a test gets the same fake data alone, in the suite, or in any order.
 
 Early development: the API is still settling.
 

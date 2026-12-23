@@ -6,6 +6,10 @@
 
 - Pass the association, `attributes_for(campaign, template=association(template))`, or a deep key, `attributes_for(campaign, template__subject="Hi")`, to keep it in the result. Applies if `attributes_for` runs a factory with a lambda that makes and returns an association, `f.template = lambda company: association(template, company=company)`: the result included it, and now leaves it out, as it does an association declared with `association(...)`.
 
+### Added
+
+- `FactoryBotMixin` gives `python -m unittest` and Django's `manage.py test` what the pytest plugin gives: `class MyTests(FactoryBotMixin, TestCase)` reseeds `fake` from each test's id, seeds `setUpClass` and `setUpTestData` from the class, and ends each `persist_with` with the test or class that set it. Listing it after `TestCase` is an error showing the right order.
+
 ## 0.3.0 - 2026-12-22
 
 ### What you must do

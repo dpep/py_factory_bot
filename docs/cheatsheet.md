@@ -167,7 +167,7 @@ fake.seed(1234)
 assert build(profile) == first
 ```
 
-`fake` is a shared `Faker`. Under pytest, the plugin seeds it for you; outside pytest, call `fake.seed()`. Prefer `fake.random_element(...)` to `random.choice(...)`, which nothing seeds. Details: [Faker](guide.md#faker).
+`fake` is a shared `Faker`. Under pytest, the plugin seeds it for you; under other runners, `FactoryBotMixin` does. Prefer `fake.random_element(...)` to `random.choice(...)`, which nothing seeds. Details: [Faker](guide.md#faker).
 
 
 ## Checking every factory
@@ -209,6 +209,22 @@ It's on once factory_bot is installed. It reseeds `fake` for every test and fixt
 `pytest --factories` lists every factory the tests import, with its file:line; `-v` adds attributes, traits and callbacks. Details: [Organizing factories](guide.md#organizing-factories).
 
 To see every object a test built, run `pytest --log-level=DEBUG`: the `factory_bot` logger writes one line per object. Details: [Logging](guide.md#logging).
+
+
+## unittest and Django runners
+
+```python
+import unittest
+
+from factory_bot import FactoryBotMixin
+
+
+class ProfileTests(FactoryBotMixin, unittest.TestCase):  # or django.test.TestCase
+    def test_build(self):
+        self.assertTrue(build(profile)["name"])
+```
+
+Under `python -m unittest` or `manage.py test`, list `FactoryBotMixin` first among a test case's bases, for what the plugin does: each test reseeds `fake` from its id, `setUpClass` and `setUpTestData` get a seed of their own, and each `persist_with` ends with the test or class that set it. Details: [Without pytest](guide.md#without-pytest).
 
 
 ## Mistakes it refuses

@@ -23,12 +23,14 @@ from ._core import (
 )
 from ._dsl import after_build, after_create, f, factory, trait
 from ._fake import fake
+from ._unittest import FactoryBotMixin
 
 __author__ = "dpepper"
 __version__ = "0.3.0"
 
 __all__ = [
     "Factory",
+    "FactoryBotMixin",
     "FactoryError",
     "FactoryWarning",
     "LintError",
