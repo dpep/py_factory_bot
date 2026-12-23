@@ -132,7 +132,7 @@ saved = create_list(user, 2)
 assert attributes_for(user, name="Bo") == {"name": "Bo", "email": "bo@example.com"}
 ```
 
-Every strategy takes `(factory, *traits, **overrides)`; the list forms take `(factory, n, *traits, **overrides)`. `attributes_for` returns a dict of Python objects, without transients, and without associations unless you pass one or a deep key reaches it. Callbacks: `build` runs `after_build`, `create` runs both, `attributes_for` neither. Details: [Strategies](guide.md#strategies).
+Every strategy takes `(factory, *traits, **overrides)`; the list forms take `(factory, n, *traits, **overrides)`. `attributes_for` returns a dict of Python objects, without transients, and without associations, declared or made and returned by a lambda, unless you pass one or a deep key reaches it. Callbacks: `build` runs `after_build`, `create` runs both, `attributes_for` neither. Details: [Strategies](guide.md#strategies).
 
 
 ## Saving

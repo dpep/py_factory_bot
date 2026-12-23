@@ -167,14 +167,17 @@ def test_a_nested_association_follows_the_parent_strategy(strategy, overrides):
     def holder():
         f.marker = association("step", **overrides)
         f.lazy = lambda: association("step", **overrides)
+        f.listed = lambda: [association("step", **overrides)]
 
     made = strategy(holder, **{f"marker__{k}": v for k, v in overrides.items()})
     saved = strategy is create
-    for step in [made["lazy"], *([made["marker"]] if "marker" in made else [])]:
+    steps = [*made["listed"], *(made[k] for k in ("marker", "lazy") if k in made)]
+    for step in steps:
         assert step.saved is step.template.saved is step.campaign.saved is saved
         assert step.template.company.saved is saved
-    # attributes_for leaves out a declared association, unless a key passes it.
+    # attributes_for leaves out an association, unless a key passes it.
     assert ("marker" in made) is (strategy is not attributes_for or bool(overrides))
+    assert ("lazy" in made) is (strategy is not attributes_for)
 
 
 def test_attributes_for_includes_an_association_a_deep_key_reaches():

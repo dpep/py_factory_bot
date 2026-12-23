@@ -269,7 +269,7 @@ An object you pass whole skips the declaration, its keywords and what a lambda d
 
 Every strategy takes `(factory, *traits, **overrides)`. `build_list(factory, n, ...)` and `create_list(factory, n, ...)` make `n` with the same traits and overrides. Transients never appear in a result.
 
-`attributes_for` returns Python objects (a `date` stays a `date`), so it suits a form or a constructor, not JSON.
+`attributes_for` leaves out every association you don't pass or reach with a deep key, whether declared with `association(...)` or made and returned by a lambda. An attribute that reads one still gets it, built and never saved. It returns Python objects (a `date` stays a `date`), so it suits a form or a constructor, not JSON.
 
 
 ## Saving
