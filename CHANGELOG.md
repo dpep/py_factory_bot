@@ -7,6 +7,7 @@
 - Pass the association, `attributes_for(campaign, template=association(template))`, or a deep key, `attributes_for(campaign, template__subject="Hi")`, to keep it in the result. Applies if `attributes_for` runs a factory with a lambda that makes and returns an association, `f.template = lambda company: association(template, company=company)`: the result included it, and now leaves it out, as it does an association declared with `association(...)`.
 - Pass either the whole value or a deep key, not both. Applies if a call to an `as_factory_boy()` class passes `author=` with `author__name=`: factory_boy dropped the deep key, and it is now the error `build()` gives.
 - Rename a lambda attribute named like a factory_boy `Factory` member, such as `create`. Applies if `as_factory_boy()` bridges a factory with one: it is refused, as such an association already is.
+- Move a declaration that reads an association into the factory_bot factory, `f.editor_name = lambda editor: editor.name`. Applies if a factory_boy subclass of an `as_factory_boy()` class declares one, `editor_name = factory.SelfAttribute("editor")`: it was dropped, and is now an error.
 
 ### Added
 

@@ -16,6 +16,7 @@ from ._core import (
     _lookup,
     _registry,
     _run,
+    _takes_deep_keys,
     _unknown_factory_hint,
     _unwrap,
 )
@@ -64,11 +65,22 @@ class _Deep(BaseDeclaration):
     # refuses the two together; factory_boy would drop the deep keys.
     CAPTURE_OVERRIDES = True
 
+    def evaluate_pre(self, instance, step, overrides):
+        deep = {k: v for k, v in overrides.items() if k}
+        context = super().evaluate_pre(instance, step, deep)
+        if "" in overrides:
+            whole = overrides[""]
+            # Resolved here, where factory_boy resolves a declaration passed in place of this one.
+            if isinstance(whole, BaseDeclaration):
+                whole = whole.evaluate_pre(instance, step, {})
+            context.overrides[""] = whole
+        return context
+
     def evaluate(self, instance, step, extra):
         return _Context(extra)
 
 
-class _Wired(SubFactory):
+class _Wired(_Deep, SubFactory):
     """An association: pytest-factoryboy wires `<model>__<name>` to the target model's fixture.
 
     get_factory() is a declaration-less stand-in with the target's model, so the wiring needs
@@ -80,25 +92,22 @@ class _Wired(SubFactory):
         super().__init__(Factory)
         self.model = model
 
-    CAPTURE_OVERRIDES = True
-
     def get_factory(self):
         meta = type("Meta", (), {"model": self.model})
         return type(f"{self.model.__name__}StandIn", (Factory,), {"Meta": meta})
 
-    def evaluate(self, instance, step, extra):
-        return _Context(extra)
-
 
 def _make_class(definition):
     model = definition.resolved_model()
-    declarations = _declarations(definition, _attributes(definition))
+    attributes = _attributes(definition)
+    declarations = _declarations(definition, attributes)
     # Each is declared on the class under its own name, so factory_boy hands it its deep keys
     # and pytest-factoryboy wires it; renaming it would lose both.
     for name in declarations:
         if name in ("Meta", "Params") or hasattr(Factory, name):
+            kind = "lambda" if _is_lazy(attributes[name]) else "association"
             raise FactoryError(
-                f"as_factory_boy({definition.name!r}): attribute {name!r} takes deep keys and has a name"
+                f"as_factory_boy({definition.name!r}): {kind} {name!r} has a name"
                 " factory_boy's Factory class uses itself, so it can't be declared there."
                 " Rename the attribute."
             )
@@ -116,6 +125,15 @@ def _make_class(definition):
             # factory.build(dict, FACTORY_CLASS=...) swaps the model to ask for attributes.
             if model_class is dict and model is not dict:
                 strategy = "attributes_for"
+            # A context under another name was read by a declaration; flattened, it would vanish.
+            for key, value in kwargs.items():
+                if isinstance(value, _Context) and key not in declarations:
+                    raise FactoryError(
+                        f"as_factory_boy({name!r}): {key}= is a factory_boy declaration reading"
+                        " an association or a lambda, which factory_bot makes after factory_boy's"
+                        " declarations run. Move it into the factory_bot factory,"
+                        f" f.{key} = lambda ...: ..., taking each attribute it reads by name."
+                    )
             flat = _flatten(kwargs)
             _refuse_cycle(definition, flat)
             traits, overrides = _translate(definition, flat)
@@ -156,7 +174,7 @@ def _declarations(definition, attributes):
         if isinstance(assoc := own.get(name), _Association):
             model = _wired_model(definition, name, assoc)
             declarations[name] = _Wired(model) if model else _Deep()
-        elif isinstance(value, _Association) or _is_lazy(value):
+        elif _takes_deep_keys(value):
             declarations[name] = _Deep()
     return declarations
 
