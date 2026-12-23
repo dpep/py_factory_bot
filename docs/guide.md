@@ -249,6 +249,20 @@ assert whole.task.account is not whole.account  # passed whole: its own account
 
 A deep key, `task__title="Ship it"`, sets an attribute of the association `task` makes: `f.task = association(...)`, or a lambda that returns the one `association(...)` it makes. Its traits and keywords stay, and so does what a lambda passed it, so the task above still gets the workspace's account. Deep keys nest to any depth, follow the parent's strategy like the association itself, and make `attributes_for` include the association. Anything else is an error saying what to write instead, most often the whole value, `task=...`.
 
+A factory that is only built but needs saved rows, such as form data or an API payload made from ids, declares `association.create(...)`: it takes the same arguments, and creates the association whatever the parent's strategy. Deep keys and `<name>_id` work as for any association, and `attributes_for` still leaves it out.
+
+```python
+@factory(dict)
+def task_form():
+    f.title = "Write docs"
+    # created, though the form is only built
+    f.account = association.create(account, plan="pro")
+
+
+form = build(task_form, account__plan="free")
+assert form["account"].plan == "free"
+```
+
 To replace one at build time:
 
 - `account=acme` uses your object.

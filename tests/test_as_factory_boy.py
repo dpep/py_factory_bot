@@ -1044,3 +1044,12 @@ def test_a_string_association_to_a_factory_defined_first_is_wired(pytester):
     )
     pytester.syspathinsert()
     pytester.runpytest("-p", "no:randomly").assert_outcomes(passed=1)
+
+
+def test_a_deep_key_keeps_association_create(user):
+    @bot_factory(dict)
+    def order_form():
+        f.customer = association.create(user)
+
+    customer = as_factory_boy(order_form).build(customer__first_name="Bea")["customer"]
+    assert (customer.first_name, customer.saved) == ("Bea", True)

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- `association.create(customer)` declares an association that is created even when its parent is only built, for a factory that returns form data or a payload made from saved rows. It takes what `association()` takes, and deep keys and `customer_id=` work as for any association.
+
 ### Changed
 
 - Calling an `as_factory_boy()` class, or its `create`, makes an object with nothing to save it without saving it, as factory_boy's `Factory` does: `MessageFactory()` returns the dict where it raised. Its associations are still created, and a SQLAlchemy model with no `persist_with` still raises.
