@@ -471,23 +471,54 @@ Database rows are your test framework's job: Django's `TestCase` and the SQLAlch
 
 ## Without pytest
 
-pytest runs `unittest.TestCase` classes with the plugin, so they get per-test seeding and `persist_with` cleanup like any test. Under another runner, such as `python -m unittest` or Django's `manage.py test`, nothing seeds `fake`, and a `persist_with` lasts for the whole process. Seed from the test's id in `setUp`, and set `persist_with` once at import or undo it in `tearDown`:
+Under `python -m unittest` or Django's `manage.py test`, list `FactoryBotMixin` first among a test case's bases. It gives the plugin's guarantees: each test reseeds `fake` from its id, so it gets the same data alone, in the suite and in any order; `setUpClass`, and with it Django's `setUpTestData`, gets a seed of its own; and a `persist_with` ends with the test, or the class, that set it.
 
+<!-- doctest: unittest-mixin -->
 ```python
 import unittest
 
+from factory_bot import FactoryBotMixin, create, f, factory, fake, persist_with
 
-class EventTests(unittest.TestCase):
+
+@factory(dict)
+def event():
+    f.name = fake.catch_phrase
+
+
+class EventTests(FactoryBotMixin, unittest.TestCase):
     def setUp(self):
-        fake.seed(self.id())  # the same data alone or in the suite
-        persist_with(saved.append)
-
-    def tearDown(self):
-        persist_with(None)
+        self.saved = []
+        persist_with(self.saved.append)  # ends with the test
 
     def test_create(self):
-        assert create(event) in saved
+        self.assertIn(create(event), self.saved)
 ```
+
+With Django, it goes before Django's `TestCase`:
+
+<!-- doctest: django-mixin -->
+```python
+from blog.models import Author
+from django.test import TestCase
+
+from factory_bot import FactoryBotMixin, create, f, factory, fake
+
+
+@factory(Author)
+def author():
+    f.name = fake.name
+
+
+class AuthorTests(FactoryBotMixin, TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.author = create(author)  # the same name alone or in the suite
+
+    def test_saved(self):
+        self.assertEqual(Author.objects.get().name, self.author.name)
+```
+
+Listing it after `TestCase` is an error, since `TestCase` would run the tests without it. Under pytest it does the same, so a test gets the same data under either runner; its seed is the test's id, so `--randomly-seed` doesn't change it. Sequences keep counting across tests, as under pytest.
 
 
 ## Type checkers

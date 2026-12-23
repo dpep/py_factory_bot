@@ -9,9 +9,11 @@ above a fence takes a block out of that run:
 - <!-- skip-doctest --> leaves it unrun, for setup this suite doesn't have.
 """
 
+import io
 import re
 import sys
 import types
+import unittest
 import warnings
 from datetime import datetime
 from pathlib import Path
@@ -269,6 +271,21 @@ def django_db(monkeypatch):
 @pytest.mark.usefixtures("django_db")
 def test_a_django_recipe_runs(doc, name):
     exec(compiled(doc, *named(doc, name)), {"__name__": "docs_django"})  # noqa: S102
+
+
+def test_the_unittest_example_passes_under_python_m_unittest(pytester):
+    pytester.makepyfile(test_events=code_of("docs/guide.md", "unittest-mixin"))
+    result = pytester.run(sys.executable, "-m", "unittest", "test_events")
+    assert result.stderr.lines[-1] == "OK", result.stderr.str()
+
+
+@pytest.mark.usefixtures("django_db")
+def test_the_django_mixin_example_passes():
+    namespace = {"__name__": "docs_django"}
+    exec(compiled("docs/guide.md", *named("docs/guide.md", "django-mixin")), namespace)  # noqa: S102
+    tests = unittest.defaultTestLoader.loadTestsFromTestCase(namespace["AuthorTests"])
+    result = unittest.TextTestRunner(stream=io.StringIO()).run(tests)
+    assert result.wasSuccessful(), result.errors + result.failures
 
 
 # Output blocks: what the docs show is what the library prints, apart from file:line.
