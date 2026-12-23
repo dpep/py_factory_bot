@@ -602,7 +602,7 @@ assert review.book.author.name == "Bea" and review.book.id is None
 assert ReviewFactory.create().book.id  # created, and saved, by factory_bot
 ```
 
-A factory_boy subclass's declaration that reads a plain attribute, `LazyAttribute(lambda o: o.title)`, fails with factory_boy's `AttributeError`: move it into the factory_bot factory.
+A factory_boy subclass's declaration that reads a plain attribute, `LazyAttribute(lambda o: o.title)`, fails with factory_boy's `AttributeError`, and one that reads an association or a lambda fails with factory_bot's error: move it into the factory_bot factory.
 
 ### register() with as_factory_boy
 

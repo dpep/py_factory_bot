@@ -555,6 +555,21 @@ def test_a_plain_or_faker_attribute_is_not_declared_for_factory_boy(
         subclass.build(**keywords)
 
 
+@pytest.mark.parametrize("name", ["author", "editor"])
+def test_a_subclass_declaration_reading_an_association_or_lambda_is_an_error(
+    shelved, name
+):
+    subclass = type(
+        "Sub", (as_factory_boy(shelved),), {"byline": factory.SelfAttribute(name)}
+    )
+    with pytest.raises(
+        FactoryError,
+        match=r"^as_factory_boy\('shelved'\): byline= is a factory_boy declaration reading"
+        r" an association or a lambda.*f\.byline = lambda",
+    ):
+        subclass.build()
+
+
 @pytest.mark.parametrize("value", ["yes", fake.word])
 def test_a_plain_or_faker_attribute_named_like_a_factory_boy_member_works(value):
     @bot_factory(dict)

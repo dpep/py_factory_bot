@@ -125,6 +125,15 @@ def _make_class(definition):
             # factory.build(dict, FACTORY_CLASS=...) swaps the model to ask for attributes.
             if model_class is dict and model is not dict:
                 strategy = "attributes_for"
+            # A context under another name was read by a declaration; flattened, it would vanish.
+            for key, value in kwargs.items():
+                if isinstance(value, _Context) and key not in declarations:
+                    raise FactoryError(
+                        f"as_factory_boy({name!r}): {key}= is a factory_boy declaration reading"
+                        " an association or a lambda, which factory_bot makes after factory_boy's"
+                        " declarations run. Move it into the factory_bot factory,"
+                        f" f.{key} = lambda ...: ..., taking each attribute it reads by name."
+                    )
             flat = _flatten(kwargs)
             _refuse_cycle(definition, flat)
             traits, overrides = _translate(definition, flat)
