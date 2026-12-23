@@ -219,9 +219,14 @@ import unittest
 from factory_bot import FactoryBotMixin
 
 
-class ProfileTests(FactoryBotMixin, unittest.TestCase):  # or django.test.TestCase
+@factory(dict)
+def member():
+    f.name = fake.name
+
+
+class MemberTests(FactoryBotMixin, unittest.TestCase):  # or django.test.TestCase
     def test_build(self):
-        self.assertTrue(build(profile)["name"])
+        self.assertTrue(build(member)["name"])
 ```
 
 Under `python -m unittest` or `manage.py test`, list `FactoryBotMixin` first among a test case's bases, for what the plugin does: each test reseeds `fake` from its id, `setUpClass` and `setUpTestData` get a seed of their own, and each `persist_with` ends with the test or class that set it. Details: [Without pytest](guide.md#without-pytest).

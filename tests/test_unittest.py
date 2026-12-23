@@ -71,6 +71,17 @@ class Second(FactoryBotMixin, unittest.TestCase):
         pass
 
 
+class Called(FactoryBotMixin, unittest.TestCase):
+    def __call__(self, *args, **kwargs):  # no super(): still seeded, and its hook still ends
+        return self.run(*args, **kwargs)
+
+    def setUp(self):
+        persist_with(lambda obj: None)
+
+    def test_d(self):
+        print(f"Called.test_d={fake.name()}")
+
+
 class Plain(FactoryBotMixin, unittest.TestCase):
     def test_no_hook_outlives_its_test_or_class(self):
         with self.assertRaises(FactoryError):
@@ -79,7 +90,7 @@ class Plain(FactoryBotMixin, unittest.TestCase):
 
 
 def data(output):
-    return dict(re.findall(r"\b([A-Z]\w*\.\w+)=(.+)$", output, re.MULTILINE))
+    return dict(re.findall(r"([A-Z][a-z]\w*\.\w+)=(.+)$", output, re.MULTILINE))
 
 
 def unittest_run(pytester, *names):
@@ -97,7 +108,12 @@ def suite(pytester):
 def test_unittest_gives_the_same_data_alone_in_the_suite_and_in_any_order(suite):
     together, report = unittest_run(suite)
     reverse, _ = unittest_run(
-        suite, "test_data.Second", "test_data.First.test_b", "test_data.First.test_a"
+        suite,
+        "test_data.Second",
+        "test_data.First.test_b",
+        "test_data.First.test_a",
+        "test_data.Called",
+        "test_data.Plain",
     )
     alone_b, _ = unittest_run(suite, "test_data.First.test_b")
     alone_second, _ = unittest_run(suite, "test_data.Second.test_c")
@@ -106,7 +122,7 @@ def test_unittest_gives_the_same_data_alone_in_the_suite_and_in_any_order(suite)
     assert data(reverse) == data(together)
     assert data(alone_b).items() <= data(together).items()
     assert data(alone_second).items() <= data(together).items()
-    assert len(set(data(together).values())) == len(data(together)) == 5
+    assert len(set(data(together).values())) == len(data(together)) == 6
 
 
 def test_a_test_hook_ends_with_the_test_and_a_class_hook_with_the_class(suite):
@@ -121,9 +137,8 @@ def test_a_test_hook_ends_with_the_test_and_a_class_hook_with_the_class(suite):
 def test_pytest_gives_the_same_data_as_unittest(suite):
     under_unittest, _ = unittest_run(suite)
     result = suite.runpytest("-s", "-p", "no:randomly")
-    result.assert_outcomes(
-        passed=5, failed=1
-    )  # pytest counts setUp's raise as a failure
+    # pytest counts setUp's raise as a failure.
+    result.assert_outcomes(passed=6, failed=1)
 
     assert data(result.stdout.str()) == data(under_unittest)
 

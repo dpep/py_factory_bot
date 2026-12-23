@@ -25,10 +25,12 @@ class FactoryBotMixin:
                 f" would go unseeded. List it first: class {cls.__name__}"
                 f"({', '.join(b.__name__ for b in bases)}):"
             )
-        # Wrapped, so a setUpClass that skips super() or creates data before it is still covered.
+        # Wrapped, so one that skips super() or creates data before it is still covered.
         own = cls.__dict__.get("setUpClass")
         if isinstance(own, classmethod):
             cls.setUpClass = classmethod(_class_scoped(own.__func__))  # pyright: ignore[reportAttributeAccessIssue]
+        if "__call__" in cls.__dict__:
+            cls.__call__ = _test_scoped(cls.__dict__["__call__"])
 
     @classmethod
     def setUpClass(cls):
@@ -37,16 +39,38 @@ class FactoryBotMixin:
 
     # __call__, not run(): Django's wraps run() with per-test setup that may create data.
     def __call__(self, *args, **kwargs):
-        fake.seed(self.id())  # pyright: ignore[reportAttributeAccessIssue]
-        owner = object()
-        _core._enter_owner(owner)
-        try:
+        with _test_scope(self):
             return super().__call__(*args, **kwargs)  # pyright: ignore[reportAttributeAccessIssue]
-        finally:
-            _core._end_owner(owner)
 
 
+_in_test: set[unittest.TestCase] = set()
 _in_class_setup: set[type] = set()
+
+
+@contextlib.contextmanager
+def _test_scope(test):
+    """Seed from the test's id, and end any persist_with set in it when it ends."""
+    if test in _in_test:  # a wrapped __call__ calling super()
+        yield
+        return
+    fake.seed(test.id())
+    owner = object()
+    _core._enter_owner(owner)
+    _in_test.add(test)
+    try:
+        yield
+    finally:
+        _in_test.discard(test)
+        _core._end_owner(owner)
+
+
+def _test_scoped(call):
+    @functools.wraps(call)
+    def scoped(self, *args, **kwargs):
+        with _test_scope(self):
+            return call(self, *args, **kwargs)
+
+    return scoped
 
 
 @contextlib.contextmanager
