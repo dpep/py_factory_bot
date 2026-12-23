@@ -5,7 +5,8 @@
 ### What you must do
 
 - Pass the association, `attributes_for(campaign, template=association(template))`, or a deep key, `attributes_for(campaign, template__subject="Hi")`, to keep it in the result. Applies if `attributes_for` runs a factory with a lambda that makes and returns an association, `f.template = lambda company: association(template, company=company)`: the result included it, and now leaves it out, as it does an association declared with `association(...)`.
-- Pass either the whole value or a deep key, not both, and rename a lambda attribute named like a factory_boy `Factory` member, such as `create`. Applies if a call to an `as_factory_boy()` class passes `author=` with `author__name=`: factory_boy dropped the deep key, and it is now the error `build()` gives; or if `as_factory_boy()` bridges a factory with such a lambda, which it now refuses, as it does such an association.
+- Pass either the whole value or a deep key, not both. Applies if a call to an `as_factory_boy()` class passes `author=` with `author__name=`: factory_boy dropped the deep key, and it is now the error `build()` gives.
+- Rename a lambda attribute named like a factory_boy `Factory` member, such as `create`. Applies if `as_factory_boy()` bridges a factory with one: it is refused, as such an association already is.
 
 ### Added
 
