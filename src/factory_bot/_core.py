@@ -616,9 +616,7 @@ class _Association(_Marker):
 
     def __getattr__(self, attr):
         building = _building.get()
-        if attr.startswith("__") or not (
-            building and building[-1].deferring is not None
-        ):
+        if attr.startswith("__") or not (building and building[-1].deferring):
             raise AttributeError(f"{self!r} has no attribute {attr!r}")
         raise AttributeError(
             f"{self!r} has no {attr!r}: deep keys reach this attribute, so association() inside"
@@ -655,19 +653,22 @@ class _Evaluator:
         self.values = {}
         self.resolving = []
         self.noted = None  # the exception this build last annotated
-        # While a lambda that deep keys reach runs: the association() calls it makes, unbuilt.
-        self.deferring = None
+        # Declared, and each a lambda returned this build: only running a lambda shows it.
+        self.associations = set(plan.associations)
+        # While a lambda runs: what its association() calls return.
+        self.made = None
+        # While a lambda that deep keys reach runs: association() returns the call, unbuilt.
+        self.deferring = False
 
     def attributes(self):
         names = self.plan.definitions.keys()  # declaration order
-        return {name: self.get(name) for name in names if self.exposes(name)}
+        values = {name: self.get(name) for name in names if self.exposes(name)}
+        return {name: v for name, v in values.items() if self.exposes(name)}
 
     def exposes(self, name):
         if name in self.plan.transients or name in self.plan.replaced:
             return False
-        return not (
-            self.strategy == "attributes_for" and name in self.plan.associations
-        )
+        return not (self.strategy == "attributes_for" and name in self.associations)
 
     def get(self, name):
         if name in self.values:
@@ -686,7 +687,10 @@ class _Evaluator:
             if name in self.plan.deep:
                 value = self.merge(name, definition)
             else:
-                value = self.evaluate(name, definition)
+                made = []
+                value = self.evaluate(name, definition, made=made)
+                if any(value is m for m in made):
+                    self.associations.add(name)
             if marker := _marker_in(value):
                 raise FactoryError(_never_evaluated(name, marker, value))
             self.values[name] = value
@@ -699,7 +703,8 @@ class _Evaluator:
             self.resolving.pop()
         return self.values[name]
 
-    def evaluate(self, name, value, given=False):
+    def evaluate(self, name, value, given=False, made=None):
+        """made: a list that collects what association() calls in a lambda return."""
         if isinstance(value, _Given):
             if _is_faker_method(value.value):
                 return self.call(name, value.value)
@@ -707,7 +712,7 @@ class _Evaluator:
                 return value.value
             value, given = value.value, True
         if isinstance(value, _Transient):
-            return self.evaluate(name, value.value, given)
+            return self.evaluate(name, value.value, given, made)
         if isinstance(value, _Sequence):
             first = value.counter_name
             if first != name and first in self.plan.definitions:
@@ -723,7 +728,7 @@ class _Evaluator:
         if isinstance(value, _Association):
             return self.associate(value, name, given)
         if _is_lazy(value):
-            return self.call(name, value)
+            return self.call(name, value, made=made)
         return value if given else _fresh(value)
 
     def merge(self, name, value):
@@ -737,7 +742,7 @@ class _Evaluator:
             assoc, given_assoc = value, False
         else:  # a lambda: resolve() refused anything else
             made = []
-            result = self.call(name, value, defer=made)
+            result = self.call(name, value, made=made, defer=True)
             if not (len(made) == 1 and made[0] is result):
                 if len(made) > 1:
                     what = f"made {len(made)}: give each other one its own attribute, and take it as a parameter"
@@ -814,10 +819,11 @@ class _Evaluator:
             e.add_note(f"while {verb} factory {self.plan.factory!r}{detail}")
             self.noted = e
 
-    def call(self, name, fn, *leading, kind="attribute", defer=None):
+    def call(self, name, fn, *leading, kind="attribute", made=None, defer=False):
         """kind: "callback" when fn is one, taking the instance first.
 
-        defer: a list that collects the association() calls fn makes, unbuilt, instead of building them.
+        made: a list that collects what fn's association() calls return.
+        defer: those calls return the association, unbuilt, instead of building it.
         """
         if _is_async(fn):
             raise self.error(
@@ -855,11 +861,12 @@ class _Evaluator:
                 )
         args = [self.get(dep) for dep in positional]
         kwargs = {dep: self.get(dep) for dep in keyword}
-        outer, self.deferring = self.deferring, defer
+        outer = self.made, self.deferring
+        self.made, self.deferring = made, defer
         try:
             result = fn(*leading, *args, **kwargs)
         finally:
-            self.deferring = outer
+            self.made, self.deferring = outer
         if inspect.iscoroutine(result):
             result.close()  # else Python warns it was never awaited
             raise self.error(
@@ -898,11 +905,11 @@ class _Evaluator:
         return ""
 
     def associate(self, assoc, name=None, given=True):
-        if self.deferring is not None:
-            self.deferring.append(assoc)
-            return assoc
         name = name or (self.resolving[-1] if self.resolving else None)
-        return self.make(assoc, name, given, None)
+        obj = assoc if self.deferring else self.make(assoc, name, given, None)
+        if self.made is not None:
+            self.made.append(obj)
+        return obj
 
     def make(self, assoc, name, given, deep):
         # attributes_for omits associations, but a dependent attribute may still need the object.
