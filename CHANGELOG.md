@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Calling an `as_factory_boy()` class, or its `create`, makes an object with nothing to save it without saving it, as factory_boy's `Factory` does: `MessageFactory()` returns the dict where it raised. Its associations are still created, and a SQLAlchemy model with no `persist_with` still raises.
+- When `create()` can't save an association, the error suggests building the factory you called, `build(message)`, or through an `as_factory_boy()` class, `MessageFactory.build()`.
+
 ## 0.3.1 - 2026-12-22
 
 ### What you must do
