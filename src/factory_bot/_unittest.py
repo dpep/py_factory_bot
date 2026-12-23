@@ -25,12 +25,14 @@ class FactoryBotMixin:
                 f" would go unseeded. List it first: class {cls.__name__}"
                 f"({', '.join(b.__name__ for b in bases)}):"
             )
-        # Wrapped, so one that skips super() or creates data before it is still covered.
-        own = cls.__dict__.get("setUpClass")
-        if isinstance(own, classmethod):
-            cls.setUpClass = classmethod(_class_scoped(own.__func__))  # pyright: ignore[reportAttributeAccessIssue]
-        if "__call__" in cls.__dict__:
-            cls.__call__ = _test_scoped(cls.__dict__["__call__"])
+        # Wrapped, so one that skips super() or creates data before it is still covered,
+        # including one from another mixin listed before FactoryBotMixin.
+        setup = _resolved(cls, "setUpClass")
+        if isinstance(setup, classmethod):
+            cls.setUpClass = classmethod(_class_scoped(setup.__func__))  # pyright: ignore[reportAttributeAccessIssue]
+        call = _resolved(cls, "__call__")
+        if call is not None:
+            cls.__call__ = _test_scoped(call)
 
     @classmethod
     def setUpClass(cls):
@@ -41,6 +43,13 @@ class FactoryBotMixin:
     def __call__(self, *args, **kwargs):
         with _test_scope(self):
             return super().__call__(*args, **kwargs)  # pyright: ignore[reportAttributeAccessIssue]
+
+
+def _resolved(cls, name):
+    """The definition of `name` that cls runs, unless a FactoryBotMixin class already wraps it."""
+    owner = next(c for c in cls.__mro__ if name in c.__dict__)
+    if owner is cls or not issubclass(owner, FactoryBotMixin):
+        return owner.__dict__[name]
 
 
 _in_test: set[unittest.TestCase] = set()

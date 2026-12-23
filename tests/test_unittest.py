@@ -143,6 +143,59 @@ def test_pytest_gives_the_same_data_as_unittest(suite):
     assert data(result.stdout.str()) == data(under_unittest)
 
 
+OTHER_MIXINS = """
+import unittest
+
+from factory_bot import FactoryBotMixin, FactoryError, create, f, factory, fake, persist_with
+
+
+@factory(dict)
+def thing():
+    f.name = fake.first_name
+
+
+class ClassData:
+    @classmethod
+    def setUpClass(cls):  # before super(), and listed before FactoryBotMixin
+        persist_with(lambda obj: None)
+        print(f"Mixed.class={fake.name()}")
+        super().setUpClass()
+
+
+class CallData:
+    def __call__(self, *args, **kwargs):
+        persist_with(lambda obj: None)
+        print(f"Mixed.call={fake.name()}")
+        return super().__call__(*args, **kwargs)
+
+
+class Early(FactoryBotMixin, unittest.TestCase):
+    def test_a(self):
+        fake.name()
+
+
+class Mixed(ClassData, CallData, FactoryBotMixin, unittest.TestCase):
+    def test_x(self):
+        pass
+
+
+class Plain(FactoryBotMixin, unittest.TestCase):
+    def test_no_hook_outlives_its_test_or_class(self):
+        with self.assertRaises(FactoryError):
+            create(thing)
+"""
+
+
+def test_a_mixin_listed_before_it_is_seeded_and_its_hooks_end(pytester):
+    pytester.makepyfile(test_mixins=OTHER_MIXINS)
+    together, report = unittest_run(pytester, "test_mixins")
+    alone, _ = unittest_run(pytester, "test_mixins.Mixed")
+
+    assert report.rstrip().endswith("OK"), report
+    assert data(alone) == data(together)
+    assert len(data(together)) == 2
+
+
 DJANGO_SETTINGS = """
 DATABASES = {"default": {"ENGINE": "django.db.backends.sqlite3", "NAME": ":memory:"}}
 INSTALLED_APPS = ["django.contrib.contenttypes", "support.django_app"]

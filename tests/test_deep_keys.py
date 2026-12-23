@@ -13,6 +13,7 @@ from factory_bot import (
     create,
     f,
     factory,
+    fake,
     persist_with,
     sequence,
     trait,
@@ -210,16 +211,39 @@ def test_a_deep_key_can_give_an_association_to_the_same_factory():
 # Refusals
 
 
-def test_a_deep_key_into_a_plain_attribute_says_to_pass_the_whole_value():
+@pytest.mark.parametrize("title", ["Hi", fake.sentence], ids=["value", "faker"])
+def test_a_deep_key_into_a_plain_attribute_says_to_pass_the_whole_value(title):
     @factory(dict)
     def note():
-        f.title = "Hi"
+        f.title = title
 
     with pytest.raises(FactoryError) as excinfo:
         build(note, title__lower="hi")
     assert str(excinfo.value) == (
         "Factory 'note': title__lower=: 'title' isn't an association,"
         " so a deep key has nothing to reach into. Pass the whole value: title=..."
+    )
+
+
+def test_a_deep_key_the_model_rejects_names_no_faker_attribute_as_a_head():
+    @dataclass
+    class Talk:
+        speaker: object
+        title: str
+
+    @factory(dict)
+    def speaker():
+        f.name = "Ann"
+
+    @factory(Talk)
+    def talk():
+        f.speaker = association(speaker)
+        f.title = fake.sentence
+
+    with pytest.raises(TypeError) as excinfo:
+        build(talk, host__name="Bea")
+    assert excinfo.value.__notes__[-1].endswith(
+        "Deep keys start at an association it declares: speaker"
     )
 
 
