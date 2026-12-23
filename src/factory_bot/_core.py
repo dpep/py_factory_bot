@@ -45,6 +45,11 @@ _merging: ContextVar[str] = ContextVar("factory_bot_merging", default="")
 _building: ContextVar[tuple["_Evaluator", ...]] = ContextVar(
     "factory_bot_building", default=()
 )
+# Inside an as_factory_boy class's create: the class's name. Like factory_boy's Factory, create
+# then constructs an object with nothing to save it, instead of refusing it.
+_bridged_create: ContextVar[str | None] = ContextVar(
+    "factory_bot_bridged_create", default=None
+)
 _logger = logging.getLogger("factory_bot")
 
 
@@ -659,6 +664,7 @@ class _Evaluator:
         self.made = None
         # While a lambda that deep keys reach runs: association() returns the call, unbuilt.
         self.deferring = False
+        self.unsaved = False  # created through as_factory_boy with nothing to save it
 
     def attributes(self):
         names = self.plan.definitions.keys()  # declaration order
@@ -1051,7 +1057,7 @@ def _describe(evaluator, traits, passed, seconds):
         parts.append(f"sequences=[{numbers}]")
     parts.append(_elapsed(seconds))
     if evaluator.strategy == "create":
-        parts.append(f"saved by {_saved_by()}")
+        parts.append("not saved" if evaluator.unsaved else f"saved by {_saved_by()}")
     return " ".join(parts)
 
 
@@ -1468,8 +1474,18 @@ def _at_bottom(savers):
 def _persist(evaluator, obj):
     savers = _savers()
     if _at_bottom(savers) and not hasattr(obj, "save"):
+        bridged = _bridged_create.get()
+        # A SQLAlchemy model with no persist_with is a missing fixture, not a value object.
+        if bridged and not hasattr(type(obj), "__mapper__"):
+            evaluator.unsaved = True
+            return
+        called = (_building.get() or (evaluator,))[0].plan.factory
         raise evaluator.error(
-            _no_save("create", obj, build=f"build({evaluator.plan.factory})")
+            _no_save(
+                "create",
+                obj,
+                build=f"{bridged}.build()" if bridged else f"build({called})",
+            )
             + " (in a test with a database, the fixture that calls it didn't run,"
             " or ran after this fixture: make it autouse)."
         )

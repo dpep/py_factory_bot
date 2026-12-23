@@ -8,6 +8,7 @@ from dataclasses import dataclass
 import factory
 import pytest
 from support.models import Post, User
+from support.sa_models import Author
 
 import factory_bot
 from factory_bot import (
@@ -362,6 +363,39 @@ def test_batches_follow_the_strategy(post):
     cls = as_factory_boy(post)
     assert [p.saved for p in cls.build_batch(2)] == [False, False]
     assert [p.saved for p in cls.create_batch(2, title="Hi")] == [True, True]
+
+
+@pytest.fixture
+def message(user):
+    @bot_factory(dict)
+    def message_part():
+        f.text = "hi"
+
+    @bot_factory(dict)
+    def message():
+        f.part = association("message_part")
+        f.sender = association(user)
+
+    return message
+
+
+def test_create_on_a_model_with_nothing_to_save_builds_it(message):
+    cls = as_factory_boy(message)
+    for made in (cls(), cls.create()):
+        assert made["part"] == {"text": "hi"}
+        assert made["sender"].saved  # an association with a save() is still created
+
+
+def test_create_through_the_bridge_still_needs_a_sqlalchemy_model_saved():
+    @bot_factory(Author)
+    def author():
+        f.name = "Ann"
+
+    with pytest.raises(
+        FactoryError,
+        match=r"can't create this Author: .* call AuthorFactory\.build\(\)\.",
+    ):
+        as_factory_boy(author)()
 
 
 def test_a_dict_build_gives_its_attributes(post):

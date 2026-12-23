@@ -3,7 +3,16 @@ from unittest.mock import MagicMock, Mock, NonCallableMock
 import pytest
 from support.models import Post, User
 
-from factory_bot import FactoryError, build, create, f, factory, persist_with, trait
+from factory_bot import (
+    FactoryError,
+    association,
+    build,
+    create,
+    f,
+    factory,
+    persist_with,
+    trait,
+)
 
 
 def test_create_builds_then_saves():
@@ -61,6 +70,20 @@ def test_an_object_without_save_names_the_fixes():
         r" or ran after this fixture: make it autouse\)\.$",
     ):
         create("point")
+
+
+def test_an_association_without_save_suggests_building_the_factory_called():
+    @factory(dict)
+    def part():
+        f.text = "hi"
+
+    @factory(dict)
+    def message():
+        f.part = association(part)
+
+    with pytest.raises(FactoryError, match=r"call build\(message\)\.") as e:
+        create("message")
+    assert "while building factory 'message', attribute 'part'" in e.value.__notes__
 
 
 def test_persist_with_none_restores_save():
