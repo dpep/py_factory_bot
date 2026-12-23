@@ -17,6 +17,7 @@ from factory_bot import (
     build,
     clear_factories,
     f,
+    fake,
     persist_with,
     trait,
 )
@@ -295,6 +296,63 @@ def test_a_deep_key_into_a_lambda_is_refused_as_build_refuses_it(
         as_factory_boy(office).build(**keywords)
 
 
+@dataclass
+class Article:
+    byline: str = ""
+    title: object = None
+    author: object = None
+    editor: object = None
+
+
+@dataclass
+class Shelf:
+    owner: User
+    article: Article
+
+
+@pytest.fixture
+def shelved(user):
+    @bot_factory(Article)
+    def shelved():
+        f.byline = "Bea"
+        f.title = fake.sentence
+        f.author = association(user)
+        f.editor = lambda: association(user)
+
+    return shelved
+
+
+@pytest.mark.parametrize("name", ["author", "editor", "title"])
+def test_a_declaration_a_parent_passes_resolves_in_the_parent(shelved, name):
+    class ShelfFactory(factory.Factory):
+        class Meta:
+            model = Shelf
+
+        owner = factory.LazyFunction(lambda: User("Olu"))
+        article = factory.SubFactory(
+            as_factory_boy(shelved), **{name: factory.SelfAttribute("..owner")}
+        )
+
+    shelf = ShelfFactory.build()
+    assert getattr(shelf.article, name) is shelf.owner
+
+
+@pytest.mark.parametrize("name", ["author", "editor", "title"])
+def test_a_declaration_passed_at_the_top_resolves_there(shelved, name):
+    made = as_factory_boy(shelved).build(
+        byline="Bea", **{name: factory.LazyAttribute(lambda o: User(o.byline))}
+    )
+    assert getattr(made, name) == User("Bea")
+
+
+@pytest.mark.parametrize("name", ["author", "editor"])
+def test_a_sub_factory_passed_for_an_association_is_used(shelved, user, name):
+    made = as_factory_boy(shelved).build(
+        **{name: factory.SubFactory(as_factory_boy(user), first_name="Sub")}
+    )
+    assert getattr(made, name).first_name == "Sub"
+
+
 @pytest.mark.parametrize(("flag", "admin"), [(True, True), (False, False)])
 def test_a_trait_is_a_flag(user, flag, admin):
     assert as_factory_boy(user).build(admin=flag).admin is admin
@@ -404,16 +462,16 @@ def test_a_trait_flag_that_is_also_an_attribute_sets_it(flag):
     ("name", "lazy"),
     [("build", False), ("_meta", False), ("Params", False), ("create", True)],
 )
-def test_an_attribute_that_takes_deep_keys_named_like_a_factory_boy_member_is_refused(
+def test_an_association_or_lambda_named_like_a_factory_boy_member_is_refused(
     user, name, lazy
 ):
     @bot_factory(Post)
     def post():
         setattr(f, name, (lambda: association(user)) if lazy else association(user))
 
+    kind = "lambda" if lazy else "association"
     with pytest.raises(
-        FactoryError,
-        match=f"attribute '{name}' takes deep keys.*factory_boy's Factory class",
+        FactoryError, match=f"{kind} '{name}' has a name factory_boy's Factory class"
     ):
         as_factory_boy(post)
 
@@ -473,26 +531,35 @@ def test_a_string_association_to_a_factory_not_defined_yet_is_an_error():
         as_factory_boy(post)
 
 
+@pytest.mark.parametrize("attribute", ["first_name", "last_name"])
 @pytest.mark.parametrize(
-    ("declaration", "keywords", "error"),
+    ("declaration", "deep", "error"),
     [
-        (factory.SelfAttribute("first_name"), {}, AttributeError),
-        (None, {"first_name__x": "y"}, factory.errors.InvalidDeclarationError),
+        (factory.SelfAttribute, False, AttributeError),
+        (None, True, factory.errors.InvalidDeclarationError),
     ],
 )
-def test_a_plain_attribute_is_not_declared_for_factory_boy(
-    user, declaration, keywords, error
+def test_a_plain_or_faker_attribute_is_not_declared_for_factory_boy(
+    attribute, declaration, deep, error
 ):
+    @bot_factory(User)
+    def person():
+        f.first_name = "Ann"
+        f.last_name = fake.last_name
+
     # factory_boy can't read or deep-key what factory_bot computes, and says so itself.
-    subclass = type("Sub", (as_factory_boy(user),), {"username": declaration})
+    keywords = {f"{attribute}__x": "y"} if deep else {}
+    declared = declaration(attribute) if declaration else None
+    subclass = type("Sub", (as_factory_boy(person),), {"username": declared})
     with pytest.raises(error):
         subclass.build(**keywords)
 
 
-def test_a_plain_attribute_named_like_a_factory_boy_member_works():
+@pytest.mark.parametrize("value", ["yes", fake.word])
+def test_a_plain_or_faker_attribute_named_like_a_factory_boy_member_works(value):
     @bot_factory(dict)
     def row():
-        f.create = "yes"
+        f.create = value
 
     assert as_factory_boy(row).build(create="no") == {"create": "no"}
 
