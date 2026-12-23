@@ -12,11 +12,11 @@ from ._core import (
     _Association,
     _building,
     _Definition,
-    _is_faker_method,
     _is_lazy,
     _lookup,
     _registry,
     _run,
+    _takes_deep_keys,
     _unknown_factory_hint,
     _unwrap,
 )
@@ -165,9 +165,7 @@ def _declarations(definition, attributes):
         if isinstance(assoc := own.get(name), _Association):
             model = _wired_model(definition, name, assoc)
             declarations[name] = _Wired(model) if model else _Deep()
-        elif isinstance(value, _Association) or (
-            _is_lazy(value) and not _is_faker_method(value)
-        ):
+        elif _takes_deep_keys(value):
             declarations[name] = _Deep()
     return declarations
 
