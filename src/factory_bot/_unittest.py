@@ -60,9 +60,8 @@ def _class_scope(cls):
     _in_class_setup.add(cls)
     try:
         with _fake.scoped(f"{cls.__module__}.{cls.__qualname__}", outlives_test=True):
-            _core._enter_owner(
-                owner
-            )  # left entered: tearDownClass's persist_with is the class's
+            # Left entered: a persist_with in tearDownClass is the class's too.
+            _core._enter_owner(owner)
             yield
     finally:
         _in_class_setup.discard(cls)
