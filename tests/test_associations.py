@@ -417,3 +417,31 @@ def test_a_no_save_hint_never_suggests_the_call_that_failed():
     assert "call build(" not in str(e.value)
     with pytest.raises(FactoryError, match=r"call build\(point\)\."):
         build(shape)
+
+
+def test_an_id_declared_as_an_association_is_refused_with_the_recipe(post_factory):
+    with pytest.raises(FactoryError) as e:
+
+        @factory(dict)
+        def post_form():
+            f.author_id = association.create("user", "admin", last_name="Lee")
+
+    call = "association.create(user, 'admin', last_name='Lee')"
+    assert str(e.value) == (
+        f"Factory 'post_form': f.author_id = {call} stores the User itself, not its id."
+        f" For the id: f.author = transient({call}) and f.author_id = lambda author: author.id."
+        f" For the User: f.author = {call}."
+    )
+
+
+def test_an_id_from_a_factory_that_may_make_one_is_left_alone():
+    @factory(lambda **kw: 7)
+    def user_id():
+        pass
+
+    @factory(dict)
+    def post_form():
+        f.author_id = association(user_id)
+        f.editor_id = association("defined_later")
+
+    assert build(post_form, editor_id=8) == {"author_id": 7, "editor_id": 8}

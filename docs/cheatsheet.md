@@ -245,6 +245,7 @@ Each raises at definition or build, with a message that shows the fix. A clock o
 | `f.name = fake.name()` | `f.name = fake.name`, or `lambda: fake.name(...)` |
 | `f.created = datetime.now()` or `f.id = str(uuid4())` | `f.created = datetime.now`, or `f.id = lambda: str(uuid4())` |
 | `f.author = build(author)` in a body | `f.author = association(author)` |
+| `f.author_id = association.create(author)`, which would store the object | `f.author = transient(association.create(author))` and `f.author_id = lambda author: author.id` |
 | `f.email = f.name + "@x.com"` | `f.email = lambda name: name + "@x.com"` |
 | `build(book, author__name="Bea")` where `author` is no association, or a lambda that doesn't return the one `association()` it makes | `author=...`, the whole value; or give each other association its own attribute |
 | `build(book, author__famous=True)`, where `famous` is a trait of `author` | `author=association(author, "famous")`, repeating the keywords its declaration passes |
