@@ -233,7 +233,7 @@ class MemberTests(FactoryBotMixin, unittest.TestCase):  # or django.test.TestCas
         self.assertTrue(build(member)["name"])
 ```
 
-Under `python -m unittest` or `manage.py test`, list `FactoryBotMixin` before `TestCase` among a test case's bases, for what the plugin does: each test reseeds `fake` from its id, `setUpClass` and `setUpTestData` get a seed of their own, and each `persist_with` ends with the test or class that set it. These runners don't import factory modules for you: import them, or call `discover()` once. Details: [Without pytest](guide.md#without-pytest).
+Under `python -m unittest` or `manage.py test`, list `FactoryBotMixin` before `TestCase` among a test case's bases, for what the plugin does: each test reseeds `fake` from its id, `setUpClass` and `setUpTestData` get a seed of their own, and each `persist_with` ends with the test or class that set it. These runners don't import factory modules for you: import them, or call `discover(root=...)` once. Details: [Without pytest](guide.md#without-pytest).
 
 
 ## Mistakes it refuses
