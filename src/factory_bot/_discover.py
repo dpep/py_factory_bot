@@ -1,5 +1,6 @@
 """discover(): import the modules that define factories, found by glob."""
 
+import contextlib
 import importlib
 import importlib.util
 import os
@@ -9,7 +10,7 @@ import sys
 import traceback
 from pathlib import Path
 
-from . import _core
+from . import _core, _fake
 from ._core import FactoryError
 
 PATTERNS = ("**/factories.py", "**/factories/*.py")
@@ -29,29 +30,51 @@ def discover(*patterns: str, root: str | os.PathLike[str]) -> list[str]:
     )
 
 
-def import_matching(patterns, root, caller, reach):
-    """Import the matching modules; reach(directory) says how to put a directory on sys.path."""
+def import_matching(patterns, root, caller, reach, *, seed=None):
+    """Import the matching modules; reach(directory) says how to put a directory on sys.path.
+
+    With a seed, each module draws its import-time fake values from a stream of its own.
+    """
     root = Path(root).resolve()
     matchers = [re.compile(_regex(p)) for p in patterns]
-    paths = [
-        p
-        for p in _files(root)
-        if any(m.fullmatch(_relative(p, root)) for m in matchers)
-    ]
+    found, left_out = _files(root)
+    by_file = {}  # one file reached through a symlink too is one module
+    for path in found:
+        if any(m.fullmatch(_relative(path, root)) for m in matchers):
+            by_file.setdefault(os.path.realpath(path), path)
+    paths = list(by_file.values())
     imported = _already_imported(paths)
     names, skipped = [], []
     for path in paths:
+        relative = _relative(path, root)
         name = imported.get(os.path.realpath(path))
         if name is None:
             name, directory = _module_name(path, root)
             if name is None:
                 reason = f"no sys.path entry reaches it: {reach(directory)}"
-                skipped.append(f"{_relative(path, root)} ({reason})")
+                skipped.append(f"{relative} ({reason})")
                 continue
-            _import(name, path, root, caller)
+            scope = (
+                contextlib.nullcontext()
+                if seed is None
+                else _fake.scoped(f"{seed}:import:{relative}", outlives_test=True)
+            )
+            with scope:
+                why = _import(name, path, root, caller)
+            if why:
+                skipped.append(f"{relative} ({why})")
+                continue
         if name not in names:
             names.append(name)
-    _core._import_hint = f"{caller} skipped {'; '.join(skipped)}." if skipped else None
+    if skipped:
+        _core._import_hint = f"{caller} skipped {'; '.join(skipped)}."
+    elif not paths:
+        _core._import_hint = (
+            f"{caller} found no module matching {' or '.join(patterns)} under {root},"
+            f" outside {left_out}: import the module that defines it, or change the globs."
+        )
+    else:
+        _core._import_hint = None
     return names
 
 
@@ -83,7 +106,8 @@ def _regex(pattern):
 
 
 def _files(root):
-    """The .py files under root: those git doesn't ignore, untracked ones included."""
+    """(the .py files under root, what was left out): those git doesn't ignore, untracked ones
+    included, or outside a git repo, those outside virtualenvs."""
     try:
         listed = subprocess.run(
             ["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"],
@@ -92,9 +116,10 @@ def _files(root):
             check=True,
         ).stdout
     except (OSError, subprocess.CalledProcessError):  # no git, or not a repo
-        return _walk(root)
+        return _walk(root), "virtualenvs"
     paths = (root / p for p in listed.decode().split("\0") if p.endswith(".py"))
-    return sorted(p for p in paths if p.is_file())  # --cached lists deleted files too
+    # --cached lists deleted files too
+    return sorted(p for p in paths if p.is_file()), "what git ignores"
 
 
 def _walk(root):
@@ -135,16 +160,21 @@ def _module_name(path, root):
 
 
 def _import(name, path, root, caller):
+    """Import it, checking an import gave this file; why it's left out, if it skipped itself."""
     relative = _relative(path, root)
     try:
         module = importlib.import_module(name)
-    except Exception as e:
+    except KeyboardInterrupt:
+        raise
+    except BaseException as e:  # SystemExit too: a script named factories.py
+        if _skipped(e):
+            return f"it called pytest.skip: {e}"
         raise FactoryError(
             f"{caller}: importing {relative} failed: {type(e).__name__}: {e}"
             f" ({_where(e, root) or relative})."
         ) from e
     if (path.parent / "__init__.py").is_file():
-        return  # perhaps an installed copy of this package, as the tests import it
+        return None  # perhaps an installed copy of this package, as the tests import it
     found = getattr(module, "__file__", None)
     if found is None or not os.path.samefile(found, path):
         shown = (
@@ -154,6 +184,13 @@ def _import(name, path, root, caller):
             f"{caller}: {relative} would be the module {name!r}, but that is {shown}."
             " Rename one, or narrow the globs."
         )
+    return None
+
+
+def _skipped(error):
+    """Whether it is pytest's skip, as pytest.importorskip raises: never imports pytest."""
+    pytest = sys.modules.get("pytest")
+    return pytest is not None and isinstance(error, pytest.skip.Exception)
 
 
 def _where(error, root):

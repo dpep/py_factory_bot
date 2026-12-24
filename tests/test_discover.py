@@ -209,7 +209,17 @@ def test_a_module_a_test_imports_keeps_that_name(pytester):
     pytester.runpytest().assert_outcomes(passed=1)
 
 
-def test_a_module_no_import_reaches_is_skipped_and_the_error_says_so(pytester):
+@pytest.mark.parametrize(
+    ("config", "section", "line"),
+    [
+        ("pytest.ini", "[pytest]\n", "pythonpath = tests"),
+        ("pyproject.toml", "[tool.pytest.ini_options]\n", 'pythonpath = ["tests"]'),
+    ],
+)
+def test_a_module_no_import_reaches_is_skipped_and_the_error_says_so(
+    pytester, config, section, line
+):
+    (pytester.path / config).write_text(section)
     write(
         pytester,
         {
@@ -236,10 +246,10 @@ def test_a_module_no_import_reaches_is_skipped_and_the_error_says_so(pytester):
     assert result.returncode == pytest.ExitCode.TESTS_FAILED
     assert (
         "No factory named 'patron', and none are registered: factory_bot_modules skipped"
-        " tests/factories.py (no sys.path entry reaches it: add pythonpath = tests to the"
-        " pytest config)."
+        f" tests/factories.py (no sys.path entry reaches it: add {line} to {config})."
     ) in result.stdout
-    assert run("--import-mode=importlib", "-o", "pythonpath=tests").returncode == 0
+    (pytester.path / config).write_text(f"{section}{line}\n")  # the fix, pasted
+    assert run("--import-mode=importlib").returncode == 0
 
 
 def test_a_factory_called_by_name_while_collecting_needs_a_conftest_import(pytester):
@@ -287,6 +297,91 @@ def test_an_import_failure_names_the_line_in_your_code(pytester):
                 "ERROR: factory_bot_modules: importing tests/factories.py failed: JSONDecodeError:"
                 " * (tests/helpers.py:4, from tests/factories.py:3). To leave it out, *"
             ),
+        ]
+    )
+
+
+SKIPS = "import pytest\n\npytest.importorskip('no_such_lib_for_factory_bot')\n" + USER
+
+
+def test_a_module_that_skips_is_left_out(pytester):
+    write(
+        pytester,
+        {
+            "tests/factories.py": SKIPS,
+            "tests/test_optional.py": "from factories import patron  # noqa: F401\n",
+            "tests/test_core.py": "def test_core():\n    pass\n",
+        },
+    )
+    pytester.runpytest().assert_outcomes(passed=1, skipped=1)
+
+
+def test_a_module_that_exits_fails_the_run(pytester):
+    write(
+        pytester,
+        {
+            "tests/factories.py": "raise SystemExit(2)\n",
+            "tests/test_core.py": "def test_core():\n    pass\n",
+        },
+    )
+    result = pytester.runpytest()
+    assert result.ret == pytest.ExitCode.USAGE_ERROR
+    result.stderr.fnmatch_lines(
+        [
+            (
+                "ERROR: factory_bot_modules: importing tests/factories.py failed:"
+                " SystemExit: 2 (tests/factories.py:1). To leave it out, *"
+            )
+        ]
+    )
+
+
+def test_module_level_fake_values_are_the_same_whatever_was_collected(pytester):
+    write(
+        pytester,
+        {
+            "tests/factories.py": "from factory_bot import fake\n\nCITY = fake.city()\n",
+            "tests/test_a.py": (
+                "import pytest\nfrom factory_bot import fake\n\n"
+                "@pytest.mark.parametrize('word', [fake.word()])\n"
+                "def test_a(word):\n    pass\n"
+            ),
+            "tests/test_b.py": (
+                "from pathlib import Path\n\ndef test_b():\n"
+                "    import factories\n    Path('city').write_text(factories.CITY)\n"
+            ),
+        },
+    )
+
+    def city(*args):
+        pytester.runpytest("-p", "no:randomly", *args).assert_outcomes(
+            passed=len(args) or 2
+        )
+        return (pytester.path / "city").read_text()
+
+    assert city() == city("tests/test_b.py")
+
+
+def test_a_module_matched_twice_through_a_symlink_is_imported_once(pytester):
+    write(pytester, {"shared/factories.py": USER, "tests/test_users.py": BY_NAME})
+    (pytester.path / "tests/factories.py").symlink_to(
+        pytester.path / "shared/factories.py"
+    )
+    pytester.makeini("[pytest]\npythonpath = .\n")
+    pytester.runpytest().assert_outcomes(passed=1)
+
+
+def test_when_no_module_matches_the_error_says_so(pytester):
+    write(pytester, {"tests/test_users.py": BY_NAME})
+    result = pytester.runpytest()
+    result.assert_outcomes(failed=1)
+    result.stdout.fnmatch_lines(
+        [
+            (
+                "*No factory named 'patron', and none are registered: factory_bot_modules found no"
+                " module matching ?*?/factories.py or ?*?/factories/?.py under *, outside"
+                " virtualenvs: import the module that defines it, or change the globs."
+            )
         ]
     )
 
@@ -370,3 +465,23 @@ def test_a_module_named_like_one_already_imported_is_an_error(tree):
 def test_discover_needs_a_root():
     with pytest.raises(TypeError, match="root"):
         discover()  # pyright: ignore[reportCallIssue]
+
+
+def test_discover_leaves_out_a_module_that_skips(tree):
+    (tree / "factories.py").write_text(SKIPS)
+    sys.path.insert(0, str(tree))
+    assert discover(root=tree) == []
+    with pytest.raises(
+        FactoryError,
+        match=r"^No factory named 'patron', and none are registered: discover\(\) skipped"
+        r" factories\.py \(it called pytest\.skip: could not import"
+        r" 'no_such_lib_for_factory_bot'.*\)\.$",
+    ):
+        build("patron")
+
+
+def test_an_interrupt_while_importing_stays_an_interrupt(tree):
+    (tree / "factories.py").write_text("raise KeyboardInterrupt\n")
+    sys.path.insert(0, str(tree))
+    with pytest.raises(KeyboardInterrupt):
+        discover(root=tree)

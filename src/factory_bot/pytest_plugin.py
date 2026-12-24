@@ -2,6 +2,7 @@
 fixture's own scope; tell persist_with which test or fixture is running, so its hook ends with
 it; optionally reset sequences; list the factories with --factories. Disable with -p no:factory_bot."""
 
+import json
 from pathlib import Path
 
 import pytest
@@ -54,15 +55,20 @@ def pytest_collection_finish(session):
     # After the test modules are imported, so a factory module they import keeps that name, and
     # sys.path holds what the import mode added; in every xdist worker.
     config = session.config
+    patterns = config.getini("factory_bot_modules")
+    if not patterns:
+        return
     root = config.rootpath
+    toml = config.inipath is not None and config.inipath.suffix == ".toml"
+    where = config.inipath.name if config.inipath else "the pytest config"
+
+    def reach(directory):
+        path = directory.relative_to(root).as_posix()
+        return f"add pythonpath = {json.dumps([path]) if toml else path} to {where}"
+
     try:
         _discover.import_matching(
-            config.getini("factory_bot_modules"),
-            root,
-            "factory_bot_modules",
-            lambda d: (
-                f"add pythonpath = {d.relative_to(root).as_posix()} to the pytest config"
-            ),
+            patterns, root, "factory_bot_modules", reach, seed=_seed(config)
         )
     except FactoryError as e:
         raise pytest.UsageError(
