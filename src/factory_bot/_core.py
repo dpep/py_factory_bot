@@ -1222,6 +1222,9 @@ def _reject_undeclared(strategy, definition, passed, written):
                 factory=definition.name,
             )
         if name not in keys:
+            # Nothing can create an object nothing saves, so its callers build it.
+            if strategy == "create" and isinstance(model, type):
+                strategy = "build" if _nothing_saves(model, _savers()) else strategy
             raise FactoryError(
                 f"{name!r} is not an attribute of this factory.{_suggest(name, keys)}"
                 f' To add a key it doesn\'t declare: {{**{strategy}({definition.name}), "{name}": ...}}',
