@@ -269,7 +269,7 @@ assert isinstance(build(user, first_name=fake.first_name).first_name, str)
 
 | Trap | What happens | Fix |
 |---|---|---|
-| `user = create(user)` in a function | `UnboundLocalError`: the local hides the factory in the whole function. | Call through the module, `from tests import factories` and `create(factories.user)`, or by name, `create("user")`. |
+| `user = create(user)` in a function | `UnboundLocalError`: the local hides the factory in the whole function. | Call through the module, `import factories` and `create(factories.user)`, or by name, `create("user")`. |
 | `author = SubFactory(as_factory_boy(author))` in a function | `UnboundLocalError`, for the same reason. In a class body the line works: it reads the module's `author`. | `as_factory_boy("author")`, or `factories.author`. |
 | A local or parameter named `build` or `create` | It hides factory_bot's function. | `import factory_bot`, then `factory_bot.create(...)`. |
 | A model named like a DSL function, as `Build` | `def build():` names the factory `build`, which hides factory_bot's `build`. | The factory takes the function's name, so pick another: `@factory(Build)` on `def ci_build():`. |
@@ -535,6 +535,8 @@ The fixtures share the factories' names, so they call by name ([Names that colli
 3. Move a factory. Each switched use then changes only its name: `create(UserFactory)` becomes `create(user)`. Run `lint()` as you go.
 4. Once the last factory_boy factory is gone, replace `mute_signals` and uninstall factory_boy.
 
+The pytest plugin imports every `factories.py` and `factories/*.py` before any test, factory_boy's included, so any test can call a moved factory by name, and no conftest needs to import factory modules. A module that fails to import on its own fails the run: fix its imports, or narrow `factory_bot_modules` ([Organizing factories](https://github.com/dpep/py_factory_bot/blob/main/docs/guide.md#organizing-factories)).
+
 Passed a factory_boy class, factory_bot lets factory_boy make the object its own way:
 
 - `create` calls `UserFactory.create()`, so its `SubFactory`s, `django_get_or_create` ([get_or_create](#get_or_create)), session and `post_generation` behave as before, and `persist_with` doesn't apply.
@@ -576,7 +578,7 @@ assert build(paperback, author_id=7).author is None
 
 A factory_boy parent reaches a moved factory through `as_factory_boy()`, which returns a factory_boy class (`BookFactory` for `book`, with `Book` as its model, the same class on every call):
 
-- Its `build` and `create` run factory_bot's, to match the parent, so `create` saves through `persist_with`. Like factory_boy's own `Factory`, calling the class or its `create` makes an object with nothing to save it, such as a dict or a dataclass with no `save()` and no `persist_with`, without saving it; its associations are still created. A SQLAlchemy model with no `persist_with` is still an error.
+- Its `build` and `create` run factory_bot's, to match the parent, so `create` saves through `persist_with`. When nothing can save the object, such as a dict, or a dataclass with no `save()` and no `persist_with`, calling the class or its `create` returns it unsaved, as factory_boy's own `Factory` does; its associations are still created. A SQLAlchemy model with no `persist_with` is an error.
 - It reads keywords the way factory_boy writes them. A deep key, `book__author__name=`, at any depth, goes into the association the build makes, keeping its traits and keywords, as `build(book, author__name=...)` does, the association a lambda makes included; one naming a trait, `author__famous=True`, turns it on. What `build()` refuses, the class refuses with the same error, such as `author=` with `author__name=`. A trait name with `True` turns that trait on; `False` leaves it off.
 - `build_batch` and `create_batch` work. For a factory whose model is a class, `factory.build(dict, FACTORY_CLASS=...)` gives `attributes_for`.
 
