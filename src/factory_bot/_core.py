@@ -35,6 +35,8 @@ if sys.version_info >= (3, 14):
     import annotationlib
 
 _registry: dict[str, "_Definition"] = {}
+# Set by discovery: why a factory module may be missing, as the fix 'No factory named' suggests.
+_import_hint: str | None = None
 _sequences: weakref.WeakSet["_Sequence"] = weakref.WeakSet()
 # What is running right now, innermost last: factory and trait bodies (definition time), and
 # builds. Immutable tuples, so a thread or task that copied the context never sees another's pushes.
@@ -1980,7 +1982,9 @@ def _unknown_factory_hint(name, exclude=None, otherwise=None):
         return f".{hint}"
     if otherwise:
         return otherwise
-    fix = "import the module that defines it, e.g. `import factories` in tests/conftest.py."
+    fix = _import_hint or (
+        "import the module that defines it, e.g. `import factories` in tests/conftest.py."
+    )
     if not _registry:
         return f", and none are registered: {fix}"
     return f": {fix} Factories: {', '.join(_registry)}"

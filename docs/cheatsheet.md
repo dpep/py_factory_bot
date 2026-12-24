@@ -206,7 +206,7 @@ assert ShelfFactory.build(book__title="Emma")["book"]["title"] == "Emma"
 
 It's on once factory_bot is installed. It reseeds `fake` for every test and fixture, so a test gets the same data alone, in the suite, in any order, and under pytest-xdist; with pytest-randomly, `--randomly-seed=N` replays a run. It ends each `persist_with` with the test or fixture that set it. Sequences keep counting across tests unless you set `factory_bot_reset_sequences = true` in `[tool.pytest.ini_options]`, so don't assert on a sequence value. `reset_sequences()` restarts them by hand. `pytest -p no:factory_bot` turns the plugin off. Details: [Test isolation](guide.md#test-isolation).
 
-Before any test, it imports every `factories.py` and `factories/*.py` under the rootdir, so tests call factories by name without importing them; set `factory_bot_modules` to other globs, or to nothing to turn it off. `discover()` does the same outside pytest. Details: [Organizing factories](guide.md#organizing-factories).
+Once the tests are collected, it imports every `factories.py` and `factories/*.py` under the rootdir, under the name your tests would import it by, so tests call factories by name without importing them; set `factory_bot_modules` to other globs, or to nothing to turn it off. It never changes `sys.path`: a module no `sys.path` entry reaches is left out, and the error for a missing factory names the `pythonpath` line to add. `discover(root=...)` does the same outside pytest. Details: [Organizing factories](guide.md#organizing-factories).
 
 `pytest --factories` lists every registered factory, with its file:line; `-v` adds attributes, traits and callbacks. Details: [Organizing factories](guide.md#organizing-factories).
 

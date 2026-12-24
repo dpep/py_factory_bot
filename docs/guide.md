@@ -447,9 +447,9 @@ To choose the modules, list globs relative to the rootdir; an empty value turns 
 factory_bot_modules = ["**/tests/factories.py", "**/tests/factories/*.py"]
 ```
 
-A module is imported under the name pytest's default import mode gives it: its package path, or its file name, with its directory added to `sys.path`, when its directory has no `__init__.py`. So `tests/factories.py` is `factories`, and `shop/tests/factories.py`, in packages, is `shop.tests.factories`. Two such modules with one name, like `billing/factories.py` and `orders/factories.py` with no `__init__.py`, are an error: make each directory a package. Tests import a module under that same name, `from factories import user` here: `from tests.factories import user` would load the file a second time, which is an error. Under `--import-mode=importlib`, add `pythonpath = ["tests"]` to your pytest config so tests can import `factories` too.
+It runs once the tests are collected, and gives each module the name your tests would import it by. A module a test already imported keeps that name. Any other module in a package gets its package path, so `shop/tests/factories.py` is `shop.tests.factories`. The rest get their path from the nearest directory on `sys.path`: with `tests/` there, as pytest's default import mode puts it for `tests/conftest.py`, `tests/factories.py` is `factories` and `tests/factories/users.py` is `factories.users`. Discovery never changes `sys.path`. So a module no `sys.path` entry reaches is left out, and a test that asks for one of its factories by name gets an error naming the file and the `pythonpath` line to add, such as `pythonpath = ["tests"]` under `--import-mode=importlib`. Two modules that would get one name are an error. A factory called by name while collecting, in `parametrize` for example, runs before discovery, so import its module in conftest.py.
 
-Outside pytest, in a seed script or a management command, `discover()` does the same: `discover()` for the default globs, or `discover("shop/tests/factories.py", root=BASE_DIR)`. It returns the module names, and importing them again does nothing.
+Outside pytest, in a seed script or a management command, `discover(root=BASE_DIR)` does the same for the default globs, or `discover("shop/tests/factories.py", root=BASE_DIR)` for others. It names modules from the `sys.path` the script runs with, returns their names, and importing them again does nothing.
 
 Define factories at module level, not in tests or fixtures: names are global, and defining one twice is an error. To redefine one in a REPL, call `clear_factories()` first. Reloading a module, with `importlib.reload()` or IPython's autoreload, redefines its factories; as with a reloaded class, a child in a module that wasn't reloaded keeps the parent it was defined with. A reload also restarts the module's sequences at 1, so a `create` in a shell after autoreload can hit a unique constraint on a row saved before the reload.
 
@@ -537,7 +537,7 @@ class AuthorTests(FactoryBotMixin, TestCase):
 
 Listing it after `TestCase` is an error, since `TestCase` would run the tests without it. Under pytest it does the same, so a test gets the same data under either runner; its seed is the test's id, so `--randomly-seed` doesn't change it. Sequences keep counting across tests, as under pytest.
 
-These runners don't import your factory modules for you: import them in each test module, or call `discover()` once before the tests load, such as in the tests package's `__init__.py`.
+These runners don't import your factory modules for you: import them in each test module, or call `discover(root=Path(__file__).parent)` once before the tests load, such as in the tests package's `__init__.py`.
 
 
 ## Type checkers
