@@ -127,8 +127,7 @@ def test_the_guide_s_factories_layout_lint_tests_and_sqlalchemy_fixtures(project
     project.makepyfile(
         **{
             "tests/factories": code_of(guide, "factories-module"),
-            "tests/conftest": code_of(guide, "factories-conftest")
-            + code_of(guide, "sqlalchemy-fixtures"),
+            "tests/conftest": code_of(guide, "sqlalchemy-fixtures"),
             "tests/test_factories": code_of(guide, "lint-tests"),
             "tests/test_users": """
                 from factories import user
@@ -156,7 +155,6 @@ def test_the_guide_s_factories_listing(project):
     project.makepyfile(
         **{
             "tests/factories": code_of(guide, "factories-module"),
-            "tests/conftest": code_of(guide, "factories-conftest"),
         }
     )
     result = project.runpytest("--factories", "-v", "tests")

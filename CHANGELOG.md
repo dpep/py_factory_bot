@@ -2,8 +2,13 @@
 
 ## Unreleased
 
+### What you must do
+
+- Fix or narrow the modules discovery imports: set `factory_bot_modules` in your pytest config to the globs of your factory modules, or to nothing to turn discovery off. Applies if a `factories.py`, or a module in a `factories/` directory, under the rootdir fails to import on its own, or two of them share a module name: the pytest plugin now imports them all before any test, and such a module fails the run.
+
 ### Added
 
+- The pytest plugin imports every `factories.py` and `factories/*.py` under the rootdir before any test, in every xdist worker, so tests call factories by name without a conftest import list and `lint()` sees them all. `factory_bot_modules` in the pytest config sets other globs; empty turns it off. `discover()` does the same outside pytest, for seed scripts and management commands.
 - `association.create(customer)` declares an association that is created even when its parent is only built, for a factory that returns form data or a payload made from saved rows. It takes what `association()` takes, and deep keys and `customer_id=` work as for any association.
 
 ### Changed

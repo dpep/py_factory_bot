@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from factory_bot import _core, _fake, fake, reset_sequences
+from factory_bot import FactoryError, _core, _discover, _fake, fake, reset_sequences
 
 DEFAULT_SEED = 0
 
@@ -17,6 +17,13 @@ def pytest_addoption(parser):
         type="bool",
         default=False,
         help="factory_bot: restart every sequence at 1 before each test.",
+    )
+    parser.addini(
+        "factory_bot_modules",
+        type="linelist",
+        default=list(_discover.PATTERNS),
+        help="factory_bot: globs, relative to rootdir, of the modules to import before any test."
+        " Empty turns it off.",
     )
     parser.getgroup("factory_bot").addoption(
         "--factories",
@@ -36,6 +43,24 @@ def pytest_cmdline_main(config):
 def pytest_configure(config):
     # Fake values made while collecting, e.g. in parametrize, are part of test ids.
     fake.seed(f"{_seed(config)}:collection")
+
+
+def pytest_sessionstart(session):
+    # After other plugins' pytest_configure (pytest-django's django.setup()), in every worker.
+    config = session.config
+    patterns = config.getini("factory_bot_modules")
+    try:
+        _discover.import_matching(
+            patterns,
+            config.rootpath,
+            config.getini("norecursedirs"),
+            "factory_bot_modules",
+        )
+    except FactoryError as e:
+        raise pytest.UsageError(
+            f"{e}. To leave it out, set factory_bot_modules in the pytest config to narrower"
+            " globs, or to nothing to turn discovery off."
+        ) from None
 
 
 def pytest_report_header(config):
