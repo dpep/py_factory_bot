@@ -40,12 +40,8 @@ def test_lint_returns_the_calls_it_checked():
         def admin():
             f.admin = True
 
-    assert lint() == ["build('user')", "build('user', 'admin')"]
-    persist_with(lambda obj: None)
-    assert lint(user, strategy="create") == [
-        "create('user')",
-        "create('user', 'admin')",
-    ]
+    assert lint() == ["create('user')", "create('user', 'admin')"]
+    assert lint(user, strategy="build") == ["build('user')", "build('user', 'admin')"]
 
 
 def test_lint_reports_every_failing_build_as_a_call_to_reproduce():
@@ -71,16 +67,16 @@ def test_lint_reports_every_failing_build_as_a_call_to_reproduce():
     where = f"test_lint.py:{line_of('# guest(parent=user).email')}"
     assert str(info.value) == (
         "lint: 3 of 5 builds failed:\n"
-        "  build('user', 'broken'): TypeError: User.__init__() got an unexpected keyword argument 'nmae'\n"
-        f"  build('guest'): FactoryError: Factory 'guest': 'email' depends on 'frist', which is not defined. ({where})\n"
-        f"  build('guest', 'broken'): FactoryError: Factory 'guest': 'email' depends on 'frist', which is not defined. ({where})"
+        "  create('user', 'broken'): TypeError: User.__init__() got an unexpected keyword argument 'nmae'\n"
+        f"  create('guest'): FactoryError: Factory 'guest': 'email' depends on 'frist', which is not defined. ({where})\n"
+        f"  create('guest', 'broken'): FactoryError: Factory 'guest': 'email' depends on 'frist', which is not defined. ({where})"
     )
     group = info.value.__cause__
     assert isinstance(group, ExceptionGroup)
     assert [e.__notes__[-1] for e in group.exceptions] == [
-        "factory_bot.lint: build('user', 'broken')",
-        "factory_bot.lint: build('guest')",
-        "factory_bot.lint: build('guest', 'broken')",
+        "factory_bot.lint: create('user', 'broken')",
+        "factory_bot.lint: create('guest')",
+        "factory_bot.lint: create('guest', 'broken')",
     ]
 
 
@@ -142,7 +138,8 @@ def test_lint_for_some_factories_covers_only_those_and_their_traits():
         f.title = lambda missing: missing
 
     with pytest.raises(
-        FactoryError, match=r"^lint: 1 of 2 builds failed:\n  build\('user', 'broken'\)"
+        FactoryError,
+        match=r"^lint: 1 of 2 builds failed:\n  create\('user', 'broken'\)",
     ):
         lint(user)
     with pytest.raises(TypeError, match="traits"):
@@ -184,7 +181,7 @@ def test_lint_with_nothing_registered_says_to_import_the_factories(monkeypatch):
         lint()
     assert str(excinfo.value) == (
         "lint() found no factories to check: none are registered."
-        " Import the module that defines them, e.g. `import factories` in tests/conftest.py."
+        " Import the module that defines them, or name it factories.py so the pytest plugin finds it."
     )
 
 

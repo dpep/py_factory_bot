@@ -147,7 +147,7 @@ def test_the_guide_s_factories_layout_lint_tests_and_sqlalchemy_fixtures(project
             """,
         }
     )
-    project.runpytest("-p", "no:randomly").assert_outcomes(passed=4)
+    project.runpytest("-p", "no:randomly").assert_outcomes(passed=3)
 
 
 def test_the_guide_s_factories_listing(project):

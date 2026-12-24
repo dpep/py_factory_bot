@@ -10,10 +10,10 @@ from factory.declarations import BaseDeclaration, SubFactory
 from ._core import (
     FactoryError,
     _Association,
-    _bridged_create,
     _building,
     _Definition,
     _is_lazy,
+    _lenient_create,
     _lookup,
     _registry,
     _run,
@@ -141,15 +141,15 @@ def _make_class(definition):
             token = _entered.set(
                 (*_entered.get(), (definition, flat, len(_building.get())))
             )
-            bridged = _bridged_create.set(
-                _bridged_create.get() or factory_class(definition).__name__
+            bridged = _lenient_create.set(
+                _lenient_create.get() or f"{factory_class(definition).__name__}.build()"
                 if strategy == "create"
                 else None
             )
             try:
                 return _run(strategy, definition.name, traits, overrides)
             finally:
-                _bridged_create.reset(bridged)
+                _lenient_create.reset(bridged)
                 _entered.reset(token)
 
         return classmethod(run)

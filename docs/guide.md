@@ -779,21 +779,21 @@ With `MappedAsDataclass` models, a field declared `init=False` isn't a construct
 
 ### Checking every factory
 
-`lint()` builds every factory once, then once with each of its traits, and returns the calls it made: `["build('user')", "build('user', 'admin')", ...]`. If any fail, it raises one `LintError` listing them:
+`lint()` creates every factory once, then once with each of its traits, and returns the calls it made: `["create('user')", "create('user', 'admin')", ...]`. A factory whose object has nothing to save it, such as a dict or a value object with no `save()` and no `persist_with`, is built instead. Creating catches what only the database sees: a NOT NULL column left unset, a unique collision, a check constraint, a `save()` override or signal that raises. Django's test teardown then checks deferred foreign keys, naming the table and row. If any fail, it raises one `LintError` listing them:
 
 <!-- doctest: lint-error -->
 ```
 LintError: lint: 3 of 5 builds failed:
-  build('guest', 'vip'): ZeroDivisionError: division by zero
-  build('ghost'): FactoryError: Factory 'ghost': 'name' depends on 'nmae', which is not defined. Did you mean 'name'? (factories.py:20)
-  build('ghost', 'vip'): FactoryError: Factory 'ghost': 'name' depends on 'nmae', which is not defined. Did you mean 'name'? (factories.py:20)
+  create('guest', 'vip'): ZeroDivisionError: division by zero
+  create('ghost'): FactoryError: Factory 'ghost': 'name' depends on 'nmae', which is not defined. Did you mean 'name'? (factories.py:20)
+  create('ghost', 'vip'): FactoryError: Factory 'ghost': 'name' depends on 'nmae', which is not defined. Did you mean 'name'? (factories.py:20)
 ```
 
 A script can act on its `failures` instead of the text. Each has the `call`, its `factory` and `traits`, the `error`, and the `location`: the `file:line` of the attribute or callback that failed, or `None` when the model rejected the call.
 
 A typo in a lambda or callback surfaces only when something runs it: one in a trait nobody applies never does, and one in an `after_create` callback waits for the first `create`. `lint()` runs them all, so keep it in a test. With no factories registered, it raises rather than check nothing.
 
-Its builds are real: they use up sequence numbers, and `strategy="create"` saves rows. Run it inside your rollback:
+Its builds are real: they save rows and use up sequence numbers. Run it inside your rollback, or pass `strategy="build"` to check without a database:
 
 <!-- doctest: lint-tests -->
 ```python
@@ -801,12 +801,8 @@ Its builds are real: they use up sequence numbers, and `strategy="create"` saves
 from factory_bot import lint
 
 
-def test_factories_build():
+def test_factories(session):  # or @pytest.mark.django_db
     lint()
-
-
-def test_factories_create(session):  # or @pytest.mark.django_db
-    lint("user", strategy="create")  # the factories with a table behind them
 ```
 
 

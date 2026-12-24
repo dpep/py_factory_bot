@@ -1,4 +1,5 @@
 import collections
+import contextlib
 import copy
 import difflib
 import functools
@@ -45,10 +46,10 @@ _merging: ContextVar[str] = ContextVar("factory_bot_merging", default="")
 _building: ContextVar[tuple["_Evaluator", ...]] = ContextVar(
     "factory_bot_building", default=()
 )
-# Inside an as_factory_boy class's create: the class's name. Like factory_boy's Factory, create
-# then constructs an object with nothing to save it, instead of refusing it.
-_bridged_create: ContextVar[str | None] = ContextVar(
-    "factory_bot_bridged_create", default=None
+# Inside an as_factory_boy class's create or a lint() create, the call that builds instead:
+# create then constructs an object with nothing to save it, as factory_boy's Factory does.
+_lenient_create: ContextVar[str | None] = ContextVar(
+    "factory_bot_lenient_create", default=None
 )
 _logger = logging.getLogger("factory_bot")
 
@@ -233,14 +234,15 @@ def _check_count(function, factory, count):
 
 def lint(
     *factories: str | Factory[Any],
-    strategy: Literal["build", "create"] = "build",
+    strategy: Literal["build", "create"] = "create",
 ) -> list[str]:
-    """Build every factory (or those given) once, then once with each trait; return the calls made.
+    """Create every factory (or those given) once, then once with each trait; return the calls made.
 
-    On any failure, raise one LintError listing every failing call, and with no factories
-    registered, raise FactoryError rather than check nothing. Its builds are real ones:
-    they use up sequence numbers and fake.unique values, and strategy="create" saves rows, so
-    run it inside a test, whose transaction cleans up.
+    An object with nothing to save it (no save(), no persist_with, not a SQLAlchemy model) is
+    built instead. On any failure, raise one LintError listing every failing call, and with no
+    factories registered, raise FactoryError rather than check nothing. Its builds are real
+    ones: they save rows and use up sequence numbers and fake.unique values, so run it inside a
+    test, whose transaction cleans up. strategy="build" checks without a database.
     """
     if strategy not in ("build", "create"):
         raise FactoryError(
@@ -254,7 +256,7 @@ def lint(
     if not factories and not _registry:
         raise FactoryError(
             "lint() found no factories to check: none are registered."
-            " Import the module that defines them, e.g. `import factories` in tests/conftest.py."
+            " Import the module that defines them, or name it factories.py so the pytest plugin finds it."
         )
     definitions = [_lookup(_name_of(fac, call="lint")) for fac in factories] or list(
         _registry.values()
@@ -266,12 +268,18 @@ def lint(
     }
     failures = []
     for call, (name, case) in calls.items():
+        token = _lenient_create.set(
+            _lenient_create.get() or f'lint({name!r}, strategy="build")'
+        )
         try:
-            _run(strategy, name, case, {})
+            with _savepoint():
+                _run(strategy, name, case, {})
         except Exception as e:  # noqa: BLE001  # reporting every failure is the point
             e.add_note(f"factory_bot.lint: {call}")
             location = getattr(e, _LOCATION, None)
             failures.append(LintError.Failure(call, name, case, e, location))
+        finally:
+            _lenient_create.reset(token)
     if failures:
         lines = "".join(
             f"\n  {x.call}: {type(x.error).__name__}: {x.error}" for x in failures
@@ -1366,7 +1374,8 @@ def persist_with(hook, /):
             raise FactoryError(
                 f"persist_with() can't await an AsyncSession's flush(): {_ASYNC_FIX}"
             )
-        _set_persist_hook(lambda obj: _add_and_flush(hook, obj), site)
+        saver = functools.partial(_add_and_flush, hook)
+        _set_persist_hook(saver, site)
     elif _is_session(maker):  # callable, so it would pass as a hook
         fix = (
             _ASYNC_FIX
@@ -1461,6 +1470,28 @@ def _is_session(obj):
     return hasattr(where, "add") and hasattr(where, "flush")
 
 
+@contextlib.contextmanager
+def _savepoint():
+    """A savepoint in each open test transaction, so one database error doesn't abort the rest.
+
+    Django's and SQLAlchemy's, found through sys.modules: factory_bot never imports an ORM.
+    """
+    with contextlib.ExitStack() as stack:
+        db = sys.modules.get("django.db")
+        if db is not None and sys.modules["django.conf"].settings.configured:
+            for connection in db.connections.all():
+                if connection.in_atomic_block:
+                    stack.enter_context(db.transaction.atomic(using=connection.alias))
+        for saver in _savers():
+            if (
+                isinstance(saver, functools.partial)
+                and saver.func is _add_and_flush
+                and saver.args[0].in_transaction()
+            ):
+                stack.enter_context(saver.args[0].begin_nested())
+        yield
+
+
 def _add_and_flush(session, obj):
     session.add(obj)
     session.flush()
@@ -1512,14 +1543,14 @@ def _at_bottom(savers):
 def _persist(evaluator, obj):
     savers = _savers()
     if _at_bottom(savers) and not hasattr(obj, "save"):
-        bridged = _bridged_create.get()
+        lenient = _lenient_create.get()
         # A SQLAlchemy model with no persist_with is a missing fixture, not a value object.
-        if bridged and not hasattr(type(obj), "__mapper__"):
+        if lenient and not hasattr(type(obj), "__mapper__"):
             evaluator.unsaved = True
             return
         called = _called(evaluator)
-        if bridged:
-            build = f"{bridged}.build()"
+        if lenient:
+            build = lenient
         elif called.strategy == "create":
             build = f"build({called.plan.factory})"
         else:  # an association.create under a build: building the caller creates it too
