@@ -12,7 +12,7 @@
 
 ### Added
 
-- The pytest plugin imports every `factories.py` and `factories/*.py` under the rootdir once the tests are collected, in every xdist worker, so tests call factories by name without a conftest import list and `lint()` sees them all. Each module gets the name the tests would import it by, and `sys.path` is left alone: a module no `sys.path` entry reaches is skipped, and the error for a missing factory says which and what `pythonpath` to add. `factory_bot_modules` in the pytest config sets other globs; empty turns it off. `discover(root=...)` does the same outside pytest, for seed scripts and management commands.
+- The pytest plugin imports every `factories.py` and `factories/*.py` under the rootdir once the tests are collected, in every xdist worker, so tests call factories by name without a conftest import list and `lint()` sees them all. Each module gets the name the tests would import it by, and `sys.path` is left alone: a module no `sys.path` entry reaches is skipped, and the error for a missing factory says which and what `pythonpath` to add, in the config file's own syntax. A factory module that calls `pytest.importorskip` is left out. `factory_bot_modules` in the pytest config sets other globs; empty turns it off. `discover(root=...)` does the same outside pytest, for seed scripts and management commands.
 - `association.create(customer)` declares an association that is created even when its parent is only built, for a factory that returns form data or a payload made from saved rows. It takes what `association()` takes, and deep keys and `customer_id=` work as for any association.
 
 ### Changed
