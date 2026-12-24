@@ -249,7 +249,7 @@ assert whole.task.account is not whole.account  # passed whole: its own account
 
 A deep key, `task__title="Ship it"`, sets an attribute of the association `task` makes: `f.task = association(...)`, or a lambda that returns the one `association(...)` it makes. Its traits and keywords stay, and so does what a lambda passed it, so the task above still gets the workspace's account. Deep keys nest to any depth, follow the parent's strategy like the association itself, and make `attributes_for` include the association. Anything else is an error saying what to write instead, most often the whole value, `task=...`.
 
-A factory that is only built but needs saved rows, such as form data or an API payload made from ids, declares `association.create(...)`: it takes the same arguments, and creates the association whatever the parent's strategy. Deep keys and `<name>_id` work as for any association, and `attributes_for` still leaves it out.
+A factory that is only built but needs saved rows, such as form data or an API payload made from ids, declares `association.create(...)`: it takes the same arguments, and creates the association whatever the parent's strategy. Deep keys and `<name>_id` work as for any association, and `attributes_for` leaves it out.
 
 ```python
 @factory(dict)
@@ -283,7 +283,7 @@ An object you pass whole skips the declaration, its keywords and what a lambda d
 
 Every strategy takes `(factory, *traits, **overrides)`. `build_list(factory, n, ...)` and `create_list(factory, n, ...)` make `n` with the same traits and overrides. Transients never appear in a result.
 
-`attributes_for` leaves out every association you don't pass or reach with a deep key, whether declared with `association(...)` or made and returned by a lambda. An attribute that reads one still gets it, built and never saved. It returns Python objects (a `date` stays a `date`), so it suits a form or a constructor, not JSON.
+`attributes_for` leaves out every association you don't pass or reach with a deep key, whether declared with `association(...)` or made and returned by a lambda. An attribute that reads one still gets it, built and never saved, or created for `association.create`. It returns Python objects (a `date` stays a `date`), so it suits a form or a constructor, not JSON.
 
 
 ## Saving
@@ -412,11 +412,10 @@ assert build(customer) == first
 
 ## Organizing factories
 
-Put your factories in `tests/factories.py`, and import it once from `tests/conftest.py`, which registers them all before any test runs.
+Put your factories in `tests/factories.py`, or in modules under `tests/factories/`. Nothing needs to import them: the pytest plugin does, before any test runs.
 
 ```
 tests/
-├── conftest.py
 ├── factories.py
 └── test_users.py
 ```
@@ -438,7 +437,7 @@ def user():
         f.is_admin = True
 ```
 
-The pytest plugin imports every `factories.py`, and every module in a `factories/` directory, under the rootdir before any test runs, in every pytest-xdist worker. Tests then use `build("user")` without importing anything, or `from factories import user` for types. It skips what git ignores, so virtualenvs and scratch directories stay out (outside a git repo, it skips virtualenvs), and a module that fails to import fails the run, naming the file.
+It imports every `factories.py`, and every module in a `factories/` directory, under the rootdir, in every pytest-xdist worker. Tests then use `build("user")` without importing anything, or `from factories import user` for types. It skips what git ignores, so virtualenvs and scratch directories stay out (outside a git repo, it skips virtualenvs), and a module that fails to import fails the run, naming the file.
 
 To choose the modules, list globs relative to the rootdir; an empty value turns discovery off:
 
@@ -448,7 +447,7 @@ To choose the modules, list globs relative to the rootdir; an empty value turns 
 factory_bot_modules = ["**/tests/factories.py", "**/tests/factories/*.py"]
 ```
 
-A module is imported under the name pytest's default import mode gives it: its package path, or its file name, with its directory added to `sys.path`, when its directory has no `__init__.py`. So `tests/factories.py` is `factories`, and `shop/tests/factories.py`, in packages, is `shop.tests.factories`. Two such modules with one name, like `billing/factories.py` and `orders/factories.py` with no `__init__.py`, are an error: make each directory a package. Under `--import-mode=importlib`, add `pythonpath = ["tests"]` to your pytest config so tests can import `factories` too.
+A module is imported under the name pytest's default import mode gives it: its package path, or its file name, with its directory added to `sys.path`, when its directory has no `__init__.py`. So `tests/factories.py` is `factories`, and `shop/tests/factories.py`, in packages, is `shop.tests.factories`. Two such modules with one name, like `billing/factories.py` and `orders/factories.py` with no `__init__.py`, are an error: make each directory a package. Tests import a module under that same name, `from factories import user` here: `from tests.factories import user` would load the file a second time, which is an error. Under `--import-mode=importlib`, add `pythonpath = ["tests"]` to your pytest config so tests can import `factories` too.
 
 Outside pytest, in a seed script or a management command, `discover()` does the same: `discover()` for the default globs, or `discover("shop/tests/factories.py", root=BASE_DIR)`. It returns the module names, and importing them again does nothing.
 
@@ -537,6 +536,8 @@ class AuthorTests(FactoryBotMixin, TestCase):
 ```
 
 Listing it after `TestCase` is an error, since `TestCase` would run the tests without it. Under pytest it does the same, so a test gets the same data under either runner; its seed is the test's id, so `--randomly-seed` doesn't change it. Sequences keep counting across tests, as under pytest.
+
+These runners don't import your factory modules for you: import them in each test module, or call `discover()` once before the tests load, such as in the tests package's `__init__.py`.
 
 
 ## Type checkers
