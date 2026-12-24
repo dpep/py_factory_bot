@@ -288,7 +288,7 @@ Every strategy takes `(factory, *traits, **overrides)`. `build_list(factory, n, 
 
 ## Saving
 
-`create` saves with `obj.save()`, unless you call `persist_with`:
+`create` saves with `obj.save()`, unless you call `persist_with`. A new Django row is saved with `save(force_insert=True)`, as `objects.create()` does, so a primary key already taken raises `IntegrityError`. To save another way:
 
 - `persist_with(fn)` calls `fn(obj)`.
 - `persist_with(session)` adds each object to a SQLAlchemy `Session` or `scoped_session` and flushes, never commits. It saves only SQLAlchemy models, so `create` of anything else with no `save()`, such as a dict, is an error suggesting `build`. A callable object whose class doesn't define `add` and `flush`, such as a `Mock()`, is called as a function instead.

@@ -7,6 +7,7 @@ from support.django_setup import setup
 
 setup()
 
+from django.db import IntegrityError, transaction
 from django.test import TestCase
 from factory.django import DjangoModelFactory
 from support.django_app.models import Author, Book, Note
@@ -69,6 +70,12 @@ class CreateTests(TestCase):
         assert lint("authorless", strategy="build") == ["build('authorless')"]
         assert lint("payload") == ["build('payload')"]  # a dict: nothing saves it
         assert Book.objects.count() == 1  # payload's book is only built
+
+    def test_create_inserts_rather_than_overwrite_a_taken_pk(self):
+        ann = create("author")
+        with pytest.raises(IntegrityError), transaction.atomic():
+            create("author", pk=ann.pk, name="Bea")
+        assert Author.objects.get(pk=ann.pk).name == "Ann"
 
     def test_an_id_override_makes_no_spare_author(self):
         ann = Author.objects.create(name="Ann")

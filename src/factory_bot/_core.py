@@ -1555,7 +1555,10 @@ def _save(obj, savers):
     if _at_bottom(savers):
         if not hasattr(obj, "save"):
             raise FactoryError(_no_save("save", obj) + ".")
-        obj.save()
+        if _is_new_django_row(obj):
+            obj.save(force_insert=True)  # as objects.create() does: a taken pk raises
+        else:
+            obj.save()
         return
     token = _below.set(savers[:-1])
     try:
@@ -1568,6 +1571,11 @@ def _save(obj, savers):
         raise
     finally:
         _below.reset(token)
+
+
+def _is_new_django_row(obj):
+    models = sys.modules.get("django.db.models")  # never import Django
+    return models is not None and isinstance(obj, models.Model) and obj._state.adding
 
 
 def _at_bottom(savers):
