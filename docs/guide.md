@@ -453,7 +453,7 @@ Outside pytest, in a seed script or a management command, `discover()` does the 
 
 Define factories at module level, not in tests or fixtures: names are global, and defining one twice is an error. To redefine one in a REPL, call `clear_factories()` first. Reloading a module, with `importlib.reload()` or IPython's autoreload, redefines its factories; as with a reloaded class, a child in a module that wasn't reloaded keeps the parent it was defined with. A reload also restarts the module's sequences at 1, so a `create` in a shell after autoreload can hit a unique constraint on a row saved before the reload.
 
-`pytest --factories` lists every factory registered once the tests are collected, then exits without running them. Each line gives a factory, its parent if it has one, and where it's defined, relative to the rootdir. With `-v`, each factory's own attributes, traits and callbacks are indented under it: attributes on one line in declaration order, marked `name (transient)` or `name (association to factory)`. A child shows only what it adds to its parent. For the layout above, `pytest --factories -v` prints:
+`pytest --factories` lists every factory registered once the tests are collected, then exits without running them. Each line gives a factory, its parent if it has one, and where it's defined, relative to the rootdir. With `-v`, each factory's own attributes, traits and callbacks are indented under it: attributes on one line in declaration order, marked `name (transient)`, `name (association to factory)` or `name (association.create to factory)`. A child shows only what it adds to its parent. For the layout above, `pytest --factories -v` prints:
 
 <!-- doctest: factories-listing -->
 ```text

@@ -169,7 +169,8 @@ def _attribute(item):
         return f"{name} (transient)"
     if isinstance(value, _core._Association):
         target = value.factory  # a factory_bot name, or a factory_boy class
-        return f"{name} (association to {target if isinstance(target, str) else target.__name__})"
+        shown = target if isinstance(target, str) else target.__name__
+        return f"{name} ({value.call} to {shown})"
     return name
 
 

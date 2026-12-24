@@ -651,11 +651,12 @@ def hq():
             "conftest": "import app_a.factories, app_b.factories  # noqa",
             "test_things": """
 import pytest
-from factory_bot import f, factory
+from factory_bot import association, f, factory
 
 @factory(dict)
 def gadget():
     f.kind = "widget"
+    f.maker = association.create("company")
 
 @pytest.fixture
 def made_in_a_fixture():
@@ -699,7 +700,7 @@ def test_factories_verbose_adds_attributes_traits_and_callbacks(listed):
             "    after_build partial",
             "    after_create announce  app_a/factories.py:12",
             "gadget  test_things.py:4",
-            "    kind",
+            "    kind, maker (association.create to company)",
             "hq (parent: office)  app_b/factories.py:13",
             "    trait flagship  app_b/factories.py:15",
             "        floors",

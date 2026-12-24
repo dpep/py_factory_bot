@@ -376,3 +376,44 @@ def test_association_create_in_a_lambda_saves_it(post_factory):
         f.customer = lambda: association.create("user")
 
     assert build(order_form)["customer"].saved
+
+
+def test_a_hint_for_association_create_keeps_create():
+    @factory(dict)
+    def member():
+        f.role = "member"
+
+        @trait
+        def boss():
+            f.role = "boss"
+
+    @factory(dict)
+    def form():
+        f.author = association.create(member, role="x")
+
+    with pytest.raises(
+        FactoryError, match=r"author=association\.create\('member', 'boss', role='x'\)"
+    ):
+        build(form, author__boss=True)
+    assert repr(association.create("user")) == "<association.create 'user'>"
+    assert repr(association) == "<function association>"
+
+
+def test_a_no_save_hint_never_suggests_the_call_that_failed():
+    @factory(dict)
+    def point():
+        f.x = 1
+
+    @factory(dict)
+    def payload():
+        f.where = association.create(point)
+
+    @factory(dict)
+    def shape():
+        f.corner = lambda: create("point")
+
+    with pytest.raises(FactoryError) as e:
+        build(payload)
+    assert "call build(" not in str(e.value)
+    with pytest.raises(FactoryError, match=r"call build\(point\)\."):
+        build(shape)
