@@ -182,3 +182,32 @@ def test_lint_keeps_going_after_a_rejected_row(session):
 def test_lint_leaves_a_sqlalchemy_model_with_no_persist_with_loud():
     with pytest.raises(LintError, match=r"call lint\('author', strategy=\"build\"\)"):
         lint("author")
+
+
+def test_lint_leaves_nothing_behind_once_the_session_rolls_back(engine):
+    with Session(engine) as session:
+        persist_with(session)
+        lint("book")  # on SQLite, a savepoint opened here would commit on release
+        session.rollback()
+    with Session(engine) as fresh:
+        assert count(fresh, Book) == count(fresh, Author) == 0
+
+
+def test_lint_works_with_a_scoped_session(engine):
+    with engine.connect() as connection:
+        transaction = connection.begin()
+        registry = scoped_session(sessionmaker(bind=connection))
+        persist_with(registry)
+
+        @factory(Author)
+        def nameless():
+            f.name = None
+
+        assert lint("book", strategy="build") == ["build('book')"]
+        assert lint("book") == ["create('book')"]
+        with pytest.raises(LintError) as e:
+            lint("nameless", "book")
+        assert [x.call for x in e.value.failures] == ["create('nameless')"]
+
+        registry.remove()
+        transaction.rollback()

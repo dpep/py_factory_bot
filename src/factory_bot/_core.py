@@ -274,7 +274,8 @@ def lint(
             _lenient_create.get() or f'lint({name!r}, strategy="build")'
         )
         try:
-            with _savepoint():
+            # A savepoint opens a transaction, and a build must not touch the database.
+            with _savepoint() if strategy == "create" else contextlib.nullcontext():
                 _run(strategy, name, case, {})
         except Exception as e:  # noqa: BLE001  # reporting every failure is the point
             e.add_note(f"factory_bot.lint: {call}")
@@ -1485,13 +1486,20 @@ def _savepoint():
                 if connection.in_atomic_block:
                     stack.enter_context(db.transaction.atomic(using=connection.alias))
         for saver in _savers():
-            if (
-                isinstance(saver, functools.partial)
-                and saver.func is _add_and_flush
-                and saver.args[0].in_transaction()
-            ):
-                stack.enter_context(saver.args[0].begin_nested())
+            session = _session_of(saver)
+            # Not one that hasn't begun: on SQLite the savepoint would be the outermost
+            # transaction, and releasing it would commit.
+            if session is not None and session.in_transaction():
+                stack.enter_context(session.begin_nested())
         yield
+
+
+def _session_of(saver) -> Any:
+    """The Session a persist_with(session) saves to, behind a scoped_session too, else None."""
+    if not (isinstance(saver, functools.partial) and saver.func is _add_and_flush):
+        return None
+    session = saver.args[0]
+    return session() if callable(session) else session
 
 
 def _add_and_flush(session, obj):
