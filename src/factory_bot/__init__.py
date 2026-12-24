@@ -21,6 +21,7 @@ from ._core import (
     sequence,
     transient,
 )
+from ._discover import discover
 from ._dsl import after_build, after_create, f, factory, trait
 from ._fake import fake
 from ._unittest import FactoryBotMixin
@@ -44,6 +45,7 @@ __all__ = [
     "clear_factories",
     "create",
     "create_list",
+    "discover",
     "f",
     "factory",
     "fake",
