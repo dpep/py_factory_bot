@@ -100,7 +100,7 @@ assert build(book, author__name="Bea")["author"]["name"] == "Bea"
 assert build(book, author_id=7) == {"title": "Dune", "author_id": 7}  # makes none
 ```
 
-An association follows the parent's strategy: `build` builds it, `create` creates it first, `attributes_for` leaves it out unless you pass it or a deep key reaches it. `association.create(author)` creates it even when the parent is only built, for form data or a payload made from saved rows; for a saved id, `f.author = transient(association.create(author))` and `f.author_id = lambda author: author.id`. A deep key, `author__name="Bea"`, sets an attribute of the association the factory makes, keeping its traits, keywords and anything it took from other attributes, even when a lambda makes it; nest for deeper levels. To replace it instead: an object (`author=ann`), another association (`author=association(author, "famous")`), `author_id=7`, or `author=None`. An object passed whole skips the declaration's keywords and what a lambda derives; a deep key keeps them. Two siblings that share a parent: `f.template = lambda campaign: association(template, company=campaign.company)`. Details: [Associations](guide.md#associations).
+An association follows the parent's strategy: `build` builds it, `create` creates it first, `attributes_for` leaves it out unless you pass it or a deep key reaches it. `association.create(author)` creates it even when the parent is only built, for form data or a payload made from saved rows; for its saved id, see [Associations](guide.md#associations). A deep key, `author__name="Bea"`, sets an attribute of the association the factory makes, keeping its traits, keywords and anything it took from other attributes, even when a lambda makes it; nest for deeper levels. To replace it instead: an object (`author=ann`), another association (`author=association(author, "famous")`), `author_id=7`, or `author=None`. An object passed whole skips the declaration's keywords and what a lambda derives; a deep key keeps them. Two siblings that share a parent: `f.template = lambda campaign: association(template, company=campaign.company)`. Details: [Associations](guide.md#associations).
 
 **Has-many.** When each child holds the key to its parent, as `book["author"]` does, create the children after the parent is saved, and pass the parent in:
 
@@ -148,7 +148,7 @@ assert len(rows) == 2
 persist_with(None)  # back to obj.save()
 ```
 
-A model with no `save()`, such as a plain dataclass, needs a `persist_with` before `create`; put it in `tests/conftest.py`. `persist_with(session)` adds each object to a SQLAlchemy session and flushes, never commits. Under pytest, a `persist_with` lasts until the test or fixture that set it ends; one made at import applies to every test. Details: [Saving](guide.md#saving), [SQLAlchemy fixtures](guide.md#sqlalchemy-fixtures).
+`create` calls `obj.save()`; a new Django row gets `save(force_insert=True)`, as `objects.create()` does. `persist_with(session)` adds each SQLAlchemy model to the session and flushes, never commits. Nothing can save an object with no `save()` that isn't a SQLAlchemy model unless a `persist_with` function is set, so `create` of a plain dataclass needs one first: put it in `tests/conftest.py`. Under pytest, a `persist_with` lasts until the test or fixture that set it ends; one made at import applies to every test. Details: [Saving](guide.md#saving), [SQLAlchemy fixtures](guide.md#sqlalchemy-fixtures).
 
 
 ## Fake data and seeding
@@ -233,7 +233,7 @@ class MemberTests(FactoryBotMixin, unittest.TestCase):  # or django.test.TestCas
         self.assertTrue(build(member)["name"])
 ```
 
-Under `python -m unittest` or `manage.py test`, list `FactoryBotMixin` before `TestCase` among a test case's bases, for what the plugin does: each test reseeds `fake` from its id, `setUpClass` and `setUpTestData` get a seed of their own, and each `persist_with` ends with the test or class that set it. These runners don't import factory modules for you: import them, or call `discover()` once. Details: [Without pytest](guide.md#without-pytest).
+Under `python -m unittest` or `manage.py test`, list `FactoryBotMixin` before `TestCase` among a test case's bases, for what the plugin does: each test reseeds `fake` from its id, `setUpClass` and `setUpTestData` get a seed of their own, and each `persist_with` ends with the test or class that set it. These runners don't import factory modules for you: import them, or call `discover(root=...)` once. Details: [Without pytest](guide.md#without-pytest).
 
 
 ## Mistakes it refuses

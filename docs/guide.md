@@ -305,13 +305,13 @@ Every strategy takes `(factory, *traits, **overrides)`. `build_list(factory, n, 
 
 ## Saving
 
-`create` saves with `obj.save()`, unless you call `persist_with`. A new Django row is saved with `save(force_insert=True)`, as `objects.create()` does, so a primary key already taken raises `IntegrityError`. To save another way:
+`create` saves with `obj.save()`, unless you call `persist_with`. A new Django row is saved with `save(force_insert=True)`, as `objects.create()` does, so a primary key already taken raises `IntegrityError`, and a `save()` override must accept `force_insert=`. To save another way:
 
 - `persist_with(fn)` calls `fn(obj)`.
-- `persist_with(session)` adds each object to a SQLAlchemy `Session` or `scoped_session` and flushes, never commits. It saves only SQLAlchemy models, so `create` of anything else with no `save()`, such as a dict, is an error suggesting `build`. A callable object whose class doesn't define `add` and `flush`, such as a `Mock()`, is called as a function instead.
+- `persist_with(session)` adds each object to a SQLAlchemy `Session` or `scoped_session` and flushes, never commits. It saves only SQLAlchemy models. A callable object whose class doesn't define `add` and `flush`, such as a `Mock()`, is called as a function instead.
 - `persist_with(None)` goes back to `obj.save()`.
 
-A model with no `save()`, such as a plain dataclass, needs a `persist_with` before `create` works: call it at the top of `tests/conftest.py`, or in the fixture that owns your storage.
+Nothing can save an object with no `save()` that isn't a SQLAlchemy model, unless a `persist_with` function is set; a `persist_with(session)` doesn't count. `create` of one, such as a plain dataclass or a dict, is an error suggesting `build`. To create a plain dataclass, call `persist_with(fn)` at the top of `tests/conftest.py`, or in the fixture that owns your storage.
 
 The most recent call wins. Under pytest, a `persist_with` lasts until the test or fixture that set it ends; one made at import, such as at the top of `conftest.py`, applies to every test. A class or an `async def` is an error, since calling it would save nothing. When a save fails, the error names the `persist_with` call that set it.
 
@@ -464,7 +464,9 @@ To choose the modules, list globs relative to the rootdir; an empty value turns 
 factory_bot_modules = ["**/tests/factories.py", "**/tests/factories/*.py"]
 ```
 
-It runs once the tests are collected, and gives each module the name your tests would import it by. A module a test already imported keeps that name. Any other module in a package gets its package path, so `shop/tests/factories.py` is `shop.tests.factories`. The rest get their path from the nearest directory on `sys.path`: with `tests/` there, as pytest's default import mode puts it for `tests/conftest.py`, `tests/factories.py` is `factories` and `tests/factories/users.py` is `factories.users`. Discovery never changes `sys.path`. So a module no `sys.path` entry reaches is left out, and a test that asks for one of its factories by name gets an error naming the file and the `pythonpath` line to add, such as `pythonpath = ["tests"]` under `--import-mode=importlib`. Running a subset reaches the same modules as the whole suite only if `tests/` is on `sys.path` either way, so set `pythonpath = ["tests"]` (or, under the default import mode, keep a `tests/conftest.py`) rather than counting on a test module directly in `tests/` being collected. Two modules that would get one name are an error. A factory called by name while collecting, in `parametrize` for example, runs before discovery, so import its module in conftest.py.
+It runs once the tests are collected, and gives each module the name your tests would import it by. A module a test already imported keeps that name. Any other module in a package gets its package path, so `shop/tests/factories.py` is `shop.tests.factories`. The rest get their path from the nearest directory on `sys.path`: with `tests/` there, as pytest's default import mode puts it for `tests/conftest.py`, `tests/factories.py` is `factories` and `tests/factories/users.py` is `factories.users`. Two modules that would get one name are an error. A factory called by name while collecting, in `parametrize` for example, runs before discovery, so import its module in conftest.py.
+
+Discovery never changes `sys.path`, so a module no `sys.path` entry reaches is left out. A test that asks for one of its factories by name gets an error naming the file and the `pythonpath` line to add, such as `pythonpath = ["tests"]` under `--import-mode=importlib`. For a subset of tests to reach the same modules as the whole suite, keep `tests/` on `sys.path` either way: set `pythonpath = ["tests"]`, or under the default import mode keep a `tests/conftest.py`, rather than count on a test module directly in `tests/` being collected.
 
 Outside pytest, in a seed script or a management command, `discover(root=BASE_DIR)` does the same for the default globs, or `discover("shop/tests/factories.py", root=BASE_DIR)` for others. It names modules from the `sys.path` the script runs with, returns their names, and importing them again does nothing.
 
@@ -796,7 +798,7 @@ With `MappedAsDataclass` models, a field declared `init=False` isn't a construct
 
 ### Checking every factory
 
-`lint()` creates every factory once, then once with each of its traits, and returns the calls it made: `["create('user')", "create('user', 'admin')", ...]`. A factory whose object nothing can save, one with no `save()` that isn't a SQLAlchemy model and has no `persist_with` function to save it, such as a dict, is checked with `build` instead, as `build('payload')`.
+`lint()` creates every factory once, then once with each of its traits, and returns the calls it made: `["create('user')", "create('user', 'admin')", ...]`. A factory whose object nothing can save ([Saving](#saving)), such as a dict, is checked with `build` instead and listed as `build('payload')`.
 
 Creating catches what only the database sees: a check constraint, a `save()` override or signal that raises, a NOT NULL column left unset that has no default, and a unique column that two rows share, once lint has created a second. Django fills an unset `CharField` with `''`, so leaving one out passes until a unique constraint meets the second `''`. Django's test teardown then checks deferred foreign keys, naming the table and row. If any fail, it raises one `LintError` listing them:
 
@@ -808,7 +810,7 @@ LintError: lint: 3 of 5 builds failed:
   create('ghost', 'vip'): FactoryError: Factory 'ghost': 'name' depends on 'nmae', which is not defined. Did you mean 'name'? (factories.py:20)
 ```
 
-Each line names the factory the error happened in, so a unique collision reached through `loan` says `while saving factory 'book'`. When every call fails, the message ends by suggesting `lint(strategy="build")`, for a test with no database.
+Each line names the factory the error happened in, so a unique collision reached through `loan` says `while saving factory 'book'`. When every call fails and none is a `FactoryError`, the message ends by suggesting `lint(strategy="build")`, for a test with no database.
 
 A script can act on its `failures` instead of the text. Each has the `call`, its `factory` and `traits`, the `error`, and the `location`: the `file:line` of the attribute or callback that failed, or `None` when the model rejected the call.
 
