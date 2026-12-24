@@ -578,7 +578,7 @@ assert build(paperback, author_id=7).author is None
 
 A factory_boy parent reaches a moved factory through `as_factory_boy()`, which returns a factory_boy class (`BookFactory` for `book`, with `Book` as its model, the same class on every call):
 
-- Its `build` and `create` run factory_bot's, to match the parent, so `create` saves through `persist_with`. When nothing can save the object, such as a dict, or a dataclass with no `save()` and no `persist_with`, calling the class or its `create` returns it unsaved, as factory_boy's own `Factory` does; its associations are still created. A SQLAlchemy model with no `persist_with` is an error.
+- Its `build` and `create` run factory_bot's, to match the parent, so `create` saves through `persist_with`. When nothing can save the object (no `save()`, not a SQLAlchemy model, and no `persist_with` function: [Saving](https://github.com/dpep/py_factory_bot/blob/main/docs/guide.md#saving)), such as a dict, calling the class or its `create` returns it unsaved, as factory_boy's own `Factory` does; its associations are still created. A SQLAlchemy model with no `persist_with` is an error.
 - It reads keywords the way factory_boy writes them. A deep key, `book__author__name=`, at any depth, goes into the association the build makes, keeping its traits and keywords, as `build(book, author__name=...)` does, the association a lambda makes included; one naming a trait, `author__famous=True`, turns it on. What `build()` refuses, the class refuses with the same error, such as `author=` with `author__name=`. A trait name with `True` turns that trait on; `False` leaves it off.
 - `build_batch` and `create_batch` work. For a factory whose model is a class, `factory.build(dict, FACTORY_CLASS=...)` gives `attributes_for`.
 
@@ -617,7 +617,7 @@ pytest-factoryboy's `register(as_factory_boy(book))` generates `book` and `book_
 - **Strings.** `association("author")` is looked up when `as_factory_boy(book)` first runs, a module-level `BookFactory = as_factory_boy(book)` included, so define or import `author` first; a bare one naming a factory not defined yet is an error saying so.
 - **factory_boy parents.** A parent's `SubFactory(as_factory_boy(book))` needs `book`'s fixtures, as for any `SubFactory`, so keep `register(as_factory_boy(book))` until its parents move. To override just the object fixture, define `book` after it.
 - **Two factories, one model.** `register()` names the object fixture after the model, so a second factory for `Book` needs its own name, or it replaces `book`: `register(as_factory_boy(paperback), _name="paperback")`.
-- **Saving.** The generated object fixtures create, so make the fixture that calls `persist_with` autouse, or it may run after them. A model with no `save()` (a dataclass, pydantic or attrs model) needs that `persist_with` before they work.
+- **Saving.** The generated object fixtures create, so make the fixture that calls `persist_with` autouse, or it may run after them. Until it runs, a model with no `save()` (a dataclass, pydantic or attrs model) comes back unsaved, as [as_factory_boy](#as_factory_boy) describes.
 
 ### Seeding
 

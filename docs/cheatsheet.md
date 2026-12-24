@@ -148,7 +148,7 @@ assert len(rows) == 2
 persist_with(None)  # back to obj.save()
 ```
 
-A model with no `save()`, such as a plain dataclass, needs a `persist_with` before `create`; put it in `tests/conftest.py`. `persist_with(session)` adds each object to a SQLAlchemy session and flushes, never commits. Under pytest, a `persist_with` lasts until the test or fixture that set it ends; one made at import applies to every test. Details: [Saving](guide.md#saving), [SQLAlchemy fixtures](guide.md#sqlalchemy-fixtures).
+`persist_with(session)` adds each SQLAlchemy model to the session and flushes, never commits. Nothing can save an object with no `save()` that isn't a SQLAlchemy model unless a `persist_with` function is set, so `create` of a plain dataclass needs one first: put it in `tests/conftest.py`. Under pytest, a `persist_with` lasts until the test or fixture that set it ends; one made at import applies to every test. Details: [Saving](guide.md#saving), [SQLAlchemy fixtures](guide.md#sqlalchemy-fixtures).
 
 
 ## Fake data and seeding

@@ -308,10 +308,10 @@ Every strategy takes `(factory, *traits, **overrides)`. `build_list(factory, n, 
 `create` saves with `obj.save()`, unless you call `persist_with`. A new Django row is saved with `save(force_insert=True)`, as `objects.create()` does, so a primary key already taken raises `IntegrityError`. To save another way:
 
 - `persist_with(fn)` calls `fn(obj)`.
-- `persist_with(session)` adds each object to a SQLAlchemy `Session` or `scoped_session` and flushes, never commits. It saves only SQLAlchemy models, so `create` of anything else with no `save()`, such as a dict, is an error suggesting `build`. A callable object whose class doesn't define `add` and `flush`, such as a `Mock()`, is called as a function instead.
+- `persist_with(session)` adds each object to a SQLAlchemy `Session` or `scoped_session` and flushes, never commits. It saves only SQLAlchemy models. A callable object whose class doesn't define `add` and `flush`, such as a `Mock()`, is called as a function instead.
 - `persist_with(None)` goes back to `obj.save()`.
 
-A model with no `save()`, such as a plain dataclass, needs a `persist_with` before `create` works: call it at the top of `tests/conftest.py`, or in the fixture that owns your storage.
+Nothing can save an object with no `save()` that isn't a SQLAlchemy model, unless a `persist_with` function is set; a `persist_with(session)` doesn't count. `create` of one, such as a plain dataclass or a dict, is an error suggesting `build`. To create a plain dataclass, call `persist_with(fn)` at the top of `tests/conftest.py`, or in the fixture that owns your storage.
 
 The most recent call wins. Under pytest, a `persist_with` lasts until the test or fixture that set it ends; one made at import, such as at the top of `conftest.py`, applies to every test. A class or an `async def` is an error, since calling it would save nothing. When a save fails, the error names the `persist_with` call that set it.
 
@@ -796,7 +796,7 @@ With `MappedAsDataclass` models, a field declared `init=False` isn't a construct
 
 ### Checking every factory
 
-`lint()` creates every factory once, then once with each of its traits, and returns the calls it made: `["create('user')", "create('user', 'admin')", ...]`. A factory whose object nothing can save, one with no `save()` that isn't a SQLAlchemy model and has no `persist_with` function to save it, such as a dict, is checked with `build` instead, as `build('payload')`.
+`lint()` creates every factory once, then once with each of its traits, and returns the calls it made: `["create('user')", "create('user', 'admin')", ...]`. A factory whose object nothing can save ([Saving](#saving)), such as a dict, is checked with `build` instead and listed as `build('payload')`.
 
 Creating catches what only the database sees: a check constraint, a `save()` override or signal that raises, a NOT NULL column left unset that has no default, and a unique column that two rows share, once lint has created a second. Django fills an unset `CharField` with `''`, so leaving one out passes until a unique constraint meets the second `''`. Django's test teardown then checks deferred foreign keys, naming the table and row. If any fail, it raises one `LintError` listing them:
 
