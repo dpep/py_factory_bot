@@ -43,23 +43,36 @@ def pytest_cmdline_main(config):
 def pytest_configure(config):
     # Fake values made while collecting, e.g. in parametrize, are part of test ids.
     fake.seed(f"{_seed(config)}:collection")
+    if config.getini("factory_bot_modules"):
+        _core._import_hint = (
+            "factory_bot_modules imports factory modules once collection finishes: to call one by"
+            " name while collecting, e.g. in parametrize, import its module in conftest.py."
+        )
 
 
-def pytest_sessionstart(session):
-    # After other plugins' pytest_configure (pytest-django's django.setup()), in every worker.
+def pytest_collection_finish(session):
+    # After the test modules are imported, so a factory module they import keeps that name, and
+    # sys.path holds what the import mode added; in every xdist worker.
     config = session.config
-    patterns = config.getini("factory_bot_modules")
+    root = config.rootpath
     try:
         _discover.import_matching(
-            patterns,
-            config.rootpath,
+            config.getini("factory_bot_modules"),
+            root,
             "factory_bot_modules",
+            lambda d: (
+                f"add pythonpath = {d.relative_to(root).as_posix()} to the pytest config"
+            ),
         )
     except FactoryError as e:
         raise pytest.UsageError(
-            f"{e}. To leave it out, set factory_bot_modules in the pytest config to narrower"
-            " globs, or to nothing to turn discovery off."
+            f"{str(e).removesuffix('.')}. To leave it out, set factory_bot_modules in the pytest"
+            " config to narrower globs, or to nothing to turn discovery off."
         ) from None
+
+
+def pytest_unconfigure(config):
+    _core._import_hint = None
 
 
 def pytest_report_header(config):
