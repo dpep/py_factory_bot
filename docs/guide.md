@@ -192,9 +192,10 @@ from factory_bot import association, create
 @dataclass
 class Account:
     plan: str
+    id: int | None = None
 
     def save(self):
-        pass
+        self.id = 1  # as a database would
 
 
 @dataclass
@@ -262,6 +263,22 @@ def task_form():
 form = build(task_form, account__plan="free")
 assert form["account"].plan == "free"
 ```
+
+For its id rather than the object, declare the association transient and read the id in a lambda. Deep keys still reach it:
+
+```python
+@factory(dict)
+def task_payload():
+    f.title = "Write docs"
+    f.account = transient(association.create(account))
+    f.account_id = lambda account: account.id
+
+
+payload = build(task_payload, account__plan="pro")
+assert payload == {"title": "Write docs", "account_id": 1}
+```
+
+`f.account_id = association.create(account)` would store the `Account` itself, so it's an error that shows this recipe.
 
 To replace one at build time:
 
@@ -779,7 +796,9 @@ With `MappedAsDataclass` models, a field declared `init=False` isn't a construct
 
 ### Checking every factory
 
-`lint()` creates every factory once, then once with each of its traits, and returns the calls it made: `["create('user')", "create('user', 'admin')", ...]`. A factory whose object nothing can save, one with no `save()` that isn't a SQLAlchemy model and has no `persist_with` function to save it, such as a dict, is checked with `build` instead, as `build('payload')`. Creating catches what only the database sees: a NOT NULL column left unset, a unique collision, a check constraint, a `save()` override or signal that raises. Django's test teardown then checks deferred foreign keys, naming the table and row. If any fail, it raises one `LintError` listing them:
+`lint()` creates every factory once, then once with each of its traits, and returns the calls it made: `["create('user')", "create('user', 'admin')", ...]`. A factory whose object nothing can save, one with no `save()` that isn't a SQLAlchemy model and has no `persist_with` function to save it, such as a dict, is checked with `build` instead, as `build('payload')`.
+
+Creating catches what only the database sees: a check constraint, a `save()` override or signal that raises, a NOT NULL column left unset that has no default, and a unique column that two rows share, once lint has created a second. Django fills an unset `CharField` with `''`, so leaving one out passes until a unique constraint meets the second `''`. Django's test teardown then checks deferred foreign keys, naming the table and row. If any fail, it raises one `LintError` listing them:
 
 <!-- doctest: lint-error -->
 ```
@@ -788,6 +807,8 @@ LintError: lint: 3 of 5 builds failed:
   create('ghost'): FactoryError: Factory 'ghost': 'name' depends on 'nmae', which is not defined. Did you mean 'name'? (factories.py:20)
   create('ghost', 'vip'): FactoryError: Factory 'ghost': 'name' depends on 'nmae', which is not defined. Did you mean 'name'? (factories.py:20)
 ```
+
+Each line names the factory the error happened in, so a unique collision reached through `loan` says `while saving factory 'book'`. When every call fails, the message ends by suggesting `lint(strategy="build")`, for a test with no database.
 
 A script can act on its `failures` instead of the text. Each has the `call`, its `factory` and `traits`, the `error`, and the `location`: the `file:line` of the attribute or callback that failed, or `None` when the model rejected the call.
 
@@ -801,7 +822,22 @@ Its builds are real: they save rows and use up sequence numbers. Run it inside y
 from factory_bot import lint
 
 
-def test_factories(session):  # or @pytest.mark.django_db
+def test_factories(session):
+    lint()
+```
+
+With pytest-django, the `django_db` mark gives it the database:
+
+<!-- skip-doctest -->
+```python
+# tests/test_factories.py
+import pytest
+
+from factory_bot import lint
+
+
+@pytest.mark.django_db
+def test_factories():
     lint()
 ```
 
