@@ -20,7 +20,7 @@ factory_bot covers what factory_boy does: factories, sequences, traits, associat
 - **Associations follow the strategy everywhere**, even called from a lambda, a comprehension or a callback; `author_id=7` skips one.
 - **The same fake data alone or in the suite.** The plugin reseeds `fake` per test and fixture, and follows [pytest-randomly](https://github.com/pytest-dev/pytest-randomly)'s `--randomly-seed`.
 - **SQLAlchemy ids right away.** `persist_with(session)` adds and flushes, never commits.
-- **`lint()`** builds every factory and trait, and reports every failure at once.
+- **`lint()`** creates every factory and trait, builds those nothing can save, and reports every failure at once.
 - **Errors that point at the fix**, naming the factory, the attribute and its line.
 
 Most of that in one sample:
