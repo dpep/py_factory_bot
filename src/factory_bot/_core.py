@@ -326,6 +326,9 @@ class _AssociationFunction:
         """Another factory's object, created even when this one is only built."""
         return _associate(factory, traits, overrides, create=True)
 
+    def __repr__(self):
+        return "<function association>"
+
 
 association = _AssociationFunction()
 
@@ -641,7 +644,12 @@ class _Association(_Marker):
         self.declarations = declarations
 
     def __repr__(self):
-        return f"<association {_shown(self.factory)}>"
+        return f"<{self.call} {_shown(self.factory)}>"
+
+    @property
+    def call(self):
+        """How it was declared, for code an error suggests."""
+        return "association.create" if self.create else "association"
 
     def __getattr__(self, attr):
         building = _building.get()
@@ -825,7 +833,7 @@ class _Evaluator:
                 raise self.error(
                     f"{name}__{named[0]}=: {heads[named[0]]!r} is a trait of {assoc.factory!r}, and a deep key"
                     f" sets an attribute. To apply the trait, pass the whole association{keeping}:"
-                    f" {name}=association({args})"
+                    f" {name}={assoc.call}({args})"
                 )
         outermost = not _merging.get()  # nested merges leave the note to it
         token = _merging.set(f"{_merging.get()}{name}__")
@@ -1020,7 +1028,13 @@ def _run(
         shown = _shown(target)
         raise FactoryError(
             f"{strategy}({shown}) ran while a factory was being defined, so it would run once, at import."
-            f" Use association({shown}), which builds or creates to match the parent, or make it lazy: lambda: {strategy}({shown})"
+            f" Use association({shown}), which builds or creates to match the parent,"
+            + (
+                f" association.create({shown}) to create it even when the parent is built,"
+                if strategy == "create"
+                else ""
+            )
+            + f" or make it lazy: lambda: {strategy}({shown})"
         )
     if not isinstance(target, str):
         return _run_factory_boy(strategy, target, traits, overrides)
@@ -1503,17 +1517,28 @@ def _persist(evaluator, obj):
         if bridged and not hasattr(type(obj), "__mapper__"):
             evaluator.unsaved = True
             return
-        called = (_building.get() or (evaluator,))[0].plan.factory
+        called = _called(evaluator)
+        if bridged:
+            build = f"{bridged}.build()"
+        elif called.strategy == "create":
+            build = f"build({called.plan.factory})"
+        else:  # an association.create under a build: building the caller creates it too
+            build = None
         raise evaluator.error(
-            _no_save(
-                "create",
-                obj,
-                build=f"{bridged}.build()" if bridged else f"build({called})",
-            )
+            _no_save("create", obj, build=build)
             + " (in a test with a database, the fixture that calls it didn't run,"
             " or ran after this fixture: make it autouse)."
         )
     _save(obj, savers)
+
+
+def _called(evaluator):
+    """The build the caller started: the one this one is an association of, at any depth."""
+    stack = _building.get()
+    i = stack.index(evaluator) if evaluator in stack else 0
+    while i > 0 and stack[i].via:
+        i -= 1
+    return stack[i] if stack else evaluator
 
 
 def _no_save(verb, obj, build=None):
@@ -1598,7 +1623,7 @@ def _never_evaluated(name, marker, value):
     if isinstance(marker, _Association):
         fix = (
             "build the container in a function, where association() builds right away:"
-            f" lambda: [association({_shown(marker.factory)})]"
+            f" lambda: [{marker.call}({_shown(marker.factory)})]"
         )
     else:
         fix = (

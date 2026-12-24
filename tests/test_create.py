@@ -207,7 +207,9 @@ def test_create_while_a_factory_is_being_defined_is_an_error():
 
     message = (
         r"^Factory 'post': create\('user'\) ran while a factory was being defined, so it would run once, at import\."
-        r" Use association\('user'\), which builds or creates to match the parent, or make it lazy: lambda: create\('user'\)$"
+        r" Use association\('user'\), which builds or creates to match the parent,"
+        r" association\.create\('user'\) to create it even when the parent is built,"
+        r" or make it lazy: lambda: create\('user'\)$"
     )
     with pytest.raises(FactoryError, match=message):
 
