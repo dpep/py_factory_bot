@@ -1486,20 +1486,22 @@ def _savepoint():
                 if connection.in_atomic_block:
                     stack.enter_context(db.transaction.atomic(using=connection.alias))
         for saver in _savers():
-            session = _session_of(saver)
+            if (session := _session_of(saver)) is None:
+                continue
+            if callable(session):  # a scoped_session: ask the Session behind it
+                session: Any = session()
             # Not one that hasn't begun: on SQLite the savepoint would be the outermost
             # transaction, and releasing it would commit.
-            if session is not None and session.in_transaction():
+            if session.in_transaction():
                 stack.enter_context(session.begin_nested())
         yield
 
 
 def _session_of(saver) -> Any:
-    """The Session a persist_with(session) saves to, behind a scoped_session too, else None."""
-    if not (isinstance(saver, functools.partial) and saver.func is _add_and_flush):
-        return None
-    session = saver.args[0]
-    return session() if callable(session) else session
+    """The session a persist_with(session) saves to, else None."""
+    if isinstance(saver, functools.partial) and saver.func is _add_and_flush:
+        return saver.args[0]
+    return None
 
 
 def _add_and_flush(session, obj):
@@ -1552,25 +1554,39 @@ def _at_bottom(savers):
 
 def _persist(evaluator, obj):
     savers = _savers()
-    if _at_bottom(savers) and not hasattr(obj, "save"):
-        lenient = _lenient_create.get()
-        # A SQLAlchemy model with no persist_with is a missing fixture, not a value object.
-        if lenient and not hasattr(type(obj), "__mapper__"):
-            evaluator.unsaved = True
-            return
-        called = _called(evaluator)
-        if lenient:
-            build = lenient
-        elif called.strategy == "create":
-            build = f"build({called.plan.factory})"
-        else:  # an association.create under a build: building the caller creates it too
-            build = None
-        raise evaluator.error(
-            _no_save("create", obj, build=build)
-            + " (in a test with a database, the fixture that calls it didn't run,"
-            " or ran after this fixture: make it autouse)."
-        )
+    unsaveable = _nothing_saves(obj, savers)
+    if unsaveable and _lenient_create.get():
+        evaluator.unsaved = True
+        return
+    # A SQLAlchemy model with no persist_with is a missing fixture, not a value object.
+    if unsaveable or (_at_bottom(savers) and not hasattr(obj, "save")):
+        raise evaluator.error(_cant_create(evaluator, obj, savers))
     _save(obj, savers)
+
+
+def _cant_create(evaluator, obj, savers):
+    called = _called(evaluator)
+    if lenient := _lenient_create.get():
+        build = lenient
+    elif called.strategy == "create":
+        build = f"build({called.plan.factory})"
+    else:  # an association.create under a build: building the caller creates it too
+        build = None
+    if not _at_bottom(savers):
+        fix = f" To make one without saving, call {build}." if build else ""
+        return f"can't create this {type(obj).__name__}: {_saved_by()} saves only SQLAlchemy models.{fix}"
+    return (
+        _no_save("create", obj, build=build)
+        + " (in a test with a database, the fixture that calls it didn't run,"
+        " or ran after this fixture: make it autouse)."
+    )
+
+
+def _nothing_saves(obj, savers):
+    """No save(), not a SQLAlchemy model, and no persist_with function to decide: nothing saves obj."""
+    if hasattr(obj, "save") or hasattr(obj, "__mapper__"):
+        return False
+    return _at_bottom(savers) or _session_of(savers[-1]) is not None
 
 
 def _called(evaluator):

@@ -291,7 +291,7 @@ Every strategy takes `(factory, *traits, **overrides)`. `build_list(factory, n, 
 `create` saves with `obj.save()`, unless you call `persist_with`:
 
 - `persist_with(fn)` calls `fn(obj)`.
-- `persist_with(session)` adds each object to a SQLAlchemy `Session` or `scoped_session` and flushes, never commits. A callable object whose class doesn't define `add` and `flush`, such as a `Mock()`, is called as a function instead.
+- `persist_with(session)` adds each object to a SQLAlchemy `Session` or `scoped_session` and flushes, never commits. It saves only SQLAlchemy models, so `create` of anything else with no `save()`, such as a dict, is an error suggesting `build`. A callable object whose class doesn't define `add` and `flush`, such as a `Mock()`, is called as a function instead.
 - `persist_with(None)` goes back to `obj.save()`.
 
 A model with no `save()`, such as a plain dataclass, needs a `persist_with` before `create` works: call it at the top of `tests/conftest.py`, or in the fixture that owns your storage.

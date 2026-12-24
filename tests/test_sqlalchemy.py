@@ -1,6 +1,7 @@
 import subprocess
 import sys
 from contextlib import contextmanager
+from pathlib import Path
 
 import pytest
 from sqlalchemy import create_engine, event, func, insert, select
@@ -13,6 +14,7 @@ from factory_bot import (
     FactoryError,
     LintError,
     after_create,
+    as_factory_boy,
     association,
     create,
     create_list,
@@ -50,7 +52,7 @@ def rolled_back(engine):
 @pytest.fixture
 def session(engine):
     with rolled_back(engine) as session:
-        persist_with(session)
+        persist_with(session)  # the fixture
         yield session
 
 
@@ -64,6 +66,11 @@ def book_factory():
     def book():
         f.title = "Dune"
         f.author = association("author")
+
+
+def line_of(marker):
+    lines = Path(__file__).read_text().splitlines()
+    return next(i for i, s in enumerate(lines, 1) if s.endswith(marker))
 
 
 def count(session, model):
@@ -211,3 +218,29 @@ def test_lint_works_with_a_scoped_session(engine):
 
         registry.remove()
         transaction.rollback()
+
+
+@pytest.fixture
+def payload():
+    @factory(dict)
+    def payload():
+        f.author = association.create("author")
+
+    return payload
+
+
+def test_create_refuses_an_object_the_session_cant_save(session, payload):
+    with pytest.raises(FactoryError) as e:
+        create(payload)
+    assert str(e.value) == (
+        "Factory 'payload': can't create this dict: persist_with(session)"
+        f" (test_sqlalchemy.py:{line_of('persist_with(session)  # the fixture')})"
+        " saves only SQLAlchemy models. To make one without saving, call build(payload)."
+    )
+
+
+def test_a_factory_boy_class_returns_an_object_the_session_cant_save_unsaved(
+    session, payload
+):
+    made = as_factory_boy(payload)()
+    assert made["author"].id is not None

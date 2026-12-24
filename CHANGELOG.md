@@ -16,7 +16,8 @@
 ### Changed
 
 - `lint()` runs each call in a savepoint of the test's open Django or SQLAlchemy transaction, so a call the database rejects is reported alone instead of failing every call after it.
-- Calling an `as_factory_boy()` class, or its `create`, returns an object nothing can save, such as a dict, unsaved, as factory_boy's `Factory` does: `MessageFactory()` returns the dict instead of raising. Its associations are still created, and a SQLAlchemy model with no `persist_with` still raises.
+- Calling an `as_factory_boy()` class, or its `create`, returns an object nothing can save, such as a dict with no `persist_with` function, unsaved, as factory_boy's `Factory` does: `MessageFactory()` returns the dict instead of raising. Its associations are still created, and a SQLAlchemy model with no `persist_with` still raises.
+- `create()` of an object a `persist_with(session)` can't save, one with no `save()` that isn't a SQLAlchemy model such as a dict, raises factory_bot's error suggesting `build` in place of SQLAlchemy's `UnmappedInstanceError`.
 - When `create()` can't save an association, the error suggests building the factory you called, `build(message)`, or through an `as_factory_boy()` class, `MessageFactory.build()`.
 
 ## 0.3.1 - 2026-12-22
