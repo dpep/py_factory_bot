@@ -1,3 +1,4 @@
+from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock, NonCallableMock
 
 import pytest
@@ -97,6 +98,12 @@ def test_persist_with_none_restores_save():
     assert create("user").saved
 
 
+class Row(SimpleNamespace):
+    """A stand-in SQLAlchemy model: a session saves only those."""
+
+    __mapper__ = None
+
+
 class Session:
     """Just the SQLAlchemy shape persist_with relies on, plus a commit it must never call."""
 
@@ -117,7 +124,7 @@ def test_persist_with_a_session_adds_and_flushes_each_object_without_committing(
     session = Session()
     assert persist_with(session) is session
 
-    @factory(dict)
+    @factory(Row)
     def point():
         f.x = 1
 
@@ -134,7 +141,7 @@ def test_persist_with_a_callable_session_treats_it_as_a_session():
     session = Scoped()
     persist_with(session)
 
-    @factory(dict)
+    @factory(Row)
     def point():
         f.x = 1
 
@@ -295,7 +302,7 @@ def test_a_callable_mock_is_called_not_taken_for_a_session(make):
 def test_a_non_callable_mock_session_is_a_session():
     session = NonCallableMock(spec=Session)
 
-    @factory(dict)
+    @factory(Row)
     def thing():
         pass
 
@@ -313,7 +320,7 @@ def test_a_failing_session_is_named_as_an_instance():
         def flush(self):
             pass
 
-    @factory(dict)
+    @factory(Row)
     def thing():
         pass
 

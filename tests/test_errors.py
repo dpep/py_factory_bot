@@ -107,15 +107,18 @@ def test_an_unknown_keyword_suggests_a_field_of_the_model_once():
     assert text.count("Did you mean 'email'?") == 1
 
 
-@pytest.mark.parametrize("strategy", [build, attributes_for])
-def test_an_undeclared_key_on_a_dict_model_is_an_error_naming_the_fix(strategy):
+@pytest.mark.parametrize(
+    ("strategy", "shown"),
+    [(build, "build"), (attributes_for, "attributes_for"), (create, "build")],
+)
+def test_an_undeclared_key_on_a_dict_model_is_an_error_naming_the_fix(strategy, shown):
     @factory(dict)
     def user():
         f.name = "Ann"
 
     message = (
         "Factory 'user': 'nmae' is not an attribute of this factory. Did you mean 'name'?"
-        f' To add a key it doesn\'t declare: {{**{strategy.__name__}(user), "nmae": ...}}'
+        f' To add a key it doesn\'t declare: {{**{shown}(user), "nmae": ...}}'
     )
     with pytest.raises(FactoryError) as excinfo:
         strategy(user, nmae="Bea")

@@ -100,7 +100,7 @@ assert build(book, author__name="Bea")["author"]["name"] == "Bea"
 assert build(book, author_id=7) == {"title": "Dune", "author_id": 7}  # makes none
 ```
 
-An association follows the parent's strategy: `build` builds it, `create` creates it first, `attributes_for` leaves it out unless you pass it or a deep key reaches it. `association.create(author)` creates it even when the parent is only built, for form data or a payload made from saved rows. A deep key, `author__name="Bea"`, sets an attribute of the association the factory makes, keeping its traits, keywords and anything it took from other attributes, even when a lambda makes it; nest for deeper levels. To replace it instead: an object (`author=ann`), another association (`author=association(author, "famous")`), `author_id=7`, or `author=None`. An object passed whole skips the declaration's keywords and what a lambda derives; a deep key keeps them. Two siblings that share a parent: `f.template = lambda campaign: association(template, company=campaign.company)`. Details: [Associations](guide.md#associations).
+An association follows the parent's strategy: `build` builds it, `create` creates it first, `attributes_for` leaves it out unless you pass it or a deep key reaches it. `association.create(author)` creates it even when the parent is only built, for form data or a payload made from saved rows; for a saved id, `f.author = transient(association.create(author))` and `f.author_id = lambda author: author.id`. A deep key, `author__name="Bea"`, sets an attribute of the association the factory makes, keeping its traits, keywords and anything it took from other attributes, even when a lambda makes it; nest for deeper levels. To replace it instead: an object (`author=ann`), another association (`author=association(author, "famous")`), `author_id=7`, or `author=None`. An object passed whole skips the declaration's keywords and what a lambda derives; a deep key keeps them. Two siblings that share a parent: `f.template = lambda campaign: association(template, company=campaign.company)`. Details: [Associations](guide.md#associations).
 
 **Has-many.** When each child holds the key to its parent, as `book["author"]` does, create the children after the parent is saved, and pass the parent in:
 
@@ -175,10 +175,12 @@ assert build(profile) == first
 ```python
 from factory_bot import lint
 
-assert "create('account', 'pro')" in lint()  # every factory, then each trait
+checked = lint()  # every factory, then each trait
+assert "create('user')" in checked
+assert "build('account', 'pro')" in checked  # a dict: nothing saves it
 ```
 
-`lint()` creates each one, building those with nothing to save them, and raises one `LintError` listing every failure; its `failures` hold them as data. It saves rows, so run it in a test inside your rollback, or pass `strategy="build"` to check without a database. Details: [Checking every factory](guide.md#checking-every-factory).
+`lint()` creates each one, or builds one nothing can save, and raises one `LintError` listing every failure, each naming the factory it happened in; its `failures` hold them as data. A database catches a NOT NULL column with no default, but Django fills an unset `CharField` with `''`. It saves rows, so run it in a test inside your rollback, or pass `strategy="build"` to check without a database. Details: [Checking every factory](guide.md#checking-every-factory).
 
 
 ## factory_boy, while you migrate
@@ -243,6 +245,7 @@ Each raises at definition or build, with a message that shows the fix. A clock o
 | `f.name = fake.name()` | `f.name = fake.name`, or `lambda: fake.name(...)` |
 | `f.created = datetime.now()` or `f.id = str(uuid4())` | `f.created = datetime.now`, or `f.id = lambda: str(uuid4())` |
 | `f.author = build(author)` in a body | `f.author = association(author)` |
+| `f.author_id = association.create(author)`, which would store the object | `f.author = transient(association.create(author))` and `f.author_id = lambda author: author.id` |
 | `f.email = f.name + "@x.com"` | `f.email = lambda name: name + "@x.com"` |
 | `build(book, author__name="Bea")` where `author` is no association, or a lambda that doesn't return the one `association()` it makes | `author=...`, the whole value; or give each other association its own attribute |
 | `build(book, author__famous=True)`, where `famous` is a trait of `author` | `author=association(author, "famous")`, repeating the keywords its declaration passes |
