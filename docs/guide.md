@@ -438,14 +438,14 @@ def user():
         f.is_admin = True
 ```
 
-The pytest plugin imports every `factories.py`, and every module in a `factories/` directory, under the rootdir before any test runs, in every pytest-xdist worker. Tests then use `build("user")` without importing anything, or `from factories import user` for types. It skips the directories pytest skips (`norecursedirs`) and virtualenvs, and a module that fails to import fails the run, naming the file.
+The pytest plugin imports every `factories.py`, and every module in a `factories/` directory, under the rootdir before any test runs, in every pytest-xdist worker. Tests then use `build("user")` without importing anything, or `from factories import user` for types. It skips what git ignores, so virtualenvs and scratch directories stay out (outside a git repo, it skips virtualenvs), and a module that fails to import fails the run, naming the file.
 
 To choose the modules, list globs relative to the rootdir; an empty value turns discovery off:
 
 <!-- skip-doctest -->
 ```toml
 [tool.pytest.ini_options]
-factory_bot_modules = ["*/tests/factories.py", "*/tests/factories/*.py"]
+factory_bot_modules = ["**/tests/factories.py", "**/tests/factories/*.py"]
 ```
 
 A module is imported under the name pytest's default import mode gives it: its package path, or its file name, with its directory added to `sys.path`, when its directory has no `__init__.py`. So `tests/factories.py` is `factories`, and `shop/tests/factories.py`, in packages, is `shop.tests.factories`. Two such modules with one name, like `billing/factories.py` and `orders/factories.py` with no `__init__.py`, are an error: make each directory a package. Under `--import-mode=importlib`, add `pythonpath = ["tests"]` to your pytest config so tests can import `factories` too.

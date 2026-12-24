@@ -55,7 +55,6 @@ only-include = ["src", "tests", "CHANGELOG.md", "LICENSE.txt", "README.md", "pyp
 testpaths = ["tests"]
 pythonpath = ["tests"]
 addopts = ["--import-mode=importlib", "--strict-markers"]
-factory_bot_modules = []  # the tests define their own factories
 xfail_strict = true
 
 [tool.coverage.run]
