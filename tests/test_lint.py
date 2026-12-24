@@ -70,7 +70,7 @@ def test_lint_reports_every_failing_build_as_a_call_to_reproduce():
     where = f"test_lint.py:{line_of('# guest(parent=user).email')}"
     assert str(info.value) == (
         "lint: 3 of 5 builds failed:\n"
-        "  create('user', 'broken'): TypeError: User.__init__() got an unexpected keyword argument 'nmae'\n"
+        "  create('user', 'broken'): TypeError: User.__init__() got an unexpected keyword argument 'nmae' (while building factory 'user')\n"
         f"  create('guest'): FactoryError: Factory 'guest': 'email' depends on 'frist', which is not defined. ({where})\n"
         f"  create('guest', 'broken'): FactoryError: Factory 'guest': 'email' depends on 'frist', which is not defined. ({where})"
     )
@@ -269,3 +269,41 @@ def test_lint_builds_a_factory_nothing_saves_with_its_associations():
     checked = lint(order_payload)
     assert sent == []  # a built object gets no after_create
     assert checked == ["build('order_payload')"]
+
+
+def test_lint_lines_name_the_factory_whose_save_failed():
+    @factory(Customer)
+    def customer():
+        f.name = "Ann"
+
+    @factory(Order)
+    def order():
+        f.customer = association(customer)
+
+    def save(obj):
+        if type(obj).__name__ == "Customer":
+            raise RuntimeError("duplicate name")
+
+    persist_with(save)
+    with pytest.raises(LintError) as info:
+        lint(order)
+    assert str(info.value).splitlines()[1] == (
+        "  create('order'): RuntimeError: duplicate name"
+        f" (while saving factory 'customer' with persist_with(save) (test_lint.py:{line_of('persist_with(save)')}))"
+    )
+
+
+def test_lint_suggests_build_when_every_call_fails():
+    @factory(Customer)
+    def customer():
+        f.name = "Ann"
+
+    def no_database(obj):
+        raise RuntimeError("Database access not allowed")
+
+    persist_with(no_database)
+    with pytest.raises(LintError) as info:
+        lint()
+    assert str(info.value).endswith(
+        '\nEvery call failed. With no database, lint(strategy="build") checks without one.'
+    )

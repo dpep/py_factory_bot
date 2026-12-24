@@ -291,13 +291,21 @@ def lint(
         else:
             checked.append(call)
     if failures:
-        lines = "".join(
-            f"\n  {x.call}: {type(x.error).__name__}: {x.error}" for x in failures
-        )
+        lines = "".join(f"\n  {x.call}: {_lint_line(x.error)}" for x in failures)
+        if strategy == "create" and not checked:
+            lines += '\nEvery call failed. With no database, lint(strategy="build") checks without one.'
         raise LintError(
             f"lint: {len(failures)} of {len(calls)} builds failed:{lines}", failures
         ) from ExceptionGroup("lint failures", [x.error for x in failures])
     return checked
+
+
+def _lint_line(error):
+    """The error, and the factory it happened in: a failure reached through another factory
+    is the inner one's to fix."""
+    notes = getattr(error, "__notes__", [])
+    where = next((f" ({n})" for n in notes if n.startswith("while ")), "")
+    return f"{type(error).__name__}: {error}{where}"
 
 
 def _lint_run(strategy, name, case):

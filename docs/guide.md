@@ -784,7 +784,7 @@ With `MappedAsDataclass` models, a field declared `init=False` isn't a construct
 <!-- doctest: lint-error -->
 ```
 LintError: lint: 3 of 5 builds failed:
-  create('guest', 'vip'): ZeroDivisionError: division by zero
+  create('guest', 'vip'): ZeroDivisionError: division by zero (while building factory 'guest', attribute 'discount' (factories.py:14))
   create('ghost'): FactoryError: Factory 'ghost': 'name' depends on 'nmae', which is not defined. Did you mean 'name'? (factories.py:20)
   create('ghost', 'vip'): FactoryError: Factory 'ghost': 'name' depends on 'nmae', which is not defined. Did you mean 'name'? (factories.py:20)
 ```
