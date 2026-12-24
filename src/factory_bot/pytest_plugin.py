@@ -53,7 +53,6 @@ def pytest_sessionstart(session):
         _discover.import_matching(
             patterns,
             config.rootpath,
-            config.getini("norecursedirs"),
             "factory_bot_modules",
         )
     except FactoryError as e:

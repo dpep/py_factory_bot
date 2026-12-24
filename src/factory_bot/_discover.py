@@ -1,9 +1,9 @@
 """discover(): import the modules that define factories, found by glob."""
 
-import fnmatch
 import importlib
 import os
 import re
+import subprocess
 import sys
 import traceback
 from pathlib import Path
@@ -11,36 +11,22 @@ from pathlib import Path
 from ._core import FactoryError
 
 PATTERNS = ("**/factories.py", "**/factories/*.py")
-# pytest's default norecursedirs; the plugin passes the run's own.
-IGNORED = (
-    "*.egg",
-    ".*",
-    "_darcs",
-    "build",
-    "CVS",
-    "dist",
-    "node_modules",
-    "venv",
-    "{arch}",
-)
 
 
 def discover(*patterns: str, root: str | os.PathLike[str] | None = None) -> list[str]:
     """Import every module under root (default: the working directory) matching a glob.
 
-    With no globs, **/factories.py and **/factories/*.py. Skips the directories pytest skips by
-    default and virtualenvs. Returns the module names, imported once however often it's called.
+    With no globs, **/factories.py and **/factories/*.py. Skips what git ignores, or outside a
+    git repo, virtualenvs. Returns the module names, imported once however often it's called.
     """
-    return import_matching(
-        patterns or PATTERNS, Path(root or "."), IGNORED, "discover()"
-    )
+    return import_matching(patterns or PATTERNS, Path(root or "."), "discover()")
 
 
-def import_matching(patterns, root, ignored, caller):
+def import_matching(patterns, root, caller):
     root = Path(root).resolve()
     matchers = [re.compile(_regex(p)) for p in patterns]
     names, seen = [], {}
-    for path in _walk(root, ignored):
+    for path in _files(root):
         relative = path.relative_to(root).as_posix()
         if not any(m.fullmatch(relative) for m in matchers):
             continue
@@ -63,18 +49,31 @@ def _regex(pattern):
     return "".join(tokens.get(p, re.escape(p)) for p in parts)
 
 
-def _walk(root, ignored):
+def _files(root):
+    """The .py files under root: those git doesn't ignore, untracked ones included."""
+    try:
+        listed = subprocess.run(
+            ["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"],
+            cwd=root,
+            capture_output=True,
+            check=True,
+        ).stdout
+    except (OSError, subprocess.CalledProcessError):  # no git, or not a repo
+        return _walk(root)
+    paths = (root / p for p in listed.decode().split("\0") if p.endswith(".py"))
+    return sorted(p for p in paths if p.is_file())  # --cached lists deleted files too
+
+
+def _walk(root):
+    found = []
     for directory, subdirectories, files in os.walk(root):
-        subdirectories[:] = sorted(
+        subdirectories[:] = [
             d
             for d in subdirectories
-            if not any(fnmatch.fnmatch(d, p) for p in ignored)
-            and d != "__pycache__"
-            and not (Path(directory, d, "pyvenv.cfg")).exists()  # a virtualenv
-        )
-        for file in sorted(files):
-            if file.endswith(".py"):
-                yield Path(directory, file)
+            if d != "__pycache__" and not Path(directory, d, "pyvenv.cfg").exists()
+        ]
+        found += (Path(directory, f) for f in files if f.endswith(".py"))
+    return sorted(found)
 
 
 def _module_name(path):

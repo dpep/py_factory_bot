@@ -1,5 +1,6 @@
 """discover() and the plugin's factory_bot_modules: factory modules imported before any test."""
 
+import subprocess
 import sys
 
 import pytest
@@ -77,12 +78,18 @@ def test_a_module_that_fails_to_import_fails_the_run(shop):
     )
 
 
-@pytest.mark.parametrize("ignored", [".venv/lib", "build", "node_modules/pkg", "env"])
-def test_ignored_directories_are_left_alone(shop, ignored):
-    (shop.path / ignored).mkdir(parents=True)
-    (shop.path / ignored / "factories.py").write_text("raise SystemExit('imported')\n")
-    (shop.path / "env/pyvenv.cfg").parent.mkdir(exist_ok=True)
+def test_what_git_ignores_is_left_alone(shop):
+    subprocess.run(["git", "init", "-q"], cwd=shop.path, check=True)
+    (shop.path / ".gitignore").write_text("scratch/\n")
+    (shop.path / "scratch").mkdir()
+    (shop.path / "scratch/factories.py").write_text("raise SystemExit('imported')\n")
+    shop.runpytest().assert_outcomes(passed=3)  # untracked shop/ is still found
+
+
+def test_outside_git_a_virtualenv_is_left_alone(shop):
+    (shop.path / "env/lib").mkdir(parents=True)
     (shop.path / "env/pyvenv.cfg").write_text("")
+    (shop.path / "env/lib/factories.py").write_text("raise SystemExit('imported')\n")
     shop.runpytest().assert_outcomes(passed=3)
 
 

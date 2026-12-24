@@ -4,7 +4,7 @@
 
 ### What you must do
 
-- Fix or narrow the modules discovery imports: set `factory_bot_modules` in your pytest config to the globs of your factory modules, or to nothing to turn discovery off. Applies if a `factories.py`, or a module in a `factories/` directory, under the rootdir fails to import on its own, or two of them share a module name: the pytest plugin now imports them all before any test, and such a module fails the run.
+- Fix or narrow the modules discovery imports: set `factory_bot_modules` in your pytest config to the globs of your factory modules, or to nothing to turn discovery off. Applies if a `factories.py`, or a module in a `factories/` directory, under the rootdir and not ignored by git, fails to import on its own, or two of them share a module name: the pytest plugin now imports them all before any test, and such a module fails the run.
 
 ### Added
 
