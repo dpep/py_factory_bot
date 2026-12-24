@@ -307,3 +307,13 @@ def test_lint_suggests_build_when_every_call_fails():
     assert str(info.value).endswith(
         '\nEvery call failed. With no database, lint(strategy="build") checks without one.'
     )
+
+
+def test_lint_suggests_no_database_fix_for_its_own_errors():
+    @factory(Customer)
+    def customer():
+        f.name = lambda nmae: nmae
+
+    with pytest.raises(LintError) as info:
+        lint()
+    assert "Every call failed" not in str(info.value)
