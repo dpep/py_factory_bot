@@ -104,7 +104,7 @@ FactoryError: Factory 'user': 'email' depends on 'usrname', which is not defined
 |---|---|
 | `class UserFactory(Factory)` with `Meta.model = User` | `@factory(User)` on `def user():` |
 | `Meta.model = "events.EventInterest"`, a string | `@factory(EventInterest)`: import the model, since factory_bot takes the class itself; given the string, it shows the import |
-| `DjangoModelFactory` | `@factory(Model)`: `create` calls `save()` |
+| `DjangoModelFactory` | `@factory(Model)`: `create` inserts with `save(force_insert=True)`, as `objects.create()` did, so a model's `save()` override must accept `force_insert=` |
 | `SQLAlchemyModelFactory`, `sqlalchemy_session` | `persist_with(...)` in a fixture, or in a `TestCase`'s `setUp`, matching the persistence below |
 | `sqlalchemy_session_persistence = None`, the default | `persist_with(session.add)` |
 | `sqlalchemy_session_persistence = "flush"` | `persist_with(session)` |
