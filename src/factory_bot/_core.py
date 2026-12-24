@@ -48,8 +48,8 @@ _merging: ContextVar[str] = ContextVar("factory_bot_merging", default="")
 _building: ContextVar[tuple["_Evaluator", ...]] = ContextVar(
     "factory_bot_building", default=()
 )
-# Inside an as_factory_boy class's create or a lint() create, the call that builds instead:
-# create then constructs an object with nothing to save it, as factory_boy's Factory does.
+# Inside an as_factory_boy class's create, the call that builds instead: create then
+# constructs an object with nothing to save it, as factory_boy's Factory does.
 _lenient_create: ContextVar[str | None] = ContextVar(
     "factory_bot_lenient_create", default=None
 )
@@ -240,8 +240,8 @@ def lint(
 ) -> list[str]:
     """Create every factory (or those given) once, then once with each trait; return the calls made.
 
-    An object with nothing to save it (no save(), no persist_with, not a SQLAlchemy model) is
-    built instead. On any failure, raise one LintError listing every failing call, and with no
+    A factory whose object nothing can save (no save(), not a SQLAlchemy model, and no
+    persist_with function) is checked with build instead. On any failure, raise one LintError listing every failing call, and with no
     factories registered, raise FactoryError rather than check nothing. Its builds are real
     ones: they save rows and use up sequence numbers and fake.unique values, so run it inside a
     test, whose transaction cleans up. strategy="build" checks without a database.
@@ -263,26 +263,33 @@ def lint(
     definitions = [_lookup(_name_of(fac, call="lint")) for fac in factories] or list(
         _registry.values()
     )
+
+    def label(strategy, name, case):
+        return f"{strategy}({', '.join(map(repr, (name, *case)))})"
+
     calls = {
-        f"{strategy}({', '.join(map(repr, (d.name, *case)))})": (d.name, case)
+        label(strategy, d.name, case): (d.name, case)
         for d in definitions
         for case in [(), *((t,) for t in d.visible_traits())]
     }
-    failures = []
+    failures, checked = [], []
     for call, (name, case) in calls.items():
-        token = _lenient_create.set(
-            _lenient_create.get() or f'lint({name!r}, strategy="build")'
-        )
         try:
-            # A savepoint opens a transaction, and a build must not touch the database.
-            with _savepoint() if strategy == "create" else contextlib.nullcontext():
-                _run(strategy, name, case, {})
+            _lint_run(strategy, name, case)
         except Exception as e:  # noqa: BLE001  # reporting every failure is the point
+            # A factory nothing can save is used with build, so that's the call to check.
+            if (
+                strategy == "create"
+                and getattr(e, _UNSAVEABLE, False)
+                and _builds_unsaveable(name, case)
+            ):
+                checked.append(label("build", name, case))
+                continue
             e.add_note(f"factory_bot.lint: {call}")
             location = getattr(e, _LOCATION, None)
             failures.append(LintError.Failure(call, name, case, e, location))
-        finally:
-            _lenient_create.reset(token)
+        else:
+            checked.append(call)
     if failures:
         lines = "".join(
             f"\n  {x.call}: {type(x.error).__name__}: {x.error}" for x in failures
@@ -290,7 +297,22 @@ def lint(
         raise LintError(
             f"lint: {len(failures)} of {len(calls)} builds failed:{lines}", failures
         ) from ExceptionGroup("lint failures", [x.error for x in failures])
-    return list(calls)
+    return checked
+
+
+def _lint_run(strategy, name, case):
+    # A savepoint opens a transaction, and a build must not touch the database.
+    with _savepoint() if strategy == "create" else contextlib.nullcontext():
+        return _run(strategy, name, case, {})
+
+
+def _builds_unsaveable(name, case):
+    """Whether build makes it, and nothing could save what it makes."""
+    try:
+        obj = _lint_run("build", name, case)
+    except Exception:  # noqa: BLE001  # the create's error is the one to report
+        return False
+    return _nothing_saves(obj, _savers())
 
 
 # Markers are typed `object`: opaque, good only for handing back to factory_bot.
@@ -1560,7 +1582,9 @@ def _persist(evaluator, obj):
         return
     # A SQLAlchemy model with no persist_with is a missing fixture, not a value object.
     if unsaveable or (_at_bottom(savers) and not hasattr(obj, "save")):
-        raise evaluator.error(_cant_create(evaluator, obj, savers))
+        error = evaluator.error(_cant_create(evaluator, obj, savers))
+        setattr(error, _UNSAVEABLE, True)
+        raise error
     _save(obj, savers)
 
 
@@ -1580,6 +1604,9 @@ def _cant_create(evaluator, obj, savers):
         + " (in a test with a database, the fixture that calls it didn't run,"
         " or ran after this fixture: make it autouse)."
     )
+
+
+_UNSAVEABLE = "_factory_bot_unsaveable"  # on the error create() raises for it
 
 
 def _nothing_saves(obj, savers):

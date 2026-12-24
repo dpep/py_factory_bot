@@ -779,7 +779,7 @@ With `MappedAsDataclass` models, a field declared `init=False` isn't a construct
 
 ### Checking every factory
 
-`lint()` creates every factory once, then once with each of its traits, and returns the calls it made: `["create('user')", "create('user', 'admin')", ...]`. A factory whose object has nothing to save it, such as a dict or a value object with no `save()` and no `persist_with`, is built instead. Creating catches what only the database sees: a NOT NULL column left unset, a unique collision, a check constraint, a `save()` override or signal that raises. Django's test teardown then checks deferred foreign keys, naming the table and row. If any fail, it raises one `LintError` listing them:
+`lint()` creates every factory once, then once with each of its traits, and returns the calls it made: `["create('user')", "create('user', 'admin')", ...]`. A factory whose object nothing can save, one with no `save()` that isn't a SQLAlchemy model and has no `persist_with` function to save it, such as a dict, is checked with `build` instead, as `build('payload')`. Creating catches what only the database sees: a NOT NULL column left unset, a unique collision, a check constraint, a `save()` override or signal that raises. Django's test teardown then checks deferred foreign keys, naming the table and row. If any fail, it raises one `LintError` listing them:
 
 <!-- doctest: lint-error -->
 ```

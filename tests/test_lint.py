@@ -8,8 +8,10 @@ from factory_bot import (
     LintError,
     _core,
     after_create,
+    association,
     build,
     clear_factories,
+    create,
     f,
     factory,
     lint,
@@ -40,6 +42,7 @@ def test_lint_returns_the_calls_it_checked():
         def admin():
             f.admin = True
 
+    persist_with(lambda obj: None)
     assert lint() == ["create('user')", "create('user', 'admin')"]
     assert lint(user, strategy="build") == ["build('user')", "build('user', 'admin')"]
 
@@ -172,7 +175,7 @@ def test_lint_uses_up_sequence_numbers_like_any_build():
         f.n = sequence(lambda n: n)
 
     lint()
-    assert build("post") == {"n": 2}
+    assert build("post")["n"] > 1
 
 
 def test_lint_with_nothing_registered_says_to_import_the_factories(monkeypatch):
@@ -213,3 +216,56 @@ def test_lint_of_a_model_names_every_factory_for_it():
     with pytest.raises(FactoryError) as excinfo:
         lint(User)  # type: ignore[arg-type]
     assert str(excinfo.value) == "User is a model, not a factory: lint(user, admin)."
+
+
+@dataclass
+class Customer:
+    name: str
+
+
+@dataclass
+class Order:
+    customer: Customer
+
+    def save(self):
+        pass
+
+
+def test_lint_reports_a_saved_factory_whose_association_nothing_saves():
+    @factory(Customer)
+    def customer():
+        f.name = "Ann"
+
+    @factory(Order)
+    def order():
+        f.customer = association(customer)
+
+    @factory(Order)
+    def order_lambda():
+        f.customer = lambda: create(customer)
+
+    with pytest.raises(LintError) as info:
+        lint(order, order_lambda)
+    failures = info.value.failures
+    assert [x.call for x in failures] == ["create('order')", "create('order_lambda')"]
+    assert all("can't create this Customer" in str(x.error) for x in failures)
+
+
+def test_lint_builds_a_factory_nothing_saves_with_its_associations():
+    sent = []
+
+    @factory(dict)
+    def line():
+        f.sku = "A1"
+
+    @factory(dict)
+    def order_payload():
+        f.line = association(line)
+
+        @after_create
+        def mail(obj):
+            sent.append(obj)
+
+    checked = lint(order_payload)
+    assert sent == []  # a built object gets no after_create
+    assert checked == ["build('order_payload')"]

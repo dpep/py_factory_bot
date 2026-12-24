@@ -6,7 +6,7 @@
 
 - Fix the factory modules that fail to import, or narrow discovery: set `factory_bot_modules` in your pytest config to the globs of your factory modules, or to nothing to turn discovery off. Applies if a `factories.py`, or a module in a `factories/` directory, under the rootdir and not ignored by git, fails to import on its own, or two of them would get one module name: the pytest plugin now imports them all before any test runs, and such a module fails the run.
 - Import a factory module at the top of a test module, not inside a test. Applies if a test imports it inside a test function under a longer name than its nearest `sys.path` entry gives it, such as `from tests.factories import user` when `tests/` is on `sys.path`: discovery has imported it as `factories` by then, and loading one file under two names is an error naming both.
-- Pass `strategy="build"`, `lint(strategy="build")`, where `lint()` runs with no database. Applies if a test calls `lint()` with no strategy: it now creates each factory, building those whose object has nothing to save it (no `save()`, no `persist_with`, not a SQLAlchemy model), so the database checks NOT NULL columns, unique and check constraints, and `save()` overrides; with no database it fails.
+- Pass `strategy="build"`, `lint(strategy="build")`, where `lint()` runs with no database. Applies if a test calls `lint()` with no strategy: it now creates each factory, checking with `build` those whose object nothing can save (no `save()`, not a SQLAlchemy model, and no `persist_with` function), so the database checks NOT NULL columns, unique and check constraints, and `save()` overrides; with no database it fails.
 
 ### Added
 

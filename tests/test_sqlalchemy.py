@@ -187,7 +187,7 @@ def test_lint_keeps_going_after_a_rejected_row(session):
 
 
 def test_lint_leaves_a_sqlalchemy_model_with_no_persist_with_loud():
-    with pytest.raises(LintError, match=r"call lint\('author', strategy=\"build\"\)"):
+    with pytest.raises(LintError, match=r"call build\(author\)"):
         lint("author")
 
 

@@ -67,8 +67,8 @@ class CreateTests(TestCase):
         # one failure: its savepoint keeps the calls after it running
         assert [x.call for x in e.value.failures] == ["create('authorless')"]
         assert lint("authorless", strategy="build") == ["build('authorless')"]
-        assert lint("payload") == ["create('payload')"]  # a dict, built
-        assert Book.objects.count() == 3  # book once, payload's book twice
+        assert lint("payload") == ["build('payload')"]  # a dict: nothing saves it
+        assert Book.objects.count() == 1  # payload's book is only built
 
     def test_an_id_override_makes_no_spare_author(self):
         ann = Author.objects.create(name="Ann")
