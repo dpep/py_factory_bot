@@ -4,13 +4,13 @@
 
 ### What you must do
 
-- Fix the factory modules that fail to import, or narrow discovery: set `factory_bot_modules` in your pytest config to the globs of your factory modules, or to nothing to turn discovery off. Applies if a `factories.py`, or a module in a `factories/` directory, under the rootdir and not ignored by git, fails to import on its own, or two of them share a module name: the pytest plugin now imports them all before any test, and such a module fails the run.
-- Import a factory module under the name discovery gives it: `import factories` or `from factories import user` for `tests/factories.py` when `tests/` has no `__init__.py`. Applies if a test imports it another way, `from tests import factories`: the file would load twice, and that is now an error naming both names.
+- Fix the factory modules that fail to import, or narrow discovery: set `factory_bot_modules` in your pytest config to the globs of your factory modules, or to nothing to turn discovery off. Applies if a `factories.py`, or a module in a `factories/` directory, under the rootdir and not ignored by git, fails to import on its own, or two of them would get one module name: the pytest plugin now imports them all before any test runs, and such a module fails the run.
+- Import a factory module at the top of a test module, not inside a test. Applies if a test imports it inside a test function under a longer name than its nearest `sys.path` entry gives it, such as `from tests.factories import user` when `tests/` is on `sys.path`: discovery has imported it as `factories` by then, and loading one file under two names is an error naming both.
 - Pass `strategy="build"`, `lint(strategy="build")`, where `lint()` runs with no database. Applies if a test calls `lint()` with no strategy: it now creates each factory, building those whose object has nothing to save it (no `save()`, no `persist_with`, not a SQLAlchemy model), so the database checks NOT NULL columns, unique and check constraints, and `save()` overrides; with no database it fails.
 
 ### Added
 
-- The pytest plugin imports every `factories.py` and `factories/*.py` under the rootdir before any test, in every xdist worker, so tests call factories by name without a conftest import list and `lint()` sees them all. `factory_bot_modules` in the pytest config sets other globs; empty turns it off. `discover()` does the same outside pytest, for seed scripts and management commands.
+- The pytest plugin imports every `factories.py` and `factories/*.py` under the rootdir once the tests are collected, in every xdist worker, so tests call factories by name without a conftest import list and `lint()` sees them all. Each module gets the name the tests would import it by, and `sys.path` is left alone: a module no `sys.path` entry reaches is skipped, and the error for a missing factory says which and what `pythonpath` to add. `factory_bot_modules` in the pytest config sets other globs; empty turns it off. `discover(root=...)` does the same outside pytest, for seed scripts and management commands.
 - `association.create(customer)` declares an association that is created even when its parent is only built, for a factory that returns form data or a payload made from saved rows. It takes what `association()` takes, and deep keys and `customer_id=` work as for any association.
 
 ### Changed
