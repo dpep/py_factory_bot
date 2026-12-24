@@ -175,10 +175,10 @@ assert build(profile) == first
 ```python
 from factory_bot import lint
 
-assert "build('account', 'pro')" in lint()  # every factory, then each trait
+assert "create('account', 'pro')" in lint()  # every factory, then each trait
 ```
 
-`lint()` raises one `LintError` listing every failing build; its `failures` hold them as data. Keep it in a test; `lint("user", strategy="create")` saves rows, so run it inside your rollback. Details: [Checking every factory](guide.md#checking-every-factory).
+`lint()` creates each one, building those with nothing to save them, and raises one `LintError` listing every failure; its `failures` hold them as data. It saves rows, so run it in a test inside your rollback, or pass `strategy="build"` to check without a database. Details: [Checking every factory](guide.md#checking-every-factory).
 
 
 ## factory_boy, while you migrate

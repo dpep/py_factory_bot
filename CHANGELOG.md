@@ -6,6 +6,7 @@
 
 - Fix the factory modules that fail to import, or narrow discovery: set `factory_bot_modules` in your pytest config to the globs of your factory modules, or to nothing to turn discovery off. Applies if a `factories.py`, or a module in a `factories/` directory, under the rootdir and not ignored by git, fails to import on its own, or two of them share a module name: the pytest plugin now imports them all before any test, and such a module fails the run.
 - Import a factory module under the name discovery gives it: `import factories` or `from factories import user` for `tests/factories.py` when `tests/` has no `__init__.py`. Applies if a test imports it another way, `from tests import factories`: the file would load twice, and that is now an error naming both names.
+- Pass `strategy="build"`, `lint(strategy="build")`, where `lint()` runs with no database. Applies if a test calls `lint()` with no strategy: it now creates each factory, building those whose object has nothing to save it (no `save()`, no `persist_with`, not a SQLAlchemy model), so the database checks NOT NULL columns, unique and check constraints, and `save()` overrides; with no database it fails.
 
 ### Added
 
@@ -14,6 +15,7 @@
 
 ### Changed
 
+- `lint()` runs each call in a savepoint of the test's Django or SQLAlchemy transaction, so a call the database rejects is reported alone instead of failing every call after it.
 - Calling an `as_factory_boy()` class, or its `create`, returns an object nothing can save, such as a dict, unsaved, as factory_boy's `Factory` does: `MessageFactory()` returns the dict instead of raising. Its associations are still created, and a SQLAlchemy model with no `persist_with` still raises.
 - When `create()` can't save an association, the error suggests building the factory you called, `build(message)`, or through an `as_factory_boy()` class, `MessageFactory.build()`.
 

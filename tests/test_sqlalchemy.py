@@ -11,12 +11,14 @@ from support.sa_models import Author, Base, Book
 
 from factory_bot import (
     FactoryError,
+    LintError,
     after_create,
     association,
     create,
     create_list,
     f,
     factory,
+    lint,
     persist_with,
     save,
 )
@@ -163,3 +165,20 @@ def test_importing_factory_bot_never_imports_an_orm():
         [sys.executable, "-c", code], capture_output=True, text=True, check=True
     )
     assert out.stdout.strip() == "[]"
+
+
+def test_lint_keeps_going_after_a_rejected_row(session):
+    @factory(Author)
+    def nameless():
+        f.name = None
+
+    with pytest.raises(LintError) as e:
+        lint()
+    assert [x.call for x in e.value.failures] == ["create('nameless')"]
+    assert isinstance(e.value.failures[0].error, IntegrityError)
+    assert count(session, Book) == 1
+
+
+def test_lint_leaves_a_sqlalchemy_model_with_no_persist_with_loud():
+    with pytest.raises(LintError, match=r"call lint\('author', strategy=\"build\"\)"):
+        lint("author")

@@ -13,6 +13,7 @@ from support.django_app.models import Author, Book, Note
 
 from factory_bot import (
     FactoryError,
+    LintError,
     after_create,
     association,
     build,
@@ -20,6 +21,7 @@ from factory_bot import (
     create_list,
     f,
     factory,
+    lint,
     transient,
 )
 
@@ -50,6 +52,23 @@ class CreateTests(TestCase):
     def test_django_refuses_a_row_whose_association_is_unsaved(self):
         with pytest.raises(ValueError, match="unsaved related object"):
             Book(title="Orphan", author=Author(name="Bea")).save()
+
+    def test_lint_saves_so_the_database_checks_each_factory(self):
+        @factory(Book)
+        def authorless():
+            f.title = "Orphan"
+
+        @factory(dict)
+        def payload():
+            f.book = association("book")
+
+        with pytest.raises(LintError) as e:
+            lint()
+        # one failure: its savepoint keeps the calls after it running
+        assert [x.call for x in e.value.failures] == ["create('authorless')"]
+        assert lint("authorless", strategy="build") == ["build('authorless')"]
+        assert lint("payload") == ["create('payload')"]  # a dict, built
+        assert Book.objects.count() == 3  # book once, payload's book twice
 
     def test_an_id_override_makes_no_spare_author(self):
         ann = Author.objects.create(name="Ann")
