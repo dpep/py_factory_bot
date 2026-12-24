@@ -4,7 +4,7 @@
 
 ### What you must do
 
-- Fix or narrow the modules discovery imports: set `factory_bot_modules` in your pytest config to the globs of your factory modules, or to nothing to turn discovery off. Applies if a `factories.py`, or a module in a `factories/` directory, under the rootdir and not ignored by git, fails to import on its own, or two of them share a module name: the pytest plugin now imports them all before any test, and such a module fails the run.
+- Fix the factory modules that fail to import, or narrow discovery: set `factory_bot_modules` in your pytest config to the globs of your factory modules, or to nothing to turn discovery off. Applies if a `factories.py`, or a module in a `factories/` directory, under the rootdir and not ignored by git, fails to import on its own, or two of them share a module name: the pytest plugin now imports them all before any test, and such a module fails the run.
 
 ### Added
 
@@ -13,7 +13,7 @@
 
 ### Changed
 
-- Calling an `as_factory_boy()` class, or its `create`, makes an object with nothing to save it without saving it, as factory_boy's `Factory` does: `MessageFactory()` returns the dict where it raised. Its associations are still created, and a SQLAlchemy model with no `persist_with` still raises.
+- Calling an `as_factory_boy()` class, or its `create`, returns an object nothing can save, such as a dict, unsaved, as factory_boy's `Factory` does: `MessageFactory()` returns the dict instead of raising. Its associations are still created, and a SQLAlchemy model with no `persist_with` still raises.
 - When `create()` can't save an association, the error suggests building the factory you called, `build(message)`, or through an `as_factory_boy()` class, `MessageFactory.build()`.
 
 ## 0.3.1 - 2026-12-22
