@@ -59,6 +59,8 @@ A factory is a plain function that assigns attributes to `f`. A function value, 
 
 `@factory` returns the factory, so `build(user)` is typed as a `User`. Its name works too: `build("user")`.
 
+Put factories in `tests/factories.py`, or in modules under `tests/factories/`: the pytest plugin imports them before any test, so a test calls `build("user")` without importing anything. Details: [Organizing factories](https://github.com/dpep/py_factory_bot/blob/main/docs/guide.md#organizing-factories).
+
 
 ## Associations
 
