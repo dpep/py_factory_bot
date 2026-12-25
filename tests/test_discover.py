@@ -480,6 +480,36 @@ def test_a_lookup_while_importing_factory_modules_doesnt_import_more(pytester):
     )
 
 
+def test_a_parent_lookup_never_imports_factory_modules(pytester):
+    # Importing posts.py looks up its parent: importing comments.py then would be circular.
+    write(
+        pytester,
+        {
+            "app/__init__.py": "",
+            "app/factories/__init__.py": "",
+            "app/factories/base.py": USER,
+            "app/factories/comments.py": (
+                "from factory_bot import association, f, factory\n"
+                "from app.factories.posts import post\n\n"
+                "@factory(dict)\ndef comment():\n    f.post = association(post)\n"
+            ),
+            "app/factories/posts.py": (
+                "from factory_bot import factory\n\n"
+                "@factory(parent='patron')\ndef post():\n    pass\n"
+            ),
+            "app/test_posts.py": "from app.factories.posts import post\n",
+        },
+    )
+    result = pytester.runpytest("-p", "no:randomly")
+    result.assert_outcomes(errors=1)
+    tracebacks = [x for x in result.stdout.lines if x.startswith("E ")]
+    assert any(
+        "No factory named 'patron'" in x
+        and "a parent must be defined or imported before its child" in x
+        for x in tracebacks
+    ), tracebacks
+
+
 def test_an_import_failure_names_the_line_in_your_code(pytester):
     write(
         pytester,

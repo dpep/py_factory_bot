@@ -2256,14 +2256,16 @@ def _takes_leading_argument(fn):
     )
 
 
-def _registered(name):
-    if name not in _registry and _on_miss is not None:
+def _registered(name, *, defining=False):
+    """Whether a factory has this name. defining: the lookup a definition needs, of a factory
+    defined or imported before it, which never imports more."""
+    if name not in _registry and _on_miss is not None and not defining:
         _on_miss()
     return name in _registry
 
 
-def _lookup(name):
-    if not _registered(name):
+def _lookup(name, *, defining=False):
+    if not _registered(name, defining=defining):
         raise FactoryError(f"No factory named {name!r}{_unknown_factory_hint(name)}")
     return _registry[name]
 
