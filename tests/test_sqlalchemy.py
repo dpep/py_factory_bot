@@ -387,6 +387,17 @@ def test_the_unique_hint_stays_quiet_when_a_counter_wont_fit(session, abbr, hint
     assert len(unique_hint(session, "label")) == hints
 
 
+def test_the_unique_hint_stays_quiet_when_other_pending_rows_collide(session):
+    @factory(Label)
+    def label():
+        f.name = "Ruby"
+
+    session.add_all([Label(name="Go"), Label(name="Go")])
+    with pytest.raises(IntegrityError) as e:
+        create(label)
+    assert [n for n in e.value.__notes__ if not n.startswith("while ")] == []
+
+
 def test_the_unique_hint_stays_quiet_for_a_composite_constraint(session):
     @factory(Pairing)
     def pairing():

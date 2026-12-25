@@ -1716,7 +1716,7 @@ def _unique_hint(e, plan, obj):
             and name not in plan.passed
             and type(declared) in (str, int)
             and getattr(obj, name, None) == declared
-            and (value is None or value == str(declared))
+            and (value == str(declared) if value is not None else _bound(e, declared))
             # The sequence adds a digit: past a column's declared length it fails on its own.
             and (length is None or len(str(declared)) < length)
         ):
@@ -1761,6 +1761,22 @@ def _unique_violation(e):
             table, _, key = m[2].rpartition(".")
             return table or None, key, m[1]
     return None
+
+
+def _bound(e, value):
+    """Whether the refused statement could have inserted value, when the database didn't say
+    which value it was: SQLAlchemy keeps the statement's parameters, which may be another
+    pending row's; Django inserts only the object it saves."""
+    params = getattr(e, "params", None)
+    return params is None or value in _flattened(params)
+
+
+def _flattened(params):
+    if isinstance(params, dict):
+        params = list(params.values())
+    if isinstance(params, (list, tuple)):
+        return [v for p in params for v in _flattened(p)]
+    return [params]
 
 
 def _unique_columns(obj, table, column):
