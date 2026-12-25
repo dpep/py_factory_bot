@@ -77,7 +77,7 @@ def _define(body, model, parent):
     if parent is not None:
         parent_name = _name_of(parent)
         try:
-            parent = _lookup(parent_name)
+            parent = _lookup(parent_name, defining=True)
         except FactoryError as e:
             raise FactoryError(
                 f"{e} @factory(parent={parent_name!r}) def {name}:"

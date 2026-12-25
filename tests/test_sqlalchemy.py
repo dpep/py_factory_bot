@@ -309,7 +309,7 @@ def test_a_constant_on_a_unique_column_says_to_make_it_a_sequence(session):
     [hint] = unique_hint(session, "label")
     assert hint == (
         f"Factory 'label': attribute 'name' (test_sqlalchemy.py:{line_of('# label name')})"
-        " is the same for every label, so a second one breaks the unique constraint on labels.name."
+        " is the same for every label, and another row already has it, so the unique constraint on labels.name refuses it."
         ' Make it unique per object: f.name = sequence(lambda n: f"Ruby{n}")'
     )
 
@@ -322,7 +322,7 @@ def test_the_unique_hint_maps_a_column_to_its_attribute(session):
 
     [hint] = unique_hint(session, "label")
     assert "attribute 'code'" in hint
-    assert "on labels.label_code." in hint
+    assert "on labels.label_code refuses" in hint
     assert hint.endswith('f.code = sequence(lambda n: f"rb{n}")')
 
 
@@ -351,7 +351,7 @@ def test_the_unique_hint_shows_in_lint(session):
     with pytest.raises(LintError) as e:
         lint("label")
     assert str(e.value).endswith(
-        "is the same for every label, so a second one breaks the unique constraint on labels.name."
+        "is the same for every label, and another row already has it, so the unique constraint on labels.name refuses it."
         ' Make it unique per object: f.name = sequence(lambda n: f"Ruby{n}")'
     )
 
@@ -375,6 +375,27 @@ def test_the_unique_hint_stays_quiet_for_a_value_the_call_passes(session):
         f.name = "Ruby"
 
     assert unique_hint(session, "label", name="Python") == []
+
+
+@pytest.mark.parametrize(("abbr", "hints"), [("U", 1), ("US", 0)])
+def test_the_unique_hint_stays_quiet_when_a_counter_wont_fit(session, abbr, hints):
+    @factory(Label)
+    def label():
+        f.name = sequence(lambda n: f"Ruby{n}")
+        f.abbr = abbr
+
+    assert len(unique_hint(session, "label")) == hints
+
+
+def test_the_unique_hint_stays_quiet_when_other_pending_rows_collide(session):
+    @factory(Label)
+    def label():
+        f.name = "Ruby"
+
+    session.add_all([Label(name="Go"), Label(name="Go")])
+    with pytest.raises(IntegrityError) as e:
+        create(label)
+    assert [n for n in e.value.__notes__ if not n.startswith("while ")] == []
 
 
 def test_the_unique_hint_stays_quiet_for_a_composite_constraint(session):

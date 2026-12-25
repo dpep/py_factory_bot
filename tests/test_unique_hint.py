@@ -65,8 +65,9 @@ def label_factory():
 
 
 EXPECTED = (
-    "is the same for every label, so a second one breaks the unique constraint on labels.name."
-    ' Make it unique per object: f.name = sequence(lambda n: f"Ruby{n}")'
+    "is the same for every label, and another row already has it, so the unique constraint on labels.name refuses it."
+    " Make it unique per object, with `from factory_bot import sequence`:"
+    ' f.name = sequence(lambda n: f"Ruby{n}")'
 )
 
 

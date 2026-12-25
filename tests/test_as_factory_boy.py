@@ -552,7 +552,10 @@ def test_a_factory_boy_class_may_reenter_with_other_keywords(monkeypatch):
     assert build(post).author.author.author is None
 
 
-def test_a_string_association_to_a_factory_not_defined_yet_is_an_error():
+def test_a_string_association_to_a_factory_not_defined_yet_is_an_error(monkeypatch):
+    # Defined or imported before: never the plugin's import of factory modules mid-import.
+    monkeypatch.setattr(factory_bot._core, "_on_miss", lambda: pytest.fail("looked"))
+
     @bot_factory(Post)
     def post():
         f.author = association("writer")

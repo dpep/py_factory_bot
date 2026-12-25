@@ -39,6 +39,7 @@ class Label(models.Model):
     code = models.CharField(
         max_length=100, unique=True, null=True, db_column="label_code"
     )
+    abbr = models.CharField(max_length=2, unique=True, null=True)
 
 
 class Pairing(models.Model):

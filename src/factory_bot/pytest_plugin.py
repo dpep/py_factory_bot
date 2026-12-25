@@ -2,8 +2,8 @@
 fixture's own scope; tell persist_with which test or fixture is running, so its hook ends with
 it; optionally reset sequences; list the factories with --factories. Disable with -p no:factory_bot."""
 
+import functools
 import json
-import sys
 from pathlib import Path
 
 import pytest
@@ -11,6 +11,8 @@ import pytest
 from factory_bot import FactoryError, _core, _discover, _fake, fake, reset_sequences
 
 DEFAULT_SEED = 0
+# The files under the rootdir, listed once for every pass that imports factory modules.
+_FILES = pytest.StashKey()
 
 
 def pytest_addoption(parser):
@@ -46,19 +48,15 @@ def pytest_configure(config):
     # Fake values made while collecting, e.g. in parametrize, are part of test ids.
     fake.seed(f"{_seed(config)}:collection")
     if config.getini("factory_bot_modules"):
+        config.stash[_FILES] = functools.cache(_discover._files)
         _core._on_miss = _while_collecting(config)
 
 
 def _while_collecting(config):
     """On a lookup that misses while collecting, import the factory modules whose names are
-    settled: again only once sys.path has changed, since nothing else can settle another."""
-    last = None
+    settled by now: collecting a test module can settle one without changing sys.path."""
 
     def on_miss():
-        nonlocal last
-        if sys.path == last:
-            return
-        last = list(sys.path)
         # A miss inside a factory module then fails as it would after collection.
         _core._on_miss = None
         try:
@@ -102,6 +100,7 @@ def _import_factory_modules(config, *, settled_only=False):
             reach,
             seed=_seed(config),
             settled_only=settled_only,
+            files=config.stash[_FILES],
         )
     except FactoryError as e:
         raise pytest.UsageError(

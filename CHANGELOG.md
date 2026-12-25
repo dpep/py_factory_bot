@@ -4,12 +4,12 @@
 
 ### Added
 
-- A factory called by name while collecting, in a class body, `parametrize` or a module-level constant, is found when its module is in a package: the pytest plugin imports the factory modules whose names are already settled on the spot. Any other module still waits for collection to finish, and the error names it and how to fix it: `add tests/__init__.py`, or call the factory inside a test or fixture.
-- When the database refuses a `create()` on a unique column the factory gives the same value every build, the error gains a note naming the factory, the attribute and its line, with a `sequence()` to paste: `f.name = sequence(lambda n: f"Ruby{n}")`. `lint()`'s report shows it on the failing call. It reads SQLite's, PostgreSQL's and MySQL's messages, through Django or SQLAlchemy, and stays quiet for a value passed in the call, a primary or foreign key, and a constraint over several columns.
+- A factory called by name while collecting, in a class body, `parametrize` or a module-level constant, is found when its module is in a package: the pytest plugin imports the factory modules whose names are already settled on the spot. Any other module, or one a `sys.path` entry inside its package also reaches, still waits for collection to finish, and the error names it and how to fix it: import it in conftest.py under the name your tests use, such as `import factories`, or call the factory inside a test or fixture.
+- When the database refuses a `create()` on a unique column the factory gives the same value every build, the error gains a note naming the factory, the attribute and its line, with a `sequence()` to paste, `f.name = sequence(lambda n: f"Ruby{n}")`, and its import when that module lacks one. `lint()`'s report shows it on the failing call. It reads SQLite's, PostgreSQL's and MySQL's messages, through Django or SQLAlchemy, and stays quiet for a value passed in the call, a primary or foreign key, a constraint over several columns, and a column whose declared length has no room for the counter.
 
 ### Changed
 
-- `fake` values made while collecting, in a class body or `parametrize`, draw from a stream seeded by their test module, so a subset run gets the same values, and test ids, as the whole suite. They differ from 0.4.0's.
+- `fake` values made in a test module's own body while collecting, in a class body or `parametrize`, draw from a stream seeded by that module, so a subset run gets the same values, and test ids, as the whole suite. Values made in a helper module several test modules import, or in a conftest.py, still depend on which test module was collected first. They differ from 0.4.0's.
 
 ## 0.4.0 - 2026-12-24
 

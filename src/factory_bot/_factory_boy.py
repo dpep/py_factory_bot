@@ -198,7 +198,7 @@ def _wired_model(definition, name, association):
         return None
     target = association.factory
     if isinstance(target, str):
-        if not _registered(target):
+        if not _registered(target, defining=True):
             raise FactoryError(
                 f"as_factory_boy({definition.name!r}): {name} = association({target!r}) names"
                 f" a factory not defined yet. Define or import {target!r} before"

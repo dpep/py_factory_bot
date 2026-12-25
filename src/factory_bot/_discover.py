@@ -30,15 +30,18 @@ def discover(*patterns: str, root: str | os.PathLike[str]) -> list[str]:
     )
 
 
-def import_matching(patterns, root, caller, reach, *, seed=None, settled_only=False):
+def import_matching(
+    patterns, root, caller, reach, *, seed=None, settled_only=False, files=None
+):
     """Import the matching modules; reach(directory) says how to put a directory on sys.path.
 
     With a seed, each module draws its import-time fake values from a stream of its own.
     settled_only leaves out each module whose name a later sys.path entry could still change.
+    files(root) lists the files under root, as _files does.
     """
     root = Path(root).resolve()
     matchers = [re.compile(_regex(p)) for p in patterns]
-    found, left_out = _files(root)
+    found, left_out = (files or _files)(root)
     by_file = {}  # one file reached through a symlink too is one module
     for path in found:
         if any(m.fullmatch(_relative(path, root)) for m in matchers):
@@ -75,8 +78,9 @@ def import_matching(patterns, root, caller, reach, *, seed=None, settled_only=Fa
         hints.append(f"{caller} skipped {'; '.join(skipped)}.")
     if unsettled:
         hints.append(
-            f"{caller} can't import {'; '.join(unsettled)} while collecting, only modules in"
-            " a package Python can already import: look it up inside a test or fixture instead."
+            f"{caller} can't import {'; '.join(unsettled)} while collecting, since a factory"
+            " module's name isn't settled until collection finishes: import it in conftest.py"
+            " under the name your tests use, or look the factory up inside a test or fixture."
         )
     if not paths:
         hints.append(
@@ -156,22 +160,27 @@ def _package(path):
 
 
 def _unsettled(path, root):
-    """How to settle its name, if a directory added to sys.path later could change it.
+    """If a directory added to sys.path later could change its name: the conftest.py import
+    that settles it, or why none can yet.
 
-    A module in a package whose top package imports from this tree now is settled: a name
-    below the top resolves through the top package, never sys.path, and pytest adds only a
-    directory with no __init__.py, so never one inside the package.
+    A module in a package whose top package imports from this tree now is settled when no
+    sys.path entry lies inside the package: a name below the top resolves through the top
+    package, never sys.path, and pytest adds only a directory with no __init__.py.
     """
-    package = _package(path)
-    if package is None:
-        return f"add {_relative(path.parent / '__init__.py', root)}"
-    parts, base = package
-    # Checks sys.modules first, so this counts pytest's importlib mode importing the package.
-    spec = importlib.util.find_spec(parts[0])
-    found = spec and spec.origin and os.path.realpath(spec.origin)
-    if found != os.path.realpath(base / parts[0] / "__init__.py"):
-        return f"`import {parts[0]}` doesn't reach it yet"
-    return None
+    if package := _package(path):
+        parts, base = package
+        # Checks sys.modules first, so this counts pytest's importlib mode importing the package.
+        spec = importlib.util.find_spec(parts[0])
+        found = spec and spec.origin and os.path.realpath(spec.origin)
+        if found != os.path.realpath(base / parts[0] / "__init__.py"):
+            return f"`import {parts[0]}` doesn't reach it yet"
+        top = (base / parts[0]).resolve()
+        if not any(e.is_relative_to(top) for e in _entries_above(path)):
+            return None
+    name = _path_name(path)
+    if name is None:
+        return "no sys.path entry reaches it yet"
+    return f"`import {name}` in conftest.py"
 
 
 def _module_name(path, root):
@@ -184,15 +193,28 @@ def _module_name(path, root):
         if importlib.util.find_spec(parts[0]) is None:
             return None, base
         return ".".join(parts), None
+    if name := _path_name(path):
+        return name, None
+    top = _relative(path, root).split("/")[0]
+    return None, root / top if top != path.name else root
+
+
+def _path_name(path):
+    """Its name from the deepest sys.path entry above it, or None if none is."""
+    entries = _entries_above(path)
+    if not entries:
+        return None
+    base = max(entries, key=lambda e: len(e.parts))
+    directory = path.parent.resolve()
+    return ".".join((*directory.relative_to(base).parts, path.stem))
+
+
+def _entries_above(path):
+    """The sys.path entries its directory is in, resolved."""
     directory = path.parent.resolve()
     # Imports skip an entry that isn't a str; '' is the working directory.
     entries = [Path(e or ".").resolve() for e in sys.path if isinstance(e, str)]
-    entries = [e for e in entries if directory.is_relative_to(e)]
-    if not entries:
-        top = _relative(path, root).split("/")[0]
-        return None, root / top if top != path.name else root
-    base = max(entries, key=lambda e: len(e.parts))
-    return ".".join((*directory.relative_to(base).parts, path.stem)), None
+    return [e for e in entries if directory.is_relative_to(e)]
 
 
 def _import(name, path, root, caller):

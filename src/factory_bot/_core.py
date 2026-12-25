@@ -535,6 +535,7 @@ class _Definition:
             declared={n for layer in layers for n in layer.attributes},
             passed=set(passed),
             sites={n: site for layer in layers for n, site in layer.sites.items()},
+            bodies={n: layer.body for layer in layers for n in layer.sites},
             associations={
                 n
                 for n, v in definitions.items()
@@ -628,8 +629,9 @@ class _Plan:
     declared: set[str]
     # Overrides and an association's declarations: values the factory's own layers don't decide.
     passed: set[str]
-    # Where the winning layer assigned each declared attribute: file:line.
+    # Where the winning layer assigned each declared attribute: file:line, and its body.
     sites: dict[str, str]
+    bodies: dict[str, Callable[..., Any]]
     # Associations declared and not passed: attributes_for leaves them out.
     associations: set[str]
     # Associations not made because an override gave their `<name>_id`: name -> that key.
@@ -1709,20 +1711,26 @@ def _unique_hint(e, plan, obj):
     if violation is None:
         return None
     table, column, value = violation
-    for name, owner in _unique_columns(obj, table, column):
+    for name, owner, length in _unique_columns(obj, table, column):
         declared = plan.definitions.get(name)
         if (
             name in plan.declared
             and name not in plan.passed
             and type(declared) in (str, int)
             and getattr(obj, name, None) == declared
-            and (value is None or value == str(declared))
+            and (value == str(declared) if value is not None else _bound(e, declared))
+            # The sequence adds a digit: past a column's declared length it fails on its own.
+            and (length is None or len(str(declared)) < length)
         ):
             site = f" ({plan.sites[name]})" if name in plan.sites else ""
+            scope = getattr(plan.bodies.get(name), "__globals__", {})
+            imported = scope.get("sequence") is sequence
             return (
                 f"Factory {plan.factory!r}: attribute {name!r}{site} is the same for every"
-                f" {plan.factory}, so a second one breaks the unique constraint on {owner}.{column}."
-                f" Make it unique per object: f.{name} = {_sequence_like(declared)}"
+                f" {plan.factory}, and another row already has it, so the unique constraint on"
+                f" {owner}.{column} refuses it. Make it unique per object"
+                f"{'' if imported else ', with `from factory_bot import sequence`'}:"
+                f" f.{name} = {_sequence_like(declared)}"
             )
     return None
 
@@ -1761,13 +1769,29 @@ def _unique_violation(e):
     return None
 
 
+def _bound(e, value):
+    """Whether the refused statement could have inserted value, when the database didn't say
+    which value it was: SQLAlchemy keeps the statement's parameters, which may be another
+    pending row's; Django inserts only the object it saves."""
+    params = getattr(e, "params", None)
+    return params is None or value in _flattened(params)
+
+
+def _flattened(params):
+    if isinstance(params, dict):
+        params = list(params.values())
+    if isinstance(params, (list, tuple)):
+        return [v for p in params for v in _flattened(p)]
+    return [params]
+
+
 def _unique_columns(obj, table, column):
-    """(attribute, table) for each plain column of obj's model named column, in table when
-    given: not a primary or foreign key, whose fix a sequence isn't."""
+    """(attribute, table, max length or None) for each plain column of obj's model named
+    column, in table when given: not a primary or foreign key, whose fix a sequence isn't."""
     models = sys.modules.get("django.db.models")  # never import Django
     if models is not None and isinstance(obj, models.Model):
         return [
-            (field.attname, field.model._meta.db_table)
+            (field.attname, field.model._meta.db_table, field.max_length)
             for field in obj._meta.concrete_fields
             if field.column == column
             and table in (None, field.model._meta.db_table)
@@ -1778,7 +1802,7 @@ def _unique_columns(obj, table, column):
     if mapper is None:
         return []
     return [
-        (prop.key, col.table.name)
+        (prop.key, col.table.name, getattr(col.type, "length", None))
         for prop in mapper.column_attrs
         for col in prop.columns
         if col.name == column
@@ -2256,14 +2280,16 @@ def _takes_leading_argument(fn):
     )
 
 
-def _registered(name):
-    if name not in _registry and _on_miss is not None:
+def _registered(name, *, defining=False):
+    """Whether a factory has this name. defining: the lookup a definition needs, of a factory
+    defined or imported before it, which never imports more."""
+    if name not in _registry and _on_miss is not None and not defining:
         _on_miss()
     return name in _registry
 
 
-def _lookup(name):
-    if not _registered(name):
+def _lookup(name, *, defining=False):
+    if not _registered(name, defining=defining):
         raise FactoryError(f"No factory named {name!r}{_unknown_factory_hint(name)}")
     return _registry[name]
 

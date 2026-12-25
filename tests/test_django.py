@@ -243,7 +243,7 @@ class UniqueHintTests(TestCase):
         [hint] = self.unique_hint("label")
         assert hint.startswith("Factory 'label': attribute 'name' (test_django.py:")
         assert hint.endswith(
-            "is the same for every label, so a second one breaks the unique constraint on django_app_label.name."
+            "is the same for every label, and another row already has it, so the unique constraint on django_app_label.name refuses it."
             ' Make it unique per object: f.name = sequence(lambda n: f"ann{n}@example.com")'
         )
 
@@ -255,7 +255,21 @@ class UniqueHintTests(TestCase):
 
         [hint] = self.unique_hint("label")
         assert "attribute 'code'" in hint
-        assert "on django_app_label.label_code." in hint
+        assert "on django_app_label.label_code refuses" in hint
+
+    def abbr_hints(self, abbr):
+        @factory(Label)
+        def label():
+            f.name = sequence(lambda n: f"Ruby{n}")
+            f.abbr = abbr
+
+        return self.unique_hint("label")
+
+    def test_the_unique_hint_suggests_a_counter_that_fits(self):
+        assert len(self.abbr_hints("U")) == 1
+
+    def test_the_unique_hint_stays_quiet_when_a_counter_wont_fit(self):
+        assert self.abbr_hints("US") == []
 
     def test_the_unique_hint_stays_quiet_for_a_composite_constraint(self):
         @factory(Pairing)
