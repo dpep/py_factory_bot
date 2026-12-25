@@ -69,6 +69,14 @@ def _while_collecting(config):
     return on_miss
 
 
+# A test module's collection-time values (class bodies, parametrize) are the same in any subset.
+@pytest.hookimpl(hookwrapper=True)
+def pytest_make_collect_report(collector):
+    key = f"{_seed(collector.config)}:collect:{collector.nodeid}"
+    with _fake.scoped(key, outlives_test=True):
+        yield
+
+
 def pytest_collection_finish(session):
     # After the test modules are imported, so a factory module they import keeps that name, and
     # sys.path holds what the import mode added; in every xdist worker.

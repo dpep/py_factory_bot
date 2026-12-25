@@ -377,6 +377,36 @@ def test_a_later_miss_looks_again_once_sys_path_has_changed(pytester):
     )
 
 
+def test_values_built_while_collecting_are_the_same_whatever_was_collected(pytester):
+    write(
+        pytester,
+        {
+            "app/__init__.py": "",
+            "app/factories.py": (
+                "from factory_bot import f, factory, fake\n\n"
+                "@factory(dict)\ndef patron():\n    f.name = fake.name\n"
+            ),
+            "app/test_a.py": (
+                "from factory_bot import build, fake\n\n"
+                "A = [build('patron'), fake.word()]\n\ndef test_a():\n    pass\n"
+            ),
+            "app/test_b.py": (
+                "from pathlib import Path\nfrom factory_bot import build, fake\n\n"
+                "B = [build('patron'), fake.word()]\n\n"
+                "def test_b():\n    Path('b').write_text(repr(B))\n"
+            ),
+        },
+    )
+
+    def built(*args):
+        pytester.runpytest("-p", "no:randomly", *args).assert_outcomes(
+            passed=len(args) or 2
+        )
+        return (pytester.path / "b").read_text()
+
+    assert built() == built("app/test_b.py")
+
+
 def test_a_lookup_while_importing_factory_modules_doesnt_import_more(pytester):
     # The parent lookup misses during the early pass as in the final one: a run fails the
     # same whether or not a test looked a factory up while collecting.
