@@ -37,6 +37,9 @@ if sys.version_info >= (3, 14):
 _registry: dict[str, "_Definition"] = {}
 # Set by discovery: why a factory module may be missing, as the fix 'No factory named' suggests.
 _import_hint: str | None = None
+# Set by the pytest plugin while collecting: imports what factory modules it can, before a
+# lookup by name gives up.
+_on_miss: Callable[[], None] | None = None
 _sequences: weakref.WeakSet["_Sequence"] = weakref.WeakSet()
 # What is running right now, innermost last: factory and trait bodies (definition time), and
 # builds. Immutable tuples, so a thread or task that copied the context never sees another's pushes.
@@ -867,7 +870,7 @@ class _Evaluator:
                         f" association itself{where}, so a deep key can't reach it."
                         f" Change the value where it comes from, or pass the whole value: {name}=..."
                     )
-        if isinstance(assoc.factory, str) and assoc.factory in _registry:
+        if isinstance(assoc.factory, str) and _registered(assoc.factory):
             target = _registry[assoc.factory]
             traits, attributes = target.visible_traits(), target.keys()
             deep = {**declared, **given}
@@ -1042,7 +1045,7 @@ class _Evaluator:
             return _run_factory_boy(
                 strategy, assoc.factory, assoc.traits, {**evaluated, **overrides}
             )
-        if assoc.factory not in _registry:
+        if not _registered(assoc.factory):
             what = f"{name!r} is an association" if name else "an association"
             hint = _unknown_factory_hint(
                 assoc.factory,
@@ -2253,8 +2256,14 @@ def _takes_leading_argument(fn):
     )
 
 
+def _registered(name):
+    if name not in _registry and _on_miss is not None:
+        _on_miss()
+    return name in _registry
+
+
 def _lookup(name):
-    if name not in _registry:
+    if not _registered(name):
         raise FactoryError(f"No factory named {name!r}{_unknown_factory_hint(name)}")
     return _registry[name]
 

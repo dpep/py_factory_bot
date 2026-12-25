@@ -15,6 +15,7 @@ from ._core import (
     _is_lazy,
     _lenient_create,
     _lookup,
+    _registered,
     _registry,
     _run,
     _takes_deep_keys,
@@ -197,7 +198,7 @@ def _wired_model(definition, name, association):
         return None
     target = association.factory
     if isinstance(target, str):
-        if target not in _registry:
+        if not _registered(target):
             raise FactoryError(
                 f"as_factory_boy({definition.name!r}): {name} = association({target!r}) names"
                 f" a factory not defined yet. Define or import {target!r} before"

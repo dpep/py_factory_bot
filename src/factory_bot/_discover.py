@@ -30,10 +30,11 @@ def discover(*patterns: str, root: str | os.PathLike[str]) -> list[str]:
     )
 
 
-def import_matching(patterns, root, caller, reach, *, seed=None):
+def import_matching(patterns, root, caller, reach, *, seed=None, settled_only=False):
     """Import the matching modules; reach(directory) says how to put a directory on sys.path.
 
     With a seed, each module draws its import-time fake values from a stream of its own.
+    settled_only leaves out each module whose name a later sys.path entry could still change.
     """
     root = Path(root).resolve()
     matchers = [re.compile(_regex(p)) for p in patterns]
@@ -44,10 +45,13 @@ def import_matching(patterns, root, caller, reach, *, seed=None):
             by_file.setdefault(os.path.realpath(path), path)
     paths = list(by_file.values())
     imported = _already_imported(paths)
-    names, skipped = [], []
+    names, skipped, unsettled = [], [], []
     for path in paths:
         relative = _relative(path, root)
         name = imported.get(os.path.realpath(path))
+        if name is None and settled_only and (fix := _unsettled(path, root)):
+            unsettled.append(f"{relative} ({fix})")
+            continue
         if name is None:
             name, directory = _module_name(path, root)
             if name is None:
@@ -66,15 +70,20 @@ def import_matching(patterns, root, caller, reach, *, seed=None):
                 continue
         if name not in names:
             names.append(name)
+    hints = []
     if skipped:
-        _core._import_hint = f"{caller} skipped {'; '.join(skipped)}."
-    elif not paths:
-        _core._import_hint = (
+        hints.append(f"{caller} skipped {'; '.join(skipped)}.")
+    if unsettled:
+        hints.append(
+            f"{caller} can't import {'; '.join(unsettled)} while collecting, only modules in"
+            " a package Python can already import: look it up inside a test or fixture instead."
+        )
+    if not paths:
+        hints.append(
             f"{caller} found no module matching {' or '.join(patterns)} under {root},"
             f" outside {left_out}: import the module that defines it, or change the globs."
         )
-    else:
-        _core._import_hint = None
+    _core._import_hint = " ".join(hints) or None
     return names
 
 
@@ -134,17 +143,44 @@ def _walk(root):
     return sorted(found)
 
 
+def _package(path):
+    """(its package path, the directory above its top package), or None outside a package."""
+    if not (path.parent / "__init__.py").is_file():
+        return None
+    parts = [] if path.name == "__init__.py" else [path.stem]
+    base = path.parent
+    while (base / "__init__.py").is_file():
+        parts.insert(0, base.name)
+        base = base.parent
+    return parts, base
+
+
+def _unsettled(path, root):
+    """How to settle its name, if a directory added to sys.path later could change it.
+
+    A module in a package whose top package imports from this tree now is settled: a name
+    below the top resolves through the top package, never sys.path, and pytest adds only a
+    directory with no __init__.py, so never one inside the package.
+    """
+    package = _package(path)
+    if package is None:
+        return f"add {_relative(path.parent / '__init__.py', root)}"
+    parts, base = package
+    # Checks sys.modules first, so this counts pytest's importlib mode importing the package.
+    spec = importlib.util.find_spec(parts[0])
+    found = spec and spec.origin and os.path.realpath(spec.origin)
+    if found != os.path.realpath(base / parts[0] / "__init__.py"):
+        return f"`import {parts[0]}` doesn't reach it yet"
+    return None
+
+
 def _module_name(path, root):
     """(its name, None), or (None, a directory to put on sys.path) when no sys.path entry reaches it.
 
     The name is its package path, else its path from the deepest sys.path entry above it.
     """
-    if (path.parent / "__init__.py").is_file():
-        parts = [] if path.name == "__init__.py" else [path.stem]
-        base = path.parent
-        while (base / "__init__.py").is_file():
-            parts.insert(0, base.name)
-            base = base.parent
+    if package := _package(path):
+        parts, base = package
         if importlib.util.find_spec(parts[0]) is None:
             return None, base
         return ".".join(parts), None
