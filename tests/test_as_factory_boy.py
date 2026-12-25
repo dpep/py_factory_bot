@@ -99,7 +99,7 @@ def test_a_class_whose_factory_was_cleared_says_so(post):
     with pytest.raises(
         FactoryError,
         match=r"^as_factory_boy\('post'\) was made for an earlier 'post' factory:"
-        r" clear_factories\(\) \(test_as_factory_boy\.py:\d+\) removed it\."
+        r" clear_factories\(\) \(tests/test_as_factory_boy\.py:\d+\) removed it\."
         r" Define factories at module level, so every test sees them\.$",
     ):
         type("Factory", (old,), {}).build()

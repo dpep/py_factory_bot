@@ -202,7 +202,7 @@ def test_a_declared_attribute_django_rejects_names_its_line_and_field():
     with pytest.raises(TypeError) as excinfo:
         build(writer)
     assert excinfo.value.__notes__[-1].startswith(
-        "'nmae' is declared by f.nmae = ... (test_django.py:"
+        "'nmae' is declared by f.nmae = ... (tests/test_django.py:"
     )
     assert excinfo.value.__notes__[-1].endswith(
         ", and Author doesn't take it. Did you mean 'name'?"
@@ -241,7 +241,9 @@ class UniqueHintTests(TestCase):
             f.name = "ann@example.com"
 
         [hint] = self.unique_hint("label")
-        assert hint.startswith("Factory 'label': attribute 'name' (test_django.py:")
+        assert hint.startswith(
+            "Factory 'label': attribute 'name' (tests/test_django.py:"
+        )
         assert hint.endswith(
             "is the same for every label, and another row already has it, so the unique constraint on django_app_label.name refuses it."
             ' Make it unique per object: f.name = sequence(lambda n: f"ann{n}@example.com")'

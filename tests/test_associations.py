@@ -482,7 +482,7 @@ def test_an_id_from_a_factory_defined_later_is_refused_when_it_builds():
         with pytest.raises(FactoryError) as e:
             build(name)
         assert str(e.value).startswith(f"Factory {name.name!r}: f.")
-        assert str(e.value).endswith(f"(test_associations.py:{line_of(marker)})")
+        assert str(e.value).endswith(f"(tests/test_associations.py:{line_of(marker)})")
 
 
 def test_an_id_from_a_factory_that_may_make_one_is_left_alone():

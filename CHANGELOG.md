@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Every `file:line` in an error, `lint()`'s `location` and `pytest --factories` is relative to pytest's rootdir, or outside pytest to the working directory, such as `tests/factories.py:12`; a file outside it shows its full path.
+- A factory module that fails to import while a test module is being collected fails that test module with a `FactoryError` naming the module and the failing line, without the plugin's own frames in the traceback.
+
 ## 0.4.1 - 2026-12-25
 
 ### Added

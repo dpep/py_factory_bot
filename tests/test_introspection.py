@@ -43,5 +43,5 @@ def test_markers_show_what_they_declare():
     assert repr(association("author", "admin", name="A")) == "<association 'author'>"
     assert repr(transient([1])) == "<transient [1]>"
     assert re.fullmatch(
-        r"<sequence \(test_introspection\.py:\d+\)>", repr(sequence(lambda n: n))
+        r"<sequence \(tests/test_introspection\.py:\d+\)>", repr(sequence(lambda n: n))
     )

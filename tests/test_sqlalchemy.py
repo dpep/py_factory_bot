@@ -264,7 +264,7 @@ def test_create_refuses_an_object_the_session_cant_save(session, payload):
         create(payload)
     assert str(e.value) == (
         "Factory 'payload': can't create this dict: persist_with(session)"
-        f" (test_sqlalchemy.py:{line_of('persist_with(session)  # the fixture')})"
+        f" (tests/test_sqlalchemy.py:{line_of('persist_with(session)  # the fixture')})"
         " saves only SQLAlchemy models. To make one without saving, call build(payload)."
     )
 
@@ -308,7 +308,7 @@ def test_a_constant_on_a_unique_column_says_to_make_it_a_sequence(session):
 
     [hint] = unique_hint(session, "label")
     assert hint == (
-        f"Factory 'label': attribute 'name' (test_sqlalchemy.py:{line_of('# label name')})"
+        f"Factory 'label': attribute 'name' (tests/test_sqlalchemy.py:{line_of('# label name')})"
         " is the same for every label, and another row already has it, so the unique constraint on labels.name refuses it."
         ' Make it unique per object: f.name = sequence(lambda n: f"Ruby{n}")'
     )

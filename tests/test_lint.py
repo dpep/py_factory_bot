@@ -69,7 +69,7 @@ def test_lint_reports_every_failing_build_as_a_call_to_reproduce():
     with pytest.raises(LintError) as info:
         lint()
     assert isinstance(info.value, FactoryError)
-    where = f"test_lint.py:{line_of('# guest(parent=user).email')}"
+    where = f"tests/test_lint.py:{line_of('# guest(parent=user).email')}"
     assert str(info.value) == (
         "lint: 3 of 5 builds failed:\n"
         "  build('user', 'broken'): TypeError: User.__init__() got an unexpected keyword argument 'nmae' (while building factory 'user')\n"
@@ -87,7 +87,7 @@ def test_lint_reports_every_failing_build_as_a_call_to_reproduce():
 
 def test_lint_failures_say_which_call_failed_and_where():
     def at(marker):
-        return f"{__file__}:{line_of(marker)}"
+        return f"tests/test_lint.py:{line_of(marker)}"
 
     @factory(User)
     def user():
@@ -201,7 +201,7 @@ def test_lint_after_clear_factories_says_where_they_were_removed():
         lint()
     assert str(excinfo.value) == (
         "lint() found no factories to check: clear_factories()"
-        f" (test_lint.py:{line_of('# cleared here')}) removed them."
+        f" (tests/test_lint.py:{line_of('# cleared here')}) removed them."
         " Define factories at module level, so every test sees them."
     )
 
@@ -316,7 +316,7 @@ def test_lint_lines_name_the_factory_whose_save_failed():
         lint(order)
     assert str(info.value).splitlines()[1] == (
         "  create('order'): RuntimeError: duplicate name"
-        f" (while saving factory 'customer' with persist_with(save) (test_lint.py:{line_of('persist_with(save)')}))"
+        f" (while saving factory 'customer' with persist_with(save) (tests/test_lint.py:{line_of('persist_with(save)')}))"
     )
 
 

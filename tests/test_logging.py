@@ -81,7 +81,7 @@ def test_shows_traits_overrides_and_what_saved_it(user, lines):
     line = lines()[0]
     assert line.startswith("create user ['admin'] overrides=[email] ")
     assert re.search(
-        r"saved by persist_with\(<lambda>\) \(test_logging\.py:\d+\)$", line
+        r"saved by persist_with\(<lambda>\) \(tests/test_logging\.py:\d+\)$", line
     )
     assert "secret" not in "\n".join(lines())
 

@@ -90,7 +90,7 @@ def test_a_factory_removed_by_clear_factories_says_where():
     with pytest.raises(FactoryError) as excinfo:
         build("thing")
     assert re.fullmatch(
-        r"No factory named 'thing': clear_factories\(\) \(test_misuse\.py:\d+\) removed it\."
+        r"No factory named 'thing': clear_factories\(\) \(tests/test_misuse\.py:\d+\) removed it\."
         r" Define factories at module level, so every test sees them\.",
         str(excinfo.value),
     )
@@ -229,7 +229,7 @@ def test_a_declared_attribute_the_model_rejects_names_its_line():
     with pytest.raises(TypeError) as excinfo:
         build(someone)
     assert re.fullmatch(
-        r"'frist_name' is declared by f\.frist_name = \.\.\. \(test_misuse\.py:\d+\),"
+        r"'frist_name' is declared by f\.frist_name = \.\.\. \(tests/test_misuse\.py:\d+\),"
         r" and Person doesn't take it\. Did you mean 'first_name'\?",
         excinfo.value.__notes__[-1],
     )
@@ -243,7 +243,7 @@ def test_a_declared_attribute_sqlalchemy_rejects_names_its_line_and_column():
     with pytest.raises(TypeError) as excinfo:
         build(writer)
     assert re.fullmatch(
-        r"'nmae' is declared by f\.nmae = \.\.\. \(test_misuse\.py:\d+\),"
+        r"'nmae' is declared by f\.nmae = \.\.\. \(tests/test_misuse\.py:\d+\),"
         r" and Author doesn't take it\. Did you mean 'name'\?",
         excinfo.value.__notes__[-1],
     )
