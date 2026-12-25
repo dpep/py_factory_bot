@@ -324,7 +324,8 @@ def _lint_line(error):
     is the inner one's to fix."""
     notes = getattr(error, "__notes__", [])
     where = next((f" ({n})" for n in notes if n.startswith("while ")), "")
-    return f"{type(error).__name__}: {error}{where}"
+    hint = getattr(error, _HINT, None)
+    return f"{type(error).__name__}: {error}{where}" + (f" {hint}" if hint else "")
 
 
 def _lint_run(strategy, name, case):
@@ -529,6 +530,8 @@ class _Definition:
                 if isinstance(v, _Transient)
             },
             declared={n for layer in layers for n in layer.attributes},
+            passed=set(passed),
+            sites={n: site for layer in layers for n, site in layer.sites.items()},
             associations={
                 n
                 for n, v in definitions.items()
@@ -620,6 +623,10 @@ class _Plan:
     transients: set[str]
     # What the factory and its traits declare, overrides aside.
     declared: set[str]
+    # Overrides and an association's declarations: values the factory's own layers don't decide.
+    passed: set[str]
+    # Where the winning layer assigned each declared attribute: file:line.
+    sites: dict[str, str]
     # Associations declared and not passed: attributes_for leaves them out.
     associations: set[str]
     # Associations not made because an override gave their `<name>_id`: name -> that key.
@@ -1311,6 +1318,9 @@ def _construct(strategy, plan, evaluator):
             _persist(evaluator, obj)
         except Exception as e:
             evaluator.note(e, _saving_with(e), verb="saving")
+            if hint := _unique_hint(e, plan, obj):
+                e.add_note(hint)
+                setattr(e, _HINT, hint)
             raise
         _run_callbacks(evaluator, plan.callbacks["after_create"], obj)
     return obj
@@ -1686,6 +1696,106 @@ def _cant_create(evaluator, obj, savers):
 
 
 _UNSAVEABLE = "_factory_bot_unsaveable"  # on the error create() raises for it
+_HINT = "_factory_bot_unique_hint"  # on a save's error: the note lint's report repeats
+
+
+def _unique_hint(e, plan, obj):
+    """For a save the database refused on a one-column unique constraint, when the factory
+    gives that column the same value every build: the note that says to make it a sequence."""
+    violation = _unique_violation(e)
+    if violation is None:
+        return None
+    table, column, value = violation
+    for name, owner in _unique_columns(obj, table, column):
+        declared = plan.definitions.get(name)
+        if (
+            name in plan.declared
+            and name not in plan.passed
+            and type(declared) in (str, int)
+            and getattr(obj, name, None) == declared
+            and (value is None or value == str(declared))
+        ):
+            site = f" ({plan.sites[name]})" if name in plan.sites else ""
+            return (
+                f"Factory {plan.factory!r}: attribute {name!r}{site} is the same for every"
+                f" {plan.factory}, so a second one breaks the unique constraint on {owner}.{column}."
+                f" Make it unique per object: f.{name} = {_sequence_like(declared)}"
+            )
+    return None
+
+
+# The driver's words for a unique violation on each database, as the ORMs pass them on.
+_SQLITE_UNIQUE = re.compile(r"UNIQUE constraint failed: ([\w.]+(?:, [\w.]+)*)")
+_POSTGRES_UNIQUE = re.compile(
+    r"duplicate key value violates unique constraint [\s\S]*?Key \((.+)\)=\((.*)\) already exists"
+)
+_MYSQL_UNIQUE = re.compile(r"Duplicate entry '(.*)' for key '([^']+)'")
+
+
+def _unique_violation(e):
+    """(table or None, column, duplicated value or None) for a unique violation, else None.
+
+    A composite constraint's columns come back joined, so they match no column. Django raises
+    the driver's error from its own; SQLAlchemy keeps it as .orig.
+    """
+    chain = [x for x in (getattr(e, "orig", None), e.__cause__, e) if x is not None]
+    for error in chain:
+        text = str(error)
+        if m := _SQLITE_UNIQUE.search(text):
+            table, dot, column = m[1].partition(".")
+            return (table, column, None) if dot else None
+        if m := _POSTGRES_UNIQUE.search(text):
+            # psycopg names the table apart from the message.
+            tables = [
+                getattr(getattr(x, "diag", None), "table_name", None) for x in chain
+            ]
+            table = next((t for t in tables if isinstance(t, str)), None)
+            return table, m[1].strip('"'), m[2]
+        if m := _MYSQL_UNIQUE.search(text):
+            # The key is an index; MySQL names a one-column UNIQUE's index after its column.
+            table, _, key = m[2].rpartition(".")
+            return table or None, key, m[1]
+    return None
+
+
+def _unique_columns(obj, table, column):
+    """(attribute, table) for each plain column of obj's model named column, in table when
+    given: not a primary or foreign key, whose fix a sequence isn't."""
+    models = sys.modules.get("django.db.models")  # never import Django
+    if models is not None and isinstance(obj, models.Model):
+        return [
+            (field.attname, field.model._meta.db_table)
+            for field in obj._meta.concrete_fields
+            if field.column == column
+            and table in (None, field.model._meta.db_table)
+            and not field.primary_key
+            and not field.is_relation
+        ]
+    mapper = getattr(type(obj), "__mapper__", None)
+    if mapper is None:
+        return []
+    return [
+        (prop.key, col.table.name)
+        for prop in mapper.column_attrs
+        for col in prop.columns
+        if col.name == column
+        and table in (None, col.table.name)
+        and not col.primary_key
+        and not col.foreign_keys
+    ]
+
+
+def _sequence_like(value):
+    """A sequence keeping value's text, as code to paste: the counter goes before an email's @."""
+    if type(value) is int:
+        return f"sequence(lambda n: {value} + n)"
+    text = value.replace("{", "{{").replace("}", "}}")
+    head, at, tail = text.partition("@") if text.count("@") == 1 else (text, "", "")
+    text = f"{head}{{n}}{at}{tail}"
+    code = repr(text)
+    if code.startswith("'") and '"' not in text:
+        code = f'"{code[1:-1]}"'
+    return f"sequence(lambda n: f{code})"
 
 
 def _nothing_saves(obj, savers):

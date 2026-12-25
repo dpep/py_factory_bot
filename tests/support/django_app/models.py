@@ -32,3 +32,22 @@ class StrictNote(Note):
 
     def save(self):
         super().save()
+
+
+class Label(models.Model):
+    name = models.CharField(max_length=100, unique=True)
+    code = models.CharField(
+        max_length=100, unique=True, null=True, db_column="label_code"
+    )
+
+
+class Pairing(models.Model):
+    left = models.CharField(max_length=100)
+    right = models.CharField(max_length=100)
+
+    class Meta:
+        unique_together = (("left", "right"),)
+
+
+class Profile(models.Model):
+    author = models.OneToOneField(Author, on_delete=models.CASCADE)

@@ -8,7 +8,7 @@ from sqlalchemy import create_engine, event, func, insert, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, scoped_session, sessionmaker
 from sqlalchemy.pool import StaticPool
-from support.sa_models import Author, Base, Book
+from support.sa_models import Author, Base, Book, Label, Pairing, Shelf
 
 from factory_bot import (
     FactoryError,
@@ -24,6 +24,8 @@ from factory_bot import (
     lint,
     persist_with,
     save,
+    sequence,
+    trait,
 )
 
 
@@ -289,3 +291,96 @@ def test_a_factory_boy_class_returns_an_object_the_session_cant_save_unsaved(
 ):
     made = as_factory_boy(payload)()
     assert made["author"].id is not None
+
+
+def unique_hint(session, factory_name, /, *traits, **overrides):
+    """What a second create of the factory notes about a unique column, if anything."""
+    create(factory_name, *traits, **overrides)
+    with pytest.raises(IntegrityError) as e, session.begin_nested():
+        create(factory_name, *traits, **overrides)
+    return [n for n in e.value.__notes__ if not n.startswith("while ")]
+
+
+def test_a_constant_on_a_unique_column_says_to_make_it_a_sequence(session):
+    @factory(Label)
+    def label():
+        f.name = "Ruby"  # label name
+
+    [hint] = unique_hint(session, "label")
+    assert hint == (
+        f"Factory 'label': attribute 'name' (test_sqlalchemy.py:{line_of('# label name')})"
+        " is the same for every label, so a second one breaks the unique constraint on labels.name."
+        ' Make it unique per object: f.name = sequence(lambda n: f"Ruby{n}")'
+    )
+
+
+def test_the_unique_hint_maps_a_column_to_its_attribute(session):
+    @factory(Label)
+    def label():
+        f.name = sequence(lambda n: f"Ruby{n}")
+        f.code = "rb"
+
+    [hint] = unique_hint(session, "label")
+    assert "attribute 'code'" in hint
+    assert "on labels.label_code." in hint
+    assert hint.endswith('f.code = sequence(lambda n: f"rb{n}")')
+
+
+def test_the_unique_hint_names_the_association_that_failed(session):
+    @factory(Label)
+    def label():
+        f.name = "Ruby"
+
+    @factory(Shelf)
+    def shelf():
+        f.label = association("label")
+
+    [hint] = unique_hint(session, "shelf")
+    assert hint.startswith("Factory 'label': attribute 'name'")
+
+
+def test_the_unique_hint_shows_in_lint(session):
+    @factory(Label)
+    def label():
+        f.name = "Ruby"
+
+        @trait
+        def coded():
+            f.code = sequence(lambda n: f"c{n}")
+
+    with pytest.raises(LintError) as e:
+        lint("label")
+    assert str(e.value).endswith(
+        "is the same for every label, so a second one breaks the unique constraint on labels.name."
+        ' Make it unique per object: f.name = sequence(lambda n: f"Ruby{n}")'
+    )
+
+
+@pytest.mark.parametrize(
+    "value",
+    [sequence(lambda n: "Ruby"), lambda: "Ruby"],
+    ids=["sequence", "lambda"],
+)
+def test_the_unique_hint_stays_quiet_for_a_value_that_isnt_constant(session, value):
+    @factory(Label)
+    def label():
+        f.name = value
+
+    assert unique_hint(session, "label") == []
+
+
+def test_the_unique_hint_stays_quiet_for_a_value_the_call_passes(session):
+    @factory(Label)
+    def label():
+        f.name = "Ruby"
+
+    assert unique_hint(session, "label", name="Python") == []
+
+
+def test_the_unique_hint_stays_quiet_for_a_composite_constraint(session):
+    @factory(Pairing)
+    def pairing():
+        f.left = "a"
+        f.right = "b"
+
+    assert unique_hint(session, "pairing") == []
