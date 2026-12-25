@@ -6,7 +6,7 @@
 
 - Fix each factory module that fails to import on its own, or narrow discovery: set `factory_bot_modules` in your pytest config to your factory modules' globs, or to nothing to turn discovery off. Applies if a `factories.py`, or a module in a `factories/` directory, under the rootdir and not ignored by git, fails to import on its own, or two of them would get one module name: the pytest plugin imports them all once the tests are collected, and such a module fails the run.
 - Import a factory module at the top of a test module, not inside a test. Applies if a test function imports one under a longer name than its nearest `sys.path` entry gives it, such as `from tests.factories import user` with `tests/` on `sys.path`: discovery has already imported it as `factories`, and one file loaded under two names is an error naming both.
-- Call `lint(strategy="build")` where no database is available. Applies if a test calls `lint()` with no strategy: it creates each factory, building those nothing can save (no `save()`, not a SQLAlchemy model, and no `persist_with` function), so the database checks NOT NULL columns, unique and check constraints, and `save()` overrides. Without a database it fails.
+- Call `lint(strategy="build")` where no database is available. Applies if a test calls `lint()` with no strategy: it creates each factory, building those nothing can save (no `save()`, not a SQLAlchemy model, and no `persist_with` other than a SQLAlchemy session), so the database checks NOT NULL columns, unique and check constraints, and `save()` overrides. Without a database it fails.
 - Pass a primary key no row has, or update the existing row yourself, and let any `save()` override accept `force_insert=`, as Django's own does. Applies if a test creates a Django model: `create` inserts with `save(force_insert=True)`, as factory_boy's `objects.create()` does, so a `pk` or `id` another row already has raises `IntegrityError` instead of overwriting that row.
 - Declare the object under its own name, `f.author = association(author)`, or for its id, `f.author = transient(association.create(author))` and `f.author_id = lambda author: author.id`. Applies if a factory declares `f.author_id = association(...)` to a factory whose model is a class: that stored the object, not its id, and is now an error when the factory is defined.
 
@@ -19,7 +19,7 @@
 
 - `lint()` runs each call in a savepoint of the test's open Django or SQLAlchemy transaction, so a call the database rejects is reported alone instead of failing every call after it.
 - Calling an `as_factory_boy()` class, or its `create`, returns an object nothing can save unsaved, as factory_boy's `Factory` does: `MessageFactory()` for a dict returns the dict instead of raising. Its associations are still created; a SQLAlchemy model with no `persist_with` still raises.
-- Under `persist_with(session)`, `create()` of an object with no `save()` that isn't a SQLAlchemy model, such as a dict, raises factory_bot's error suggesting `build`, in place of SQLAlchemy's `UnmappedInstanceError`.
+- Under `persist_with(session)` with a SQLAlchemy session, `create()` of an object with no `save()` that isn't a SQLAlchemy model, such as a dict, raises factory_bot's error suggesting `build`, in place of SQLAlchemy's `UnmappedInstanceError`.
 - When `create()` can't save an association, the error suggests building the factory you called, `build(message)`, or through an `as_factory_boy()` class, `MessageFactory.build()`.
 
 ## 0.3.1 - 2026-12-22

@@ -241,7 +241,7 @@ def lint(
     """Create every factory (or those given) once, then once with each trait; return the calls made.
 
     A factory whose object nothing can save (no save(), not a SQLAlchemy model, and no
-    persist_with function) is checked with build instead. On any failure, raise one LintError listing every failing call, and with no
+    persist_with other than a SQLAlchemy session) is checked with build instead. On any failure, raise one LintError listing every failing call, and with no
     factories registered, raise FactoryError rather than check nothing. Its builds are real
     ones: they save rows and use up sequence numbers and fake.unique values, so run it inside a
     test, whose transaction cleans up. strategy="build" checks without a database.
@@ -1536,10 +1536,19 @@ def _savepoint():
 
 
 def _session_of(saver) -> Any:
-    """The session a persist_with(session) saves to, else None."""
-    if isinstance(saver, functools.partial) and saver.func is _add_and_flush:
-        return saver.args[0]
-    return None
+    """The SQLAlchemy Session or scoped_session a persist_with(session) saves to, else None.
+
+    Any other session-shaped object, such as a test double, is a saver that decides for itself.
+    """
+    orm = sys.modules.get("sqlalchemy.orm")  # never import SQLAlchemy
+    if not (isinstance(saver, functools.partial) and saver.func is _add_and_flush):
+        return None
+    session = saver.args[0]
+    # type(), not isinstance(): a Mock(spec=Session) passes isinstance.
+    real = orm is not None and issubclass(
+        type(session), (orm.Session, orm.scoped_session)
+    )
+    return session if real else None
 
 
 def _add_and_flush(session, obj):
@@ -1634,7 +1643,7 @@ _UNSAVEABLE = "_factory_bot_unsaveable"  # on the error create() raises for it
 
 
 def _nothing_saves(obj, savers):
-    """No save(), not a SQLAlchemy model, and no persist_with function to decide: nothing saves obj."""
+    """No save(), not a SQLAlchemy model, and no persist_with but a SQLAlchemy session: nothing saves obj."""
     if hasattr(obj, "save") or hasattr(obj, "__mapper__"):
         return False
     return _at_bottom(savers) or _session_of(savers[-1]) is not None

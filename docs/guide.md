@@ -308,10 +308,10 @@ Every strategy takes `(factory, *traits, **overrides)`. `build_list(factory, n, 
 `create` saves with `obj.save()`, unless you call `persist_with`. A new Django row is saved with `save(force_insert=True)`, as `objects.create()` does, so a primary key already taken raises `IntegrityError`, and a `save()` override must accept `force_insert=`. To save another way:
 
 - `persist_with(fn)` calls `fn(obj)`.
-- `persist_with(session)` adds each object to a SQLAlchemy `Session` or `scoped_session` and flushes, never commits. It saves only SQLAlchemy models. A callable object whose class doesn't define `add` and `flush`, such as a `Mock()`, is called as a function instead.
+- `persist_with(session)` adds each object to a SQLAlchemy `Session` or `scoped_session` and flushes, never commits. A SQLAlchemy session saves only SQLAlchemy models; another object with `add` and `flush`, such as a test double, gets every object. A callable object whose class doesn't define `add` and `flush`, such as a `Mock()`, is called as a function instead.
 - `persist_with(None)` goes back to `obj.save()`.
 
-Nothing can save an object with no `save()` that isn't a SQLAlchemy model, unless a `persist_with` function is set; a `persist_with(session)` doesn't count. `create` of one, such as a plain dataclass or a dict, is an error suggesting `build`. To create a plain dataclass, call `persist_with(fn)` at the top of `tests/conftest.py`, or in the fixture that owns your storage.
+Nothing can save an object with no `save()` that isn't a SQLAlchemy model, unless `persist_with` is set to something other than a SQLAlchemy session. `create` of one, such as a plain dataclass or a dict, is an error suggesting `build`. To create a plain dataclass, call `persist_with(fn)` at the top of `tests/conftest.py`, or in the fixture that owns your storage.
 
 The most recent call wins. Under pytest, a `persist_with` lasts until the test or fixture that set it ends; one made at import, such as at the top of `conftest.py`, applies to every test. A class or an `async def` is an error, since calling it would save nothing. When a save fails, the error names the `persist_with` call that set it.
 
