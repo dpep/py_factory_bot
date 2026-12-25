@@ -5,7 +5,7 @@
 ### Added
 
 - A factory called by name while collecting, in a class body, `parametrize` or a module-level constant, is found when its module is in a package: the pytest plugin imports the factory modules whose names are already settled on the spot. Any other module, or one a `sys.path` entry inside its package also reaches, still waits for collection to finish, and the error names it and how to fix it: import it in conftest.py under the name your tests use, such as `import factories`, or call the factory inside a test or fixture.
-- When the database refuses a `create()` on a unique column the factory gives the same value every build, the error gains a note naming the factory, the attribute and its line, with a `sequence()` to paste: `f.name = sequence(lambda n: f"Ruby{n}")`. `lint()`'s report shows it on the failing call. It reads SQLite's, PostgreSQL's and MySQL's messages, through Django or SQLAlchemy, and stays quiet for a value passed in the call, a primary or foreign key, and a constraint over several columns.
+- When the database refuses a `create()` on a unique column the factory gives the same value every build, the error gains a note naming the factory, the attribute and its line, with a `sequence()` to paste: `f.name = sequence(lambda n: f"Ruby{n}")`. `lint()`'s report shows it on the failing call. It reads SQLite's, PostgreSQL's and MySQL's messages, through Django or SQLAlchemy, and stays quiet for a value passed in the call, a primary or foreign key, a constraint over several columns, and a column whose declared length has no room for the counter.
 
 ### Changed
 

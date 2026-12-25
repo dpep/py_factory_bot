@@ -377,6 +377,16 @@ def test_the_unique_hint_stays_quiet_for_a_value_the_call_passes(session):
     assert unique_hint(session, "label", name="Python") == []
 
 
+@pytest.mark.parametrize(("abbr", "hints"), [("U", 1), ("US", 0)])
+def test_the_unique_hint_stays_quiet_when_a_counter_wont_fit(session, abbr, hints):
+    @factory(Label)
+    def label():
+        f.name = sequence(lambda n: f"Ruby{n}")
+        f.abbr = abbr
+
+    assert len(unique_hint(session, "label")) == hints
+
+
 def test_the_unique_hint_stays_quiet_for_a_composite_constraint(session):
     @factory(Pairing)
     def pairing():

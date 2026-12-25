@@ -257,6 +257,20 @@ class UniqueHintTests(TestCase):
         assert "attribute 'code'" in hint
         assert "on django_app_label.label_code." in hint
 
+    def abbr_hints(self, abbr):
+        @factory(Label)
+        def label():
+            f.name = sequence(lambda n: f"Ruby{n}")
+            f.abbr = abbr
+
+        return self.unique_hint("label")
+
+    def test_the_unique_hint_suggests_a_counter_that_fits(self):
+        assert len(self.abbr_hints("U")) == 1
+
+    def test_the_unique_hint_stays_quiet_when_a_counter_wont_fit(self):
+        assert self.abbr_hints("US") == []
+
     def test_the_unique_hint_stays_quiet_for_a_composite_constraint(self):
         @factory(Pairing)
         def pairing():

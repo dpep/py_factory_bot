@@ -1709,7 +1709,7 @@ def _unique_hint(e, plan, obj):
     if violation is None:
         return None
     table, column, value = violation
-    for name, owner in _unique_columns(obj, table, column):
+    for name, owner, length in _unique_columns(obj, table, column):
         declared = plan.definitions.get(name)
         if (
             name in plan.declared
@@ -1717,6 +1717,8 @@ def _unique_hint(e, plan, obj):
             and type(declared) in (str, int)
             and getattr(obj, name, None) == declared
             and (value is None or value == str(declared))
+            # The sequence adds a digit: past a column's declared length it fails on its own.
+            and (length is None or len(str(declared)) < length)
         ):
             site = f" ({plan.sites[name]})" if name in plan.sites else ""
             return (
@@ -1762,12 +1764,12 @@ def _unique_violation(e):
 
 
 def _unique_columns(obj, table, column):
-    """(attribute, table) for each plain column of obj's model named column, in table when
-    given: not a primary or foreign key, whose fix a sequence isn't."""
+    """(attribute, table, max length or None) for each plain column of obj's model named
+    column, in table when given: not a primary or foreign key, whose fix a sequence isn't."""
     models = sys.modules.get("django.db.models")  # never import Django
     if models is not None and isinstance(obj, models.Model):
         return [
-            (field.attname, field.model._meta.db_table)
+            (field.attname, field.model._meta.db_table, field.max_length)
             for field in obj._meta.concrete_fields
             if field.column == column
             and table in (None, field.model._meta.db_table)
@@ -1778,7 +1780,7 @@ def _unique_columns(obj, table, column):
     if mapper is None:
         return []
     return [
-        (prop.key, col.table.name)
+        (prop.key, col.table.name, getattr(col.type, "length", None))
         for prop in mapper.column_attrs
         for col in prop.columns
         if col.name == column
