@@ -322,7 +322,8 @@ def test_a_factory_outside_a_package_while_collecting_says_how_to_fix_it(pyteste
             ),
         ]
     )
-    assert result.stdout.str().count("can't import spec/factories.py") == 2
+    tracebacks = [x for x in result.stdout.lines if x.startswith("E ")]
+    assert sum("can't import spec/factories.py" in x for x in tracebacks) == 2
     clear_factories()  # in-process, the first run's spec/factories.py is still registered
     (pytester.path / "spec/__init__.py").write_text("")  # the fix, pasted
     (pytester.path / "spec/test_more.py").unlink()
