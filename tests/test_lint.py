@@ -294,6 +294,7 @@ def test_lint_reports_the_build_of_a_factory_nothing_saves_when_it_fails():
     [failure] = info.value.failures
     assert failure.call == "build('payload')"
     assert isinstance(failure.error, TypeError)
+    assert "Every call failed" not in str(info.value)  # a build needs no database
 
 
 def test_lint_lines_name_the_factory_whose_save_failed():

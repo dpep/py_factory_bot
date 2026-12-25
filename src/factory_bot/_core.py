@@ -295,11 +295,14 @@ def lint(
             checked.append(call)
     if failures:
         lines = "".join(f"\n  {x.call}: {_lint_line(x.error)}" for x in failures)
-        # factory_bot's own errors aren't a missing database, and a test transaction is a database
+        # Only a create needs a database, factory_bot's own errors aren't a missing one,
+        # and an open test transaction is one.
         if (
-            strategy == "create"
-            and not checked
-            and not any(isinstance(x.error, FactoryError) for x in failures)
+            not checked
+            and all(
+                x.call.startswith("create(") and not isinstance(x.error, FactoryError)
+                for x in failures
+            )
             and not _test_transactions()
         ):
             lines += '\nEvery call failed. With no database, lint(strategy="build") checks without one.'
