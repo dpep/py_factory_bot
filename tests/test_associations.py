@@ -1,4 +1,7 @@
 import re
+import uuid
+from dataclasses import dataclass
+from pathlib import Path
 
 import pytest
 from support.models import Post, User
@@ -16,6 +19,11 @@ from factory_bot import (
     trait,
     transient,
 )
+
+
+def line_of(marker):
+    lines = Path(__file__).read_text().splitlines()
+    return next(i for i, s in enumerate(lines, 1) if s.endswith(marker))
 
 
 @pytest.fixture
@@ -419,19 +427,62 @@ def test_a_no_save_hint_never_suggests_the_call_that_failed():
         build(shape)
 
 
-def test_an_id_declared_as_an_association_is_refused_with_the_recipe(post_factory):
+@dataclass
+class Member:
+    id: int  # a constructor parameter, not a class attribute
+    name: str = "Ann"
+
+
+def test_an_id_declared_as_an_association_is_refused_with_the_recipe():
+    @factory(Member)
+    def member():
+        @trait
+        def admin():
+            pass
+
     with pytest.raises(FactoryError) as e:
 
         @factory(dict)
         def post_form():
-            f.author_id = association.create("user", "admin", last_name="Lee")
+            f.author_id = association.create("member", "admin", name="Lee")
 
-    call = "association.create(user, 'admin', last_name='Lee')"
+    call = "association.create(member, 'admin', name='Lee')"
     assert str(e.value) == (
-        f"Factory 'post_form': f.author_id = {call} stores the User itself, not its id."
+        f"Factory 'post_form': f.author_id = {call} stores the Member itself, not its id."
         f" For the id: f.author = transient({call}) and f.author_id = lambda author: author.id."
-        f" For the User: f.author = {call}."
+        f" For the Member: f.author = {call}."
     )
+
+
+def test_an_id_refusal_takes_the_pk_of_a_model_with_no_id():
+    class Row:
+        pk = None
+
+    @factory(Row)
+    def row():
+        pass
+
+    with pytest.raises(FactoryError, match=r"f\.row_id = lambda row: row\.pk\."):
+
+        @factory(dict)
+        def form():
+            f.row_id = association(row)
+
+
+def test_an_id_from_a_factory_defined_later_is_refused_when_it_builds():
+    @factory(dict)
+    def post_form():
+        f.author_id = association("member")  # site
+
+    @factory(Member)
+    def member():
+        f.parent_id = association("member")  # self
+
+    for name, marker in ((post_form, "# site"), (member, "# self")):
+        with pytest.raises(FactoryError) as e:
+            build(name)
+        assert str(e.value).startswith(f"Factory {name.name!r}: f.")
+        assert str(e.value).endswith(f"(test_associations.py:{line_of(marker)})")
 
 
 def test_an_id_from_a_factory_that_may_make_one_is_left_alone():
@@ -439,9 +490,24 @@ def test_an_id_from_a_factory_that_may_make_one_is_left_alone():
     def user_id():
         pass
 
+    @factory(uuid.UUID)
+    def order_ref():
+        f.hex = "12345678123456781234567812345678"
+
+    @factory(int)  # no signature to read
+    def number():
+        pass
+
     @factory(dict)
     def post_form():
         f.author_id = association(user_id)
         f.editor_id = association("defined_later")
+        f.order_id = association(order_ref)
+        f.count_id = association(number)
 
-    assert build(post_form, editor_id=8) == {"author_id": 7, "editor_id": 8}
+    assert build(post_form, editor_id=8) == {
+        "author_id": 7,
+        "editor_id": 8,
+        "order_id": uuid.UUID(int=0x12345678123456781234567812345678),
+        "count_id": 0,
+    }

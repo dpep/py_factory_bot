@@ -16,6 +16,7 @@ from factory_bot import (
     after_create,
     as_factory_boy,
     association,
+    build,
     create,
     create_list,
     f,
@@ -186,6 +187,22 @@ def test_lint_keeps_going_after_a_rejected_row(session):
     assert count(session, Book) == 1
 
 
+def test_lint_isolates_its_first_call_in_a_session_that_hasnt_begun(engine):
+    with rolled_back(engine) as session:
+        persist_with(session)
+
+        @factory(Author)
+        def nameless():
+            f.name = None
+
+        with pytest.raises(LintError) as e:
+            lint("nameless", "book")
+        assert [x.call for x in e.value.failures] == ["create('nameless')"]
+        assert "Every call failed" not in str(e.value)
+    with Session(engine) as fresh:
+        assert count(fresh, Book) == count(fresh, Author) == 0
+
+
 def test_lint_leaves_a_sqlalchemy_model_with_no_persist_with_loud():
     with pytest.raises(LintError, match=r"call build\(author\)"):
         lint("author")
@@ -196,6 +213,17 @@ def test_lint_leaves_nothing_behind_once_the_session_rolls_back(engine):
         persist_with(session)
         lint("book")  # on SQLite, a savepoint opened here would commit on release
         session.rollback()
+    with Session(engine) as fresh:
+        assert count(fresh, Book) == count(fresh, Author) == 0
+
+
+def test_lint_leaves_nothing_behind_in_a_session_joined_without_a_savepoint(engine):
+    with engine.connect() as connection:
+        transaction = connection.begin()
+        with Session(bind=connection) as session:
+            persist_with(session)
+            lint("book")  # on SQLite, a savepoint opened here would commit on release
+        transaction.rollback()
     with Session(engine) as fresh:
         assert count(fresh, Book) == count(fresh, Author) == 0
 
@@ -236,6 +264,23 @@ def test_create_refuses_an_object_the_session_cant_save(session, payload):
         "Factory 'payload': can't create this dict: persist_with(session)"
         f" (test_sqlalchemy.py:{line_of('persist_with(session)  # the fixture')})"
         " saves only SQLAlchemy models. To make one without saving, call build(payload)."
+    )
+
+
+def test_an_association_create_the_session_cant_save_suggests_association(session):
+    @factory(dict)
+    def meta():
+        f.k = 1
+
+    @factory(dict)
+    def form():
+        f.meta = association.create(meta)
+
+    with pytest.raises(FactoryError) as e:
+        build(form)
+    assert str(e.value).endswith(
+        "saves only SQLAlchemy models. To build it with its parent,"
+        " declare it with association(), not association.create()."
     )
 
 

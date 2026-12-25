@@ -278,7 +278,7 @@ payload = build(task_payload, account__plan="pro")
 assert payload == {"title": "Write docs", "account_id": 1}
 ```
 
-`f.account_id = association.create(account)` would store the `Account` itself, so it's an error that shows this recipe.
+`f.account_id = association.create(account)` would store the `Account` itself. When the model has an `id` or `pk`, that's an error that shows this recipe, raised when the factory is defined, or at its first build if `account` is defined after it.
 
 To replace one at build time:
 
@@ -305,13 +305,13 @@ Every strategy takes `(factory, *traits, **overrides)`. `build_list(factory, n, 
 
 ## Saving
 
-`create` saves with `obj.save()`, unless you call `persist_with`. A new Django row is saved with `save(force_insert=True)`, as `objects.create()` does, so a primary key already taken raises `IntegrityError`, and a `save()` override must accept `force_insert=`. To save another way:
+`create` saves with `obj.save()`, unless you call `persist_with`. A new Django row is saved with `save(force_insert=True)`, as `objects.create()` does, so a primary key already taken raises `IntegrityError`, and a `save()` override must accept `force_insert=` and pass it to one `super().save()` only. To save another way:
 
 - `persist_with(fn)` calls `fn(obj)`.
-- `persist_with(session)` adds each object to a SQLAlchemy `Session` or `scoped_session` and flushes, never commits. It saves only SQLAlchemy models. A callable object whose class doesn't define `add` and `flush`, such as a `Mock()`, is called as a function instead.
+- `persist_with(session)` adds each object to a SQLAlchemy `Session` or `scoped_session` and flushes, never commits. A SQLAlchemy session saves only SQLAlchemy models; another object with `add` and `flush`, such as a test double, gets every object. A callable object whose class doesn't define `add` and `flush`, such as a `Mock()`, is called as a function instead.
 - `persist_with(None)` goes back to `obj.save()`.
 
-Nothing can save an object with no `save()` that isn't a SQLAlchemy model, unless a `persist_with` function is set; a `persist_with(session)` doesn't count. `create` of one, such as a plain dataclass or a dict, is an error suggesting `build`. To create a plain dataclass, call `persist_with(fn)` at the top of `tests/conftest.py`, or in the fixture that owns your storage.
+Nothing can save an object with no `save()` that isn't a SQLAlchemy model, unless `persist_with` is set to something other than a SQLAlchemy session. `create` of one, such as a plain dataclass or a dict, is an error suggesting `build`. To create a plain dataclass, call `persist_with(fn)` at the top of `tests/conftest.py`, or in the fixture that owns your storage.
 
 The most recent call wins. Under pytest, a `persist_with` lasts until the test or fixture that set it ends; one made at import, such as at the top of `conftest.py`, applies to every test. A class or an `async def` is an error, since calling it would save nothing. When a save fails, the error names the `persist_with` call that set it.
 
@@ -798,7 +798,7 @@ With `MappedAsDataclass` models, a field declared `init=False` isn't a construct
 
 ### Checking every factory
 
-`lint()` creates every factory once, then once with each of its traits, and returns the calls it made: `["create('user')", "create('user', 'admin')", ...]`. A factory whose object nothing can save ([Saving](#saving)), such as a dict, is checked with `build` instead and listed as `build('payload')`.
+`lint()` creates every factory once, then once with each of its traits, and returns the calls it made: `["create('user')", "create('user', 'admin')", ...]`. A factory whose object nothing can save ([Saving](#saving)), such as a dict, is checked with `build` instead and listed, or reported when it fails, as `build('payload')`.
 
 Creating catches what only the database sees: a check constraint, a `save()` override or signal that raises, a NOT NULL column left unset that has no default, and a unique column that two rows share, once lint has created a second. Django fills an unset `CharField` with `''`, so leaving one out passes until a unique constraint meets the second `''`. Django's test teardown then checks deferred foreign keys, naming the table and row. If any fail, it raises one `LintError` listing them:
 
@@ -810,7 +810,7 @@ LintError: lint: 3 of 5 builds failed:
   create('ghost', 'vip'): FactoryError: Factory 'ghost': 'name' depends on 'nmae', which is not defined. Did you mean 'name'? (factories.py:20)
 ```
 
-Each line names the factory the error happened in, so a unique collision reached through `loan` says `while saving factory 'book'`. When every call fails and none is a `FactoryError`, the message ends by suggesting `lint(strategy="build")`, for a test with no database.
+Each line names the factory the error happened in, so a unique collision reached through `loan` says `while saving factory 'book'`. Each call runs in a savepoint of the test's open transaction, so a row the database rejects fails that call alone. A SQLAlchemy session's transaction counts once the session has begun, or from the start with the [fixture above](#sqlalchemy-fixtures). When every call fails as a `create`, none with a `FactoryError`, and there is no open test transaction, the message ends by suggesting `lint(strategy="build")`, for a test with no database.
 
 A script can act on its `failures` instead of the text. Each has the `call`, its `factory` and `traits`, the `error`, and the `location`: the `file:line` of the attribute or callback that failed, or `None` when the model rejected the call.
 

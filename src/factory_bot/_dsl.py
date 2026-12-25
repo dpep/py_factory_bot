@@ -21,17 +21,15 @@ from ._core import (
     Factory,
     FactoryError,
     FactoryWarning,
-    _Association,
     _caller_site,
     _defining_factory,
     _Definition,
     _is_factory_boy,
     _lookup,
     _name_of,
-    _pasteable,
     _refuse_factory_boy_declaration,
+    _refuse_object_as_id,
     _register,
-    _registry,
     _signature,
     _stack,
     _takes_leading_argument,
@@ -201,31 +199,6 @@ class _F:
 
 
 f = _F()
-
-
-def _refuse_object_as_id(name, value):
-    """f.author_id = association(user) stores the User, not its id. Only a factory known now to
-    make instances of a class is refused: one whose model is a function might make the id."""
-    head = name.removesuffix("_id")
-    if head in ("", name) or not isinstance(value, _Association):
-        return
-    target = _registry.get(value.factory) if isinstance(value.factory, str) else None
-    model = target.resolved_model() if target else None
-    if not isinstance(model, type):
-        return
-    args = ", ".join(
-        [
-            value.factory,
-            *map(repr, value.traits),
-            *(f"{k}={_pasteable(v)}" for k, v in value.overrides.items()),
-        ]
-    )
-    call = f"{value.call}({args})"
-    raise FactoryError(
-        f"f.{name} = {call} stores the {model.__name__} itself, not its id."
-        f" For the id: f.{head} = transient({call}) and f.{name} = lambda {head}: {head}.id."
-        f" For the {model.__name__}: f.{head} = {call}."
-    )
 
 
 def _check_body(body, kind):

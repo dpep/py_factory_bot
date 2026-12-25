@@ -241,7 +241,7 @@ def lint(
     """Create every factory (or those given) once, then once with each trait; return the calls made.
 
     A factory whose object nothing can save (no save(), not a SQLAlchemy model, and no
-    persist_with function) is checked with build instead. On any failure, raise one LintError listing every failing call, and with no
+    persist_with other than a SQLAlchemy session) is checked with build instead. On any failure, raise one LintError listing every failing call, and with no
     factories registered, raise FactoryError rather than check nothing. Its builds are real
     ones: they save rows and use up sequence numbers and fake.unique values, so run it inside a
     test, whose transaction cleans up. strategy="build" checks without a database.
@@ -277,26 +277,33 @@ def lint(
         try:
             _lint_run(strategy, name, case)
         except Exception as e:  # noqa: BLE001  # reporting every failure is the point
+            error = e
             # A factory nothing can save is used with build, so that's the call to check.
-            if (
-                strategy == "create"
-                and getattr(e, _UNSAVEABLE, False)
-                and _builds_unsaveable(name, case)
-            ):
-                checked.append(label("build", name, case))
-                continue
-            e.add_note(f"factory_bot.lint: {call}")
-            location = getattr(e, _LOCATION, None)
-            failures.append(LintError.Failure(call, name, case, e, location))
+            if strategy == "create" and getattr(e, _UNSAVEABLE, False):
+                try:
+                    if _builds_unsaveable(name, case):
+                        checked.append(label("build", name, case))
+                        continue
+                except Exception as build_error:  # noqa: BLE001
+                    # A build that fails to save something fails as the create did.
+                    if not getattr(build_error, _UNSAVEABLE, False):
+                        call, error = label("build", name, case), build_error
+            error.add_note(f"factory_bot.lint: {call}")
+            location = getattr(error, _LOCATION, None)
+            failures.append(LintError.Failure(call, name, case, error, location))
         else:
             checked.append(call)
     if failures:
         lines = "".join(f"\n  {x.call}: {_lint_line(x.error)}" for x in failures)
-        # factory_bot's own errors aren't a missing database
+        # Only a create needs a database, factory_bot's own errors aren't a missing one,
+        # and an open test transaction is one.
         if (
-            strategy == "create"
-            and not checked
-            and not any(isinstance(x.error, FactoryError) for x in failures)
+            not checked
+            and all(
+                x.call.startswith("create(") and not isinstance(x.error, FactoryError)
+                for x in failures
+            )
+            and not _test_transactions()
         ):
             lines += '\nEvery call failed. With no database, lint(strategy="build") checks without one.'
         raise LintError(
@@ -314,18 +321,14 @@ def _lint_line(error):
 
 
 def _lint_run(strategy, name, case):
-    # A savepoint opens a transaction, and a build must not touch the database.
-    with _savepoint() if strategy == "create" else contextlib.nullcontext():
+    # A build saves too, through association.create or the model's own function.
+    with _savepoint():
         return _run(strategy, name, case, {})
 
 
 def _builds_unsaveable(name, case):
-    """Whether build makes it, and nothing could save what it makes."""
-    try:
-        obj = _lint_run("build", name, case)
-    except Exception:  # noqa: BLE001  # the create's error is the one to report
-        return False
-    return _nothing_saves(obj, _savers())
+    """Whether nothing could save what build makes. Raises what the build raises."""
+    return _nothing_saves(_lint_run("build", name, case), _savers())
 
 
 # Markers are typed `object`: opaque, good only for handing back to factory_bot.
@@ -452,6 +455,7 @@ class _Definition:
         self.callbacks = {"after_build": [], "after_create": []}
         self.sites: dict[str, str] = {}  # attribute -> file:line of its f.name = ...
         self.import_run = None  # set by _register
+        self.ids_checked = False  # by _refuse_objects_as_ids
 
     def lineage(self):
         return [*(self.parent.lineage() if self.parent else []), self]
@@ -1086,6 +1090,7 @@ def _run(
         return _run_factory_boy(strategy, target, traits, overrides)
     # Outside the frame below: an unknown factory, trait or key is the caller's mistake.
     definition = _lookup(target)
+    _refuse_objects_as_ids(definition)
     for name, value in overrides.items():
         _refuse_factory_boy_declaration(name, value, target, called=False)
     plan = definition.resolve(traits, overrides, declarations, strategy)
@@ -1513,33 +1518,62 @@ def _is_session(obj):
 
 @contextlib.contextmanager
 def _savepoint():
-    """A savepoint in each open test transaction, so one database error doesn't abort the rest.
-
-    Django's and SQLAlchemy's, found through sys.modules: factory_bot never imports an ORM.
-    """
+    """A savepoint in each open test transaction, so one database error doesn't abort the rest."""
     with contextlib.ExitStack() as stack:
-        db = sys.modules.get("django.db")
-        if db is not None and sys.modules["django.conf"].settings.configured:
-            for connection in db.connections.all():
-                if connection.in_atomic_block:
-                    stack.enter_context(db.transaction.atomic(using=connection.alias))
-        for saver in _savers():
-            if (session := _session_of(saver)) is None:
-                continue
-            if callable(session):  # a scoped_session: ask the Session behind it
-                session: Any = session()
-            # Not one that hasn't begun: on SQLite the savepoint would be the outermost
-            # transaction, and releasing it would commit.
-            if session.in_transaction():
-                stack.enter_context(session.begin_nested())
+        for begin in _test_transactions():
+            stack.enter_context(begin())
         yield
 
 
+def _test_transactions():
+    """A savepoint opener for each open Django or SQLAlchemy test transaction.
+
+    Found through sys.modules: factory_bot never imports an ORM.
+    """
+    openers = []
+    db = sys.modules.get("django.db")
+    if db is not None and sys.modules["django.conf"].settings.configured:
+        for connection in db.connections.all():
+            if connection.in_atomic_block:
+                openers.append(
+                    functools.partial(db.transaction.atomic, using=connection.alias)
+                )
+    for saver in _savers():
+        if (session := _session_of(saver)) is None:
+            continue
+        if callable(session):  # a scoped_session: ask the Session behind it
+            session: Any = session()
+        if _in_test_transaction(session):
+            openers.append(session.begin_nested)
+    return openers
+
+
+def _in_test_transaction(session):
+    # Not a session that would begin a transaction of its own: on SQLite the savepoint would
+    # be the outermost, and releasing it would commit. One that begins as a savepoint of its
+    # bind's open transaction, as the documented fixture's does, keeps ours inside its own.
+    bind = session.bind
+    return session.in_transaction() or (
+        getattr(session, "join_transaction_mode", None) == "create_savepoint"
+        and isinstance(bind, sys.modules["sqlalchemy.engine"].Connection)
+        and bind.in_transaction()
+    )
+
+
 def _session_of(saver) -> Any:
-    """The session a persist_with(session) saves to, else None."""
-    if isinstance(saver, functools.partial) and saver.func is _add_and_flush:
-        return saver.args[0]
-    return None
+    """The SQLAlchemy Session or scoped_session a persist_with(session) saves to, else None.
+
+    Any other session-shaped object, such as a test double, is a saver that decides for itself.
+    """
+    orm = sys.modules.get("sqlalchemy.orm")  # never import SQLAlchemy
+    if not (isinstance(saver, functools.partial) and saver.func is _add_and_flush):
+        return None
+    session = saver.args[0]
+    # type(), not isinstance(): a Mock(spec=Session) passes isinstance.
+    real = orm is not None and issubclass(
+        type(session), (orm.Session, orm.scoped_session)
+    )
+    return session if real else None
 
 
 def _add_and_flush(session, obj):
@@ -1572,7 +1606,17 @@ def _save(obj, savers):
         if not hasattr(obj, "save"):
             raise FactoryError(_no_save("save", obj) + ".")
         if _is_new_django_row(obj):
-            obj.save(force_insert=True)  # as objects.create() does: a taken pk raises
+            # As objects.create() does: a taken pk raises.
+            try:
+                obj.save(force_insert=True)
+            except TypeError as e:
+                # Raised by the call itself, before save() ran: it takes no force_insert.
+                if getattr(e.__traceback__, "tb_next", None) is None:
+                    e.add_note(
+                        "create saves a new Django row with save(force_insert=True), as objects.create() does:"
+                        f" make {type(obj).__name__}.save() accept **kwargs and pass them to super().save(**kwargs)"
+                    )
+                raise
         else:
             obj.save()
         return
@@ -1621,7 +1665,11 @@ def _cant_create(evaluator, obj, savers):
     else:  # an association.create under a build: building the caller creates it too
         build = None
     if not _at_bottom(savers):
-        fix = f" To make one without saving, call {build}." if build else ""
+        fix = (
+            f" To make one without saving, call {build}."
+            if build
+            else " To build it with its parent, declare it with association(), not association.create()."
+        )
         return f"can't create this {type(obj).__name__}: {_saved_by()} saves only SQLAlchemy models.{fix}"
     return (
         _no_save("create", obj, build=build)
@@ -1634,7 +1682,7 @@ _UNSAVEABLE = "_factory_bot_unsaveable"  # on the error create() raises for it
 
 
 def _nothing_saves(obj, savers):
-    """No save(), not a SQLAlchemy model, and no persist_with function to decide: nothing saves obj."""
+    """No save(), not a SQLAlchemy model, and no persist_with but a SQLAlchemy session: nothing saves obj."""
     if hasattr(obj, "save") or hasattr(obj, "__mapper__"):
         return False
     return _at_bottom(savers) or _session_of(savers[-1]) is not None
@@ -1739,6 +1787,59 @@ def _never_evaluated(name, marker, value):
             " and take that attribute as a parameter"
         )
     return f"{marker!r} is inside a container, which never evaluates it: {fix}."
+
+
+def _refuse_object_as_id(name, value):
+    """f.author_id = association(user) stores the User, not its id. Only a factory known now to
+    make instances with an id is refused: one whose model is a function, or an id type such as
+    UUID, might make the id."""
+    head = name.removesuffix("_id")
+    if head in ("", name) or not isinstance(value, _Association):
+        return
+    target = _registry.get(value.factory) if isinstance(value.factory, str) else None
+    model = target.resolved_model() if target else None
+    if not isinstance(model, type) or (key := _id_key(model)) is None:
+        return
+    args = ", ".join(
+        [
+            value.factory,
+            *map(repr, value.traits),
+            *(f"{k}={_pasteable(v)}" for k, v in value.overrides.items()),
+        ]
+    )
+    call = f"{value.call}({args})"
+    raise FactoryError(
+        f"f.{name} = {call} stores the {model.__name__} itself, not its id."
+        f" For the id: f.{head} = transient({call}) and f.{name} = lambda {head}: {head}.{key}."
+        f" For the {model.__name__}: f.{head} = {call}."
+    )
+
+
+def _id_key(model):
+    """The attribute holding an instance's id: id, else pk; None for a model with neither."""
+    for key in ("id", "pk"):
+        if hasattr(model, key):
+            return key
+    with contextlib.suppress(TypeError, ValueError):  # a dataclass's id with no default
+        if "id" in _signature(model).parameters:
+            return "id"
+    return None
+
+
+def _refuse_objects_as_ids(definition):
+    """The _id check again at a factory's first build, for a target defined after it (or the
+    factory itself), so the outcome doesn't depend on import order."""
+    if definition.ids_checked:
+        return
+    for layer in [*definition.lineage(), *definition.visible_traits().values()]:
+        for name, value in layer.attributes.items():
+            try:
+                _refuse_object_as_id(name, value)
+            except FactoryError as e:
+                raise FactoryError(
+                    f"{e} ({layer.sites[name]})", factory=definition.name
+                ) from None
+    definition.ids_checked = True
 
 
 def _pasteable(value):

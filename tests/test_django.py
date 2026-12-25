@@ -10,7 +10,7 @@ setup()
 from django.db import IntegrityError, transaction
 from django.test import TestCase
 from factory.django import DjangoModelFactory
-from support.django_app.models import Author, Book, Note
+from support.django_app.models import Author, Book, Note, StrictNote
 
 from factory_bot import (
     FactoryError,
@@ -71,11 +71,50 @@ class CreateTests(TestCase):
         assert lint("payload") == ["build('payload')"]  # a dict: nothing saves it
         assert Book.objects.count() == 1  # payload's book is only built
 
+    def test_lint_build_keeps_going_after_an_association_create_is_rejected(self):
+        @factory(Book)
+        def authorless():
+            f.title = "Orphan"
+
+        @factory(dict)
+        def a_payload():
+            f.book = association.create("authorless")
+
+        @factory(dict)
+        def b_payload():
+            f.author = association.create("author")
+
+        for strategy in ("build", "create"):
+            with pytest.raises(LintError) as e:
+                lint("a_payload", "b_payload", strategy=strategy)
+            assert [x.call for x in e.value.failures] == [f"{strategy}('a_payload')"]
+
+    def test_lint_with_a_database_suggests_no_build(self):
+        @factory(Book)
+        def authorless():
+            f.title = "Orphan"
+
+        with pytest.raises(LintError) as e:
+            lint("authorless")
+        assert "Every call failed" not in str(e.value)
+
     def test_create_inserts_rather_than_overwrite_a_taken_pk(self):
         ann = create("author")
         with pytest.raises(IntegrityError), transaction.atomic():
             create("author", pk=ann.pk, name="Bea")
         assert Author.objects.get(pk=ann.pk).name == "Ann"
+
+    def test_a_save_override_without_keywords_says_to_accept_them(self):
+        @factory(StrictNote)
+        def strict_note():
+            f.body = "x"
+
+        with pytest.raises(TypeError) as e:
+            create(strict_note)
+        assert e.value.__notes__[0] == (
+            "create saves a new Django row with save(force_insert=True), as objects.create() does:"
+            " make StrictNote.save() accept **kwargs and pass them to super().save(**kwargs)"
+        )
 
     def test_an_id_override_makes_no_spare_author(self):
         ann = Author.objects.create(name="Ann")
