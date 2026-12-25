@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- When the database refuses a `create()` on a unique column the factory gives the same value every build, the error gains a note naming the factory, the attribute and its line, with a `sequence()` to paste: `f.name = sequence(lambda n: f"Ruby{n}")`. `lint()`'s report shows it on the failing call. It reads SQLite's, PostgreSQL's and MySQL's messages, through Django or SQLAlchemy, and stays quiet for a value passed in the call, a primary or foreign key, and a constraint over several columns.
+
 ## 0.4.0 - 2026-12-24
 
 ### What you must do
