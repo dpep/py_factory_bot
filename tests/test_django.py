@@ -10,7 +10,15 @@ setup()
 from django.db import IntegrityError, transaction
 from django.test import TestCase
 from factory.django import DjangoModelFactory
-from support.django_app.models import Author, Book, Note, StrictNote
+from support.django_app.models import (
+    Author,
+    Book,
+    Label,
+    Note,
+    Pairing,
+    Profile,
+    StrictNote,
+)
 
 from factory_bot import (
     FactoryError,
@@ -23,6 +31,7 @@ from factory_bot import (
     f,
     factory,
     lint,
+    sequence,
     transient,
 )
 
@@ -217,3 +226,50 @@ def test_a_string_model_names_the_module_django_registered(model, fix):
         @factory(model)
         def writer():
             pass
+
+
+class UniqueHintTests(TestCase):
+    def unique_hint(self, factory_name):
+        create(factory_name)
+        with pytest.raises(IntegrityError) as e, transaction.atomic():
+            create(factory_name)
+        return [n for n in e.value.__notes__ if not n.startswith("while ")]
+
+    def test_a_constant_on_a_unique_column_says_to_make_it_a_sequence(self):
+        @factory(Label)
+        def label():
+            f.name = "ann@example.com"
+
+        [hint] = self.unique_hint("label")
+        assert hint.startswith("Factory 'label': attribute 'name' (test_django.py:")
+        assert hint.endswith(
+            "is the same for every label, so a second one breaks the unique constraint on django_app_label.name."
+            ' Make it unique per object: f.name = sequence(lambda n: f"ann{n}@example.com")'
+        )
+
+    def test_the_unique_hint_maps_a_db_column_to_its_attribute(self):
+        @factory(Label)
+        def label():
+            f.name = sequence(lambda n: f"Ruby{n}")
+            f.code = "rb"
+
+        [hint] = self.unique_hint("label")
+        assert "attribute 'code'" in hint
+        assert "on django_app_label.label_code." in hint
+
+    def test_the_unique_hint_stays_quiet_for_a_composite_constraint(self):
+        @factory(Pairing)
+        def pairing():
+            f.left = "a"
+            f.right = "b"
+
+        assert self.unique_hint("pairing") == []
+
+    def test_the_unique_hint_stays_quiet_for_a_foreign_key(self):
+        ann = Author.objects.create(name="Ann")
+
+        @factory(Profile)
+        def profile():
+            f.author_id = ann.pk
+
+        assert self.unique_hint("profile") == []
