@@ -299,6 +299,7 @@ def test_every_xdist_worker_finds_it_while_collecting(pytester):
 
 
 def test_a_factory_outside_a_package_while_collecting_says_how_to_fix_it(pytester):
+    # The guide's layout: tests import the module by the name tests/ on sys.path gives it.
     write(
         pytester,
         {
@@ -306,28 +307,33 @@ def test_a_factory_outside_a_package_while_collecting_says_how_to_fix_it(pyteste
             "spec/factories.py": USER,
             "spec/test_users.py": "import pytest\nfrom factory_bot import build\n\n"
             + WHILE_COLLECTING["parametrize"],
-            # The second miss finds sys.path as the first left it: no second look, same error.
             "spec/test_more.py": "from factory_bot import build\n\nPATRON = build('patron')\n",
+            "spec/test_with_import.py": (  # collected last
+                "from factories import patron\nfrom factory_bot import build\n\n"
+                "def test_imported():\n    assert build(patron) == {'name': 'u'}\n"
+            ),
         },
     )
-    result = pytester.runpytest("-p", "no:randomly")
-    result.assert_outcomes(errors=2)
+    result = pytester.runpytest("-p", "no:randomly", "--continue-on-collection-errors")
+    result.assert_outcomes(passed=1, errors=2)
     result.stdout.fnmatch_lines(
         [
             (
                 "*No factory named 'patron', and none are registered: factory_bot_modules"
-                " can't import spec/factories.py (add spec/__init__.py) while collecting, only"
-                " modules in a package Python can already import: look it up inside a test or"
-                " fixture instead."
+                " can't import spec/factories.py (`import factories` in conftest.py) while"
+                " collecting, since a factory module's name isn't settled until collection"
+                " finishes: import it in conftest.py under the name your tests use, or look the"
+                " factory up inside a test or fixture."
             ),
         ]
     )
     tracebacks = [x for x in result.stdout.lines if x.startswith("E ")]
     assert sum("can't import spec/factories.py" in x for x in tracebacks) == 2
     clear_factories()  # in-process, the first run's spec/factories.py is still registered
-    (pytester.path / "spec/__init__.py").write_text("")  # the fix, pasted
-    (pytester.path / "spec/test_more.py").unlink()
-    pytester.runpytest("-p", "no:randomly").assert_outcomes(passed=1)
+    (pytester.path / "spec/conftest.py").write_text(
+        "import factories\n"
+    )  # the fix, pasted
+    pytester.runpytest("-p", "no:randomly").assert_outcomes(passed=2)
 
 
 def test_a_module_whose_name_isnt_settled_waits_for_collection_to_finish(pytester):
@@ -352,6 +358,28 @@ def test_a_module_whose_name_isnt_settled_waits_for_collection_to_finish(pyteste
         },
     )
     pytester.runpytest("-p", "no:randomly").assert_outcomes(passed=2)
+
+
+def test_a_package_module_a_sys_path_entry_inside_its_package_reaches_waits(pytester):
+    # spec/ is both a package and on sys.path: spec.factories and factories are one file.
+    pytester.makeini("[pytest]\npythonpath = spec\n")
+    write(
+        pytester,
+        {
+            "spec/__init__.py": "",
+            "spec/factories.py": USER,
+            "spec/test_a.py": "import pytest\nfrom factory_bot import build\n\n"
+            + WHILE_COLLECTING["parametrize"],
+            "spec/test_b.py": (
+                "from factories import patron\nfrom factory_bot import build\n\n"
+                "def test_b():\n    assert build(patron) == {'name': 'u'}\n"
+            ),
+        },
+    )
+    result = pytester.runpytest("-p", "no:randomly", "--continue-on-collection-errors")
+    result.assert_outcomes(passed=1, errors=1)
+    tracebacks = [x for x in result.stdout.lines if x.startswith("E ")]
+    assert any("can't import spec/factories.py" in x for x in tracebacks), tracebacks
 
 
 def test_a_later_miss_looks_again_once_sys_path_has_changed(pytester):
