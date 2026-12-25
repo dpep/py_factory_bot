@@ -87,7 +87,7 @@ class CreateTests(TestCase):
         for strategy in ("build", "create"):
             with pytest.raises(LintError) as e:
                 lint("a_payload", "b_payload", strategy=strategy)
-            assert [x.call for x in e.value.failures] == [f"{strategy}('a_payload')"]
+            assert [x.call for x in e.value.failures] == ["build('a_payload')"]
 
     def test_lint_with_a_database_suggests_no_build(self):
         @factory(Book)

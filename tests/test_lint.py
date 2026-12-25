@@ -7,6 +7,7 @@ from factory_bot import (
     FactoryError,
     LintError,
     _core,
+    after_build,
     after_create,
     association,
     build,
@@ -71,16 +72,16 @@ def test_lint_reports_every_failing_build_as_a_call_to_reproduce():
     where = f"test_lint.py:{line_of('# guest(parent=user).email')}"
     assert str(info.value) == (
         "lint: 3 of 5 builds failed:\n"
-        "  create('user', 'broken'): TypeError: User.__init__() got an unexpected keyword argument 'nmae' (while building factory 'user')\n"
-        f"  create('guest'): FactoryError: Factory 'guest': 'email' depends on 'frist', which is not defined. ({where})\n"
-        f"  create('guest', 'broken'): FactoryError: Factory 'guest': 'email' depends on 'frist', which is not defined. ({where})"
+        "  build('user', 'broken'): TypeError: User.__init__() got an unexpected keyword argument 'nmae' (while building factory 'user')\n"
+        f"  build('guest'): FactoryError: Factory 'guest': 'email' depends on 'frist', which is not defined. ({where})\n"
+        f"  build('guest', 'broken'): FactoryError: Factory 'guest': 'email' depends on 'frist', which is not defined. ({where})"
     )
     group = info.value.__cause__
     assert isinstance(group, ExceptionGroup)
     assert [e.__notes__[-1] for e in group.exceptions] == [
-        "factory_bot.lint: create('user', 'broken')",
-        "factory_bot.lint: create('guest')",
-        "factory_bot.lint: create('guest', 'broken')",
+        "factory_bot.lint: build('user', 'broken')",
+        "factory_bot.lint: build('guest')",
+        "factory_bot.lint: build('guest', 'broken')",
     ]
 
 
@@ -143,7 +144,7 @@ def test_lint_for_some_factories_covers_only_those_and_their_traits():
 
     with pytest.raises(
         FactoryError,
-        match=r"^lint: 1 of 2 builds failed:\n  create\('user', 'broken'\)",
+        match=r"^lint: 1 of 2 builds failed:\n  build\('user', 'broken'\)",
     ):
         lint(user)
     with pytest.raises(TypeError, match="traits"):
@@ -176,7 +177,7 @@ def test_lint_uses_up_sequence_numbers_like_any_build():
         f.n = sequence(lambda n: n)
 
     lint()
-    assert build("post")["n"] > 1
+    assert build("post")["n"] == 2
 
 
 def test_lint_with_nothing_registered_says_to_import_the_factories(monkeypatch):
@@ -343,3 +344,18 @@ def test_lint_suggests_no_database_fix_for_its_own_errors():
     with pytest.raises(LintError) as info:
         lint()
     assert "Every call failed" not in str(info.value)
+
+
+def test_lint_builds_a_dict_factory_once():
+    calls = []
+
+    @factory(dict)
+    def event():
+        f.kind = "signup"
+
+        @after_build
+        def _(obj):
+            calls.append(obj)
+
+    assert lint() == ["build('event')"]
+    assert len(calls) == 1

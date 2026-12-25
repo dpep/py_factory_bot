@@ -299,11 +299,15 @@ def without_lines(text):
 
 
 def test_the_lint_error_sample():
-    @factory(dict)
+    class Row(dict):
+        def save(self):
+            pass
+
+    @factory(Row)
     def user():
         f.name = "Ann"
 
-    @factory(dict)
+    @factory(Row)
     def guest():
         f.name = "Ann"
 
@@ -311,7 +315,7 @@ def test_the_lint_error_sample():
         def vip():
             f.discount = lambda: 1 / 0
 
-    @factory(dict)
+    @factory(Row)
     def ghost():
         f.name = lambda nmae: nmae
 

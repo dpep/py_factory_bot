@@ -267,19 +267,26 @@ def lint(
     def label(strategy, name, case):
         return f"{strategy}({', '.join(map(repr, (name, *case)))})"
 
+    def strategy_for(d):
+        # A model class nothing saves is built by every real call, so build it once here.
+        model = d.resolved_model()
+        if isinstance(model, type) and _nothing_saves(model, _savers()):
+            return "build"
+        return strategy
+
     calls = {
-        label(strategy, d.name, case): (d.name, case)
+        label(strategy_for(d), d.name, case): (strategy_for(d), d.name, case)
         for d in definitions
         for case in [(), *((t,) for t in d.visible_traits())]
     }
     failures, checked = [], []
-    for call, (name, case) in calls.items():
+    for call, (run, name, case) in calls.items():
         try:
-            _lint_run(strategy, name, case)
+            _lint_run(run, name, case)
         except Exception as e:  # noqa: BLE001  # reporting every failure is the point
             error = e
             # A factory nothing can save is used with build, so that's the call to check.
-            if strategy == "create" and getattr(e, _UNSAVEABLE, False):
+            if run == "create" and getattr(e, _UNSAVEABLE, False):
                 try:
                     if _builds_unsaveable(name, case):
                         checked.append(label("build", name, case))
