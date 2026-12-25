@@ -71,6 +71,24 @@ class CreateTests(TestCase):
         assert lint("payload") == ["build('payload')"]  # a dict: nothing saves it
         assert Book.objects.count() == 1  # payload's book is only built
 
+    def test_lint_build_keeps_going_after_an_association_create_is_rejected(self):
+        @factory(Book)
+        def authorless():
+            f.title = "Orphan"
+
+        @factory(dict)
+        def a_payload():
+            f.book = association.create("authorless")
+
+        @factory(dict)
+        def b_payload():
+            f.author = association.create("author")
+
+        for strategy in ("build", "create"):
+            with pytest.raises(LintError) as e:
+                lint("a_payload", "b_payload", strategy=strategy)
+            assert [x.call for x in e.value.failures] == [f"{strategy}('a_payload')"]
+
     def test_create_inserts_rather_than_overwrite_a_taken_pk(self):
         ann = create("author")
         with pytest.raises(IntegrityError), transaction.atomic():

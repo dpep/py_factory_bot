@@ -798,7 +798,7 @@ With `MappedAsDataclass` models, a field declared `init=False` isn't a construct
 
 ### Checking every factory
 
-`lint()` creates every factory once, then once with each of its traits, and returns the calls it made: `["create('user')", "create('user', 'admin')", ...]`. A factory whose object nothing can save ([Saving](#saving)), such as a dict, is checked with `build` instead and listed as `build('payload')`.
+`lint()` creates every factory once, then once with each of its traits, and returns the calls it made: `["create('user')", "create('user', 'admin')", ...]`. A factory whose object nothing can save ([Saving](#saving)), such as a dict, is checked with `build` instead and listed, or reported when it fails, as `build('payload')`.
 
 Creating catches what only the database sees: a check constraint, a `save()` override or signal that raises, a NOT NULL column left unset that has no default, and a unique column that two rows share, once lint has created a second. Django fills an unset `CharField` with `''`, so leaving one out passes until a unique constraint meets the second `''`. Django's test teardown then checks deferred foreign keys, naming the table and row. If any fail, it raises one `LintError` listing them:
 

@@ -277,17 +277,20 @@ def lint(
         try:
             _lint_run(strategy, name, case)
         except Exception as e:  # noqa: BLE001  # reporting every failure is the point
+            error = e
             # A factory nothing can save is used with build, so that's the call to check.
-            if (
-                strategy == "create"
-                and getattr(e, _UNSAVEABLE, False)
-                and _builds_unsaveable(name, case)
-            ):
-                checked.append(label("build", name, case))
-                continue
-            e.add_note(f"factory_bot.lint: {call}")
-            location = getattr(e, _LOCATION, None)
-            failures.append(LintError.Failure(call, name, case, e, location))
+            if strategy == "create" and getattr(e, _UNSAVEABLE, False):
+                try:
+                    if _builds_unsaveable(name, case):
+                        checked.append(label("build", name, case))
+                        continue
+                except Exception as build_error:  # noqa: BLE001
+                    # A build that fails to save something fails as the create did.
+                    if not getattr(build_error, _UNSAVEABLE, False):
+                        call, error = label("build", name, case), build_error
+            error.add_note(f"factory_bot.lint: {call}")
+            location = getattr(error, _LOCATION, None)
+            failures.append(LintError.Failure(call, name, case, error, location))
         else:
             checked.append(call)
     if failures:
@@ -314,18 +317,14 @@ def _lint_line(error):
 
 
 def _lint_run(strategy, name, case):
-    # A savepoint opens a transaction, and a build must not touch the database.
-    with _savepoint() if strategy == "create" else contextlib.nullcontext():
+    # A build saves too, through association.create or the model's own function.
+    with _savepoint():
         return _run(strategy, name, case, {})
 
 
 def _builds_unsaveable(name, case):
-    """Whether build makes it, and nothing could save what it makes."""
-    try:
-        obj = _lint_run("build", name, case)
-    except Exception:  # noqa: BLE001  # the create's error is the one to report
-        return False
-    return _nothing_saves(obj, _savers())
+    """Whether nothing could save what build makes. Raises what the build raises."""
+    return _nothing_saves(_lint_run("build", name, case), _savers())
 
 
 # Markers are typed `object`: opaque, good only for handing back to factory_bot.

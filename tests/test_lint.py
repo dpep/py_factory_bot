@@ -18,6 +18,7 @@ from factory_bot import (
     persist_with,
     sequence,
     trait,
+    transient,
 )
 
 
@@ -269,6 +270,30 @@ def test_lint_builds_a_factory_nothing_saves_with_its_associations():
     checked = lint(order_payload)
     assert sent == []  # a built object gets no after_create
     assert checked == ["build('order_payload')"]
+
+
+def test_lint_reports_the_build_of_a_factory_nothing_saves_when_it_fails():
+    @dataclass
+    class Account:
+        id: int | None = None
+
+        def save(self):
+            self.id = 1
+
+    @factory(Account)
+    def account():
+        pass
+
+    @factory(dict)
+    def payload():
+        f.account = transient(association(account))
+        f.ref = lambda account: account.id + 1  # a built account has no id
+
+    with pytest.raises(LintError) as info:
+        lint(payload)
+    [failure] = info.value.failures
+    assert failure.call == "build('payload')"
+    assert isinstance(failure.error, TypeError)
 
 
 def test_lint_lines_name_the_factory_whose_save_failed():
