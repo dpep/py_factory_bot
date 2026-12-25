@@ -9,7 +9,7 @@
 
 ### Changed
 
-- `fake` values made while collecting, in a class body or `parametrize`, draw from a stream seeded by their test module, so a subset run gets the same values, and test ids, as the whole suite. They differ from 0.4.0's.
+- `fake` values made in a test module's own body while collecting, in a class body or `parametrize`, draw from a stream seeded by that module, so a subset run gets the same values, and test ids, as the whole suite. Values made in a helper module several test modules import, or in a conftest.py, still depend on which test module was collected first. They differ from 0.4.0's.
 
 ## 0.4.0 - 2026-12-24
 
