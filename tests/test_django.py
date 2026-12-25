@@ -89,6 +89,15 @@ class CreateTests(TestCase):
                 lint("a_payload", "b_payload", strategy=strategy)
             assert [x.call for x in e.value.failures] == [f"{strategy}('a_payload')"]
 
+    def test_lint_with_a_database_suggests_no_build(self):
+        @factory(Book)
+        def authorless():
+            f.title = "Orphan"
+
+        with pytest.raises(LintError) as e:
+            lint("authorless")
+        assert "Every call failed" not in str(e.value)
+
     def test_create_inserts_rather_than_overwrite_a_taken_pk(self):
         ann = create("author")
         with pytest.raises(IntegrityError), transaction.atomic():

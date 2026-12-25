@@ -186,6 +186,22 @@ def test_lint_keeps_going_after_a_rejected_row(session):
     assert count(session, Book) == 1
 
 
+def test_lint_isolates_its_first_call_in_a_session_that_hasnt_begun(engine):
+    with rolled_back(engine) as session:
+        persist_with(session)
+
+        @factory(Author)
+        def nameless():
+            f.name = None
+
+        with pytest.raises(LintError) as e:
+            lint("nameless", "book")
+        assert [x.call for x in e.value.failures] == ["create('nameless')"]
+        assert "Every call failed" not in str(e.value)
+    with Session(engine) as fresh:
+        assert count(fresh, Book) == count(fresh, Author) == 0
+
+
 def test_lint_leaves_a_sqlalchemy_model_with_no_persist_with_loud():
     with pytest.raises(LintError, match=r"call build\(author\)"):
         lint("author")
@@ -196,6 +212,17 @@ def test_lint_leaves_nothing_behind_once_the_session_rolls_back(engine):
         persist_with(session)
         lint("book")  # on SQLite, a savepoint opened here would commit on release
         session.rollback()
+    with Session(engine) as fresh:
+        assert count(fresh, Book) == count(fresh, Author) == 0
+
+
+def test_lint_leaves_nothing_behind_in_a_session_joined_without_a_savepoint(engine):
+    with engine.connect() as connection:
+        transaction = connection.begin()
+        with Session(bind=connection) as session:
+            persist_with(session)
+            lint("book")  # on SQLite, a savepoint opened here would commit on release
+        transaction.rollback()
     with Session(engine) as fresh:
         assert count(fresh, Book) == count(fresh, Author) == 0
 

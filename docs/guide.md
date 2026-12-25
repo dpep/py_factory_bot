@@ -810,7 +810,7 @@ LintError: lint: 3 of 5 builds failed:
   create('ghost', 'vip'): FactoryError: Factory 'ghost': 'name' depends on 'nmae', which is not defined. Did you mean 'name'? (factories.py:20)
 ```
 
-Each line names the factory the error happened in, so a unique collision reached through `loan` says `while saving factory 'book'`. When every call fails and none is a `FactoryError`, the message ends by suggesting `lint(strategy="build")`, for a test with no database.
+Each line names the factory the error happened in, so a unique collision reached through `loan` says `while saving factory 'book'`. Each call runs in a savepoint of the test's open transaction, so a row the database rejects fails that call alone. A SQLAlchemy session's transaction counts once the session has begun, or from the start with the [fixture above](#sqlalchemy-fixtures). When every call fails, none is a `FactoryError`, and there is no open test transaction, the message ends by suggesting `lint(strategy="build")`, for a test with no database.
 
 A script can act on its `failures` instead of the text. Each has the `call`, its `factory` and `traits`, the `error`, and the `location`: the `file:line` of the attribute or callback that failed, or `None` when the model rejected the call.
 

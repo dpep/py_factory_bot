@@ -295,11 +295,12 @@ def lint(
             checked.append(call)
     if failures:
         lines = "".join(f"\n  {x.call}: {_lint_line(x.error)}" for x in failures)
-        # factory_bot's own errors aren't a missing database
+        # factory_bot's own errors aren't a missing database, and a test transaction is a database
         if (
             strategy == "create"
             and not checked
             and not any(isinstance(x.error, FactoryError) for x in failures)
+            and not _test_transactions()
         ):
             lines += '\nEvery call failed. With no database, lint(strategy="build") checks without one.'
         raise LintError(
@@ -1512,26 +1513,46 @@ def _is_session(obj):
 
 @contextlib.contextmanager
 def _savepoint():
-    """A savepoint in each open test transaction, so one database error doesn't abort the rest.
-
-    Django's and SQLAlchemy's, found through sys.modules: factory_bot never imports an ORM.
-    """
+    """A savepoint in each open test transaction, so one database error doesn't abort the rest."""
     with contextlib.ExitStack() as stack:
-        db = sys.modules.get("django.db")
-        if db is not None and sys.modules["django.conf"].settings.configured:
-            for connection in db.connections.all():
-                if connection.in_atomic_block:
-                    stack.enter_context(db.transaction.atomic(using=connection.alias))
-        for saver in _savers():
-            if (session := _session_of(saver)) is None:
-                continue
-            if callable(session):  # a scoped_session: ask the Session behind it
-                session: Any = session()
-            # Not one that hasn't begun: on SQLite the savepoint would be the outermost
-            # transaction, and releasing it would commit.
-            if session.in_transaction():
-                stack.enter_context(session.begin_nested())
+        for begin in _test_transactions():
+            stack.enter_context(begin())
         yield
+
+
+def _test_transactions():
+    """A savepoint opener for each open Django or SQLAlchemy test transaction.
+
+    Found through sys.modules: factory_bot never imports an ORM.
+    """
+    openers = []
+    db = sys.modules.get("django.db")
+    if db is not None and sys.modules["django.conf"].settings.configured:
+        for connection in db.connections.all():
+            if connection.in_atomic_block:
+                openers.append(
+                    functools.partial(db.transaction.atomic, using=connection.alias)
+                )
+    for saver in _savers():
+        if (session := _session_of(saver)) is None:
+            continue
+        if callable(session):  # a scoped_session: ask the Session behind it
+            session: Any = session()
+        if _in_test_transaction(session):
+            openers.append(session.begin_nested)
+    return openers
+
+
+def _in_test_transaction(session):
+    # Not a session that would begin a transaction of its own: on SQLite the savepoint would
+    # be the outermost, and releasing it would commit. One that begins as a savepoint of its
+    # bind's open transaction, as the documented fixture's does, keeps ours inside its own.
+    bind = session.bind
+    return session.in_transaction() or (
+        getattr(session, "join_transaction_mode", None) == "create_savepoint"
+        and isinstance(bind, sys.modules["sqlalchemy.engine"].Connection)
+        and bind.in_transaction()
+    )
 
 
 def _session_of(saver) -> Any:
