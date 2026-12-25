@@ -163,6 +163,6 @@ def test_a_sequence_whose_first_parameter_names_an_attribute_is_an_error():
     assert re.fullmatch(
         r"Factory 'page': 'slug' is a sequence, whose first parameter is the counter,"
         r" so 'title' gets the number, not the attribute\. Put the counter first:"
-        r" sequence\(lambda n, title: \.\.\.\) \(test_sequences\.py:\d+\)",
+        r" sequence\(lambda n, title: \.\.\.\) \(tests/test_sequences\.py:\d+\)",
         str(excinfo.value),
     )

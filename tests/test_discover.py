@@ -336,6 +336,27 @@ def test_a_factory_outside_a_package_while_collecting_says_how_to_fix_it(pyteste
     pytester.runpytest("-p", "no:randomly").assert_outcomes(passed=2)
 
 
+def test_a_broken_factory_module_while_collecting_shows_only_its_error(pytester):
+    write(
+        pytester,
+        {
+            "app/__init__.py": "",
+            "app/factories.py": "1 / 0\n",
+            "app/test_users.py": "from factory_bot import build\n\nPATRON = build('patron')\n",
+        },
+    )
+    result = pytester.runpytest("-p", "no:randomly")
+    result.stdout.fnmatch_lines(
+        [
+            (
+                "E   factory_bot.FactoryError: factory_bot_modules: importing app/factories.py"
+                " failed: ZeroDivisionError: division by zero (app/factories.py:1).*"
+            )
+        ]
+    )
+    assert "pytest_plugin.py" not in result.stdout.str()
+
+
 def test_a_module_whose_name_isnt_settled_waits_for_collection_to_finish(pytester):
     # When test_a.py looks up order, only the rootdir reaches units/factories/users.py, as
     # units.factories.users; collecting units/test_users.py then puts units/ on sys.path,

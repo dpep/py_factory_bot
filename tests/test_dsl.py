@@ -46,7 +46,9 @@ def test_a_trait_inside_a_trait_is_rejected():
 
 
 def test_a_duplicate_trait_name_is_rejected():
-    message = r"^Factory 'user': trait 'admin' is already defined \(test_dsl\.py:\d+\)$"
+    message = (
+        r"^Factory 'user': trait 'admin' is already defined \(tests/test_dsl\.py:\d+\)$"
+    )
     with pytest.raises(FactoryError, match=message):
 
         @factory(dict)
@@ -259,7 +261,7 @@ def test_threads_defining_factories_at_once_do_not_cross_talk():
 
 def test_factory_boy_class_meta_in_a_body_is_refused():
     message = (
-        r"^Factory 'user': class Meta \(test_dsl\.py:\d+\) does nothing inside def user:"
+        r"^Factory 'user': class Meta \(tests/test_dsl\.py:\d+\) does nothing inside def user:"
         r" name the model in @factory\(Model\), and save with persist_with\(\.\.\.\)$"
     )
     with pytest.raises(FactoryError, match=message):
@@ -272,7 +274,7 @@ def test_factory_boy_class_meta_in_a_body_is_refused():
 
 def test_factory_boy_class_params_in_a_trait_is_refused():
     message = (
-        r"^Factory 'user': class Params \(test_dsl\.py:\d+\) does nothing inside def admin:"
+        r"^Factory 'user': class Params \(tests/test_dsl\.py:\d+\) does nothing inside def admin:"
         r" declare a transient with f\.name = transient\(default\), and a trait with @trait$"
     )
     with pytest.raises(FactoryError, match=message):
@@ -287,7 +289,7 @@ def test_factory_boy_class_params_in_a_trait_is_refused():
 
 def test_a_create_classmethod_in_a_body_is_refused():
     message = (
-        r"^Factory 'user': def _create \(test_dsl\.py:\d+\) does nothing inside def user:"
+        r"^Factory 'user': def _create \(tests/test_dsl\.py:\d+\) does nothing inside def user:"
         r" save with persist_with\(\.\.\.\)$"
     )
     with pytest.raises(FactoryError, match=message):
@@ -301,7 +303,7 @@ def test_a_create_classmethod_in_a_body_is_refused():
 
 def test_an_undecorated_hook_in_a_body_is_refused():
     message = (
-        r"^Factory 'user': def password \(test_dsl\.py:\d+\) is never used inside def user:"
+        r"^Factory 'user': def password \(tests/test_dsl\.py:\d+\) is never used inside def user:"
         r" decorate it with @after_build or @after_create \(or @trait\),"
         r" or use it, as in f\.password = password$"
     )

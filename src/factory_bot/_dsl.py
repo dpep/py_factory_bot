@@ -5,7 +5,6 @@ import datetime
 import dis
 import inspect
 import linecache
-import os
 import random
 import reprlib
 import secrets
@@ -27,6 +26,7 @@ from ._core import (
     _is_factory_boy,
     _lookup,
     _name_of,
+    _path,
     _refuse_factory_boy_declaration,
     _refuse_object_as_id,
     _register,
@@ -282,9 +282,7 @@ def _check_nothing_dead(definition, body, instructions):
         name = nested.co_name
         # A class body's code is the one that stores __qualname__.
         what = f"class {name}" if "__qualname__" in nested.co_names else f"def {name}"
-        where = (
-            f"{what} ({os.path.basename(nested.co_filename)}:{nested.co_firstlineno})"
-        )
+        where = f"{what} ({_path(nested.co_filename)}:{nested.co_firstlineno})"
         if name in _IGNORED:
             raise FactoryError(
                 f"{where} does nothing inside def {body.__name__}: {_IGNORED[name]}"

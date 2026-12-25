@@ -273,7 +273,7 @@ def test_a_failing_persist_with_names_where_it_was_set():
         create(thing)
     persist_with(None)
     assert excinfo.value.__notes__[-1].startswith(
-        "while saving factory 'thing' with persist_with(broken) (test_create.py:"
+        "while saving factory 'thing' with persist_with(broken) (tests/test_create.py:"
     )
 
 
@@ -340,5 +340,5 @@ def test_a_failing_session_is_named_as_an_instance():
         create(thing)
     persist_with(None)
     assert excinfo.value.__notes__[-1].startswith(
-        "while saving factory 'thing' with persist_with(session) (test_create.py:"
+        "while saving factory 'thing' with persist_with(session) (tests/test_create.py:"
     )

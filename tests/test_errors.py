@@ -292,7 +292,7 @@ def test_an_error_in_a_lazy_attribute_names_the_factory_attribute_and_line():
         build("user")
     assert len(notes(excinfo)) == 1
     assert re.fullmatch(
-        r"while building factory 'user', attribute 'email' \(test_errors\.py:\d+\)",
+        r"while building factory 'user', attribute 'email' \(tests/test_errors\.py:\d+\)",
         notes(excinfo)[0],
     )
 
@@ -354,7 +354,7 @@ def test_an_error_in_a_callback_names_the_factory_and_callback():
     with pytest.raises(KeyError) as excinfo:
         build("user")
     assert re.fullmatch(
-        r"while building factory 'user', callback 'explode' \(test_errors\.py:\d+\)",
+        r"while building factory 'user', callback 'explode' \(tests/test_errors\.py:\d+\)",
         notes(excinfo)[0],
     )
 

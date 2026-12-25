@@ -183,7 +183,7 @@ def test_an_undefined_dependency_names_the_attribute_and_suggests_a_fix():
         " Did you mean 'first_name'?"
     )
     with pytest.raises(
-        FactoryError, match=rf"^{re.escape(message)} \(test_lazy\.py:\d+\)$"
+        FactoryError, match=rf"^{re.escape(message)} \(tests/test_lazy\.py:\d+\)$"
     ):
         build("broken")
 
@@ -273,7 +273,7 @@ def test_a_marker_returned_by_a_function_is_an_error(returns, message, strategy)
         str(excinfo.value),
     )
     assert re.fullmatch(
-        r"while building factory 'user', attribute 'name' \(test_lazy\.py:\d+\)",
+        r"while building factory 'user', attribute 'name' \(tests/test_lazy\.py:\d+\)",
         excinfo.value.__notes__[0],
     )
 
@@ -329,7 +329,7 @@ def test_an_async_def_is_never_called():
         build("thing")
     assert re.fullmatch(
         r"Factory 'thing': 'a' is an async def, so calling it gives a coroutine, not a value\."
-        r" Use a plain def, or await it outside the build and pass the result\. \(test_lazy\.py:\d+\)",
+        r" Use a plain def, or await it outside the build and pass the result\. \(tests/test_lazy\.py:\d+\)",
         str(excinfo.value),
     )
 
@@ -371,7 +371,7 @@ def test_a_generator_function_is_never_called():
         build("thing")
     assert re.fullmatch(
         r"Factory 'thing': 'c' is a generator function, so calling it gives a generator, not a value\."
-        r" Return a list instead, or wrap it in a lambda to store the generator\. \(test_lazy\.py:\d+\)",
+        r" Return a list instead, or wrap it in a lambda to store the generator\. \(tests/test_lazy\.py:\d+\)",
         str(excinfo.value),
     )
     assert next(build("thing", c=None)["b"]) == 1
@@ -403,7 +403,7 @@ def test_a_coroutine_returned_from_any_function_is_an_error():
         build("thing")
     assert re.fullmatch(
         r"Factory 'thing': 'a' returned a coroutine, not a value\."
-        r" Await it outside the build and pass the result\. \(test_lazy\.py:\d+\)",
+        r" Await it outside the build and pass the result\. \(tests/test_lazy\.py:\d+\)",
         str(excinfo.value),
     )
 
@@ -418,7 +418,7 @@ def test_a_default_on_a_parameter_named_after_an_attribute_is_an_error():
         build(user, first_name="Bea")
     assert re.fullmatch(
         r"Factory 'user': 'email' gives parameter 'first_name' a default, so it's never filled"
-        r" from the attribute\. Drop the default: lambda first_name: \.\.\. \(test_lazy\.py:\d+\)",
+        r" from the attribute\. Drop the default: lambda first_name: \.\.\. \(tests/test_lazy\.py:\d+\)",
         str(excinfo.value),
     )
 

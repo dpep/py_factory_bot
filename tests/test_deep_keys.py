@@ -308,7 +308,7 @@ def test_a_deep_key_naming_a_trait_says_to_pass_the_association_with_what_its_la
     assert message.startswith(
         "Factory 'step': template__welcome=: 'welcome' is a trait of 'template',"
         " and a deep key sets an attribute. To apply the trait, pass the whole association,"
-        " keeping what its declaration (test_deep_keys.py:"
+        " keeping what its declaration (tests/test_deep_keys.py:"
     )
     assert message.endswith(
         " passes: template=association('template', 'welcome', company=<value>)"

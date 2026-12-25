@@ -122,7 +122,7 @@ def test_a_failed_save_names_the_persist_with_that_raised(broken, row):
     with pytest.raises(RuntimeError) as excinfo:
         create(row)
     assert excinfo.value.__notes__[-1].startswith(
-        "while saving factory 'row' with persist_with(_broken_save) (test_save.py:"
+        "while saving factory 'row' with persist_with(_broken_save) (tests/test_save.py:"
     )
 
 

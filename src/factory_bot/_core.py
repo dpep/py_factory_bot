@@ -40,6 +40,8 @@ _import_hint: str | None = None
 # Set by the pytest plugin while collecting: imports what factory modules it can, before a
 # lookup by name gives up.
 _on_miss: Callable[[], None] | None = None
+# Set by the pytest plugin to its rootdir: messages show paths relative to it, else to the cwd.
+_root: str | None = None
 _sequences: weakref.WeakSet["_Sequence"] = weakref.WeakSet()
 # What is running right now, innermost last: factory and trait bodies (definition time), and
 # builds. Immutable tuples, so a thread or task that copied the context never sees another's pushes.
@@ -656,7 +658,7 @@ def _register(definition):
         if reloaded and same_file and first.__module__ == again.__module__:
             _registry[definition.name] = definition
             return
-        same_line = _where(first, full=True) == _where(again, full=True)
+        same_line = _where(first) == _where(again)
         if same_line and first.__module__ != again.__module__:
             fix = (
                 f": the same file was imported twice, as {first.__module__!r}"
@@ -666,9 +668,9 @@ def _register(definition):
             fix = ". To redefine it, e.g. in a REPL, call clear_factories() first."
         else:
             fix = ". Give one another name, or define it once and import it where it's used."
-        again_at = "" if same_line else f", and again{_where(again, full=True)}"
+        again_at = "" if same_line else f", and again{_where(again)}"
         raise FactoryError(
-            f"Factory {definition.name!r} is already defined{_where(first, full=True)}{again_at}{fix}"
+            f"Factory {definition.name!r} is already defined{_where(first)}{again_at}{fix}"
         )
     _registry[definition.name] = definition
 
@@ -2326,20 +2328,25 @@ def _suggest(name, options, cutoff=0.6):
 def _caller_site(depth=1):
     """file:line of the code that called the function calling this, depth frames further out."""
     frame = sys._getframe(depth + 1)
-    return f"{os.path.basename(frame.f_code.co_filename)}:{frame.f_lineno}"
+    return f"{_path(frame.f_code.co_filename)}:{frame.f_lineno}"
 
 
-def _where(fn, full=False):
-    location = _location(fn, full)
+def _path(filename):
+    """A file as messages show it: relative to the project root when inside it."""
+    root = os.path.join(_root or os.getcwd(), "")
+    return filename.removeprefix(root)
+
+
+def _where(fn):
+    location = _location(fn)
     return f" ({location})" if location else ""
 
 
-def _location(fn, full=True):
+def _location(fn):
     code = getattr(fn, "__code__", None)
     if not isinstance(code, types.CodeType):  # a Mock(spec=func) has a fake one
         return None
-    path = code.co_filename if full else os.path.basename(code.co_filename)
-    return f"{path}:{code.co_firstlineno}"
+    return f"{_path(code.co_filename)}:{code.co_firstlineno}"
 
 
 # Exceptions can't be weakly referenced, so the failing function's line rides on the exception.

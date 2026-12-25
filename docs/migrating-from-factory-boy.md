@@ -94,7 +94,7 @@ A mistyped parameter name fails like this:
 
 <!-- doctest: usrname -->
 ```
-FactoryError: Factory 'user': 'email' depends on 'usrname', which is not defined. Did you mean 'username'? (factories.py:24)
+FactoryError: Factory 'user': 'email' depends on 'usrname', which is not defined. Did you mean 'username'? (tests/factories.py:24)
 ```
 
 

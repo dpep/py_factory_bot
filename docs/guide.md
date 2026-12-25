@@ -805,12 +805,12 @@ Creating catches what only the database sees: a check constraint, a `save()` ove
 <!-- doctest: lint-error -->
 ```
 LintError: lint: 3 of 5 builds failed:
-  create('guest', 'vip'): ZeroDivisionError: division by zero (while building factory 'guest', attribute 'discount' (factories.py:14))
-  create('ghost'): FactoryError: Factory 'ghost': 'name' depends on 'nmae', which is not defined. Did you mean 'name'? (factories.py:20)
-  create('ghost', 'vip'): FactoryError: Factory 'ghost': 'name' depends on 'nmae', which is not defined. Did you mean 'name'? (factories.py:20)
+  create('guest', 'vip'): ZeroDivisionError: division by zero (while building factory 'guest', attribute 'discount' (tests/factories.py:14))
+  create('ghost'): FactoryError: Factory 'ghost': 'name' depends on 'nmae', which is not defined. Did you mean 'name'? (tests/factories.py:20)
+  create('ghost', 'vip'): FactoryError: Factory 'ghost': 'name' depends on 'nmae', which is not defined. Did you mean 'name'? (tests/factories.py:20)
 ```
 
-Each line names the factory the error happened in, so a unique collision reached through `loan` says `while saving factory 'book'`. When the column is one the factory gives the same value every build, the line ends with the fix, as `create()`'s error does: `Factory 'book': attribute 'isbn' (factories.py:9) is the same for every book, and another row already has it, so the unique constraint on library_book.isbn refuses it. Make it unique per object: f.isbn = sequence(lambda n: f"978{n}")`. Each call runs in a savepoint of the test's open transaction, so a row the database rejects fails that call alone. A SQLAlchemy session's transaction counts once the session has begun, or from the start with the [fixture above](#sqlalchemy-fixtures). When every call fails as a `create`, none with a `FactoryError`, and there is no open test transaction, the message ends by suggesting `lint(strategy="build")`, for a test with no database.
+Each line names the factory the error happened in, so a unique collision reached through `loan` says `while saving factory 'book'`. When the column is one the factory gives the same value every build, the line ends with the fix, as `create()`'s error does: `Factory 'book': attribute 'isbn' (tests/factories.py:9) is the same for every book, and another row already has it, so the unique constraint on library_book.isbn refuses it. Make it unique per object: f.isbn = sequence(lambda n: f"978{n}")`. Each call runs in a savepoint of the test's open transaction, so a row the database rejects fails that call alone. A SQLAlchemy session's transaction counts once the session has begun, or from the start with the [fixture above](#sqlalchemy-fixtures). When every call fails as a `create`, none with a `FactoryError`, and there is no open test transaction, the message ends by suggesting `lint(strategy="build")`, for a test with no database.
 
 A script can act on its `failures` instead of the text. Each has the `call`, its `factory` and `traits`, the `error`, and the `location`: the `file:line` of the attribute or callback that failed, or `None` when the model rejected the call.
 
@@ -857,8 +857,8 @@ The `factory_bot` logger writes one line per object built, with associations ind
 
 <!-- skip-doctest -->
 ```
-create user ['admin'] overrides=[email] 60µs saved by persist_with(session) (conftest.py:12)
-  create account 9µs saved by persist_with(session) (conftest.py:12)
+create user ['admin'] overrides=[email] 60µs saved by persist_with(session) (tests/conftest.py:12)
+  create account 9µs saved by persist_with(session) (tests/conftest.py:12)
 ```
 
 Each line gives the strategy, the factory, its traits, the names of overridden attributes (never their values), any sequence numbers, the time taken, and for `create`, what saved it: the `persist_with` call site, or `obj.save()`. A build that raises logs nothing; the exception's notes carry that context instead. It's standard `logging`, with no flag of its own, so `--log-level=DEBUG` shows other libraries' DEBUG lines too; add a logging filter if they get in the way.

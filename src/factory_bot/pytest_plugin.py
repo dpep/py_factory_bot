@@ -4,7 +4,6 @@ it; optionally reset sequences; list the factories with --factories. Disable wit
 
 import functools
 import json
-from pathlib import Path
 
 import pytest
 
@@ -47,6 +46,7 @@ def pytest_cmdline_main(config):
 def pytest_configure(config):
     # Fake values made while collecting, e.g. in parametrize, are part of test ids.
     fake.seed(f"{_seed(config)}:collection")
+    _core._root = str(config.rootpath)
     if config.getini("factory_bot_modules"):
         config.stash[_FILES] = functools.cache(_discover._files)
         _core._on_miss = _while_collecting(config)
@@ -57,6 +57,7 @@ def _while_collecting(config):
     settled by now: collecting a test module can settle one without changing sys.path."""
 
     def on_miss():
+        __tracebackhide__ = True
         # A miss inside a factory module then fails as it would after collection.
         _core._on_miss = None
         try:
@@ -84,6 +85,7 @@ def pytest_collection_finish(session):
 
 
 def _import_factory_modules(config, *, settled_only=False):
+    __tracebackhide__ = True
     root = config.rootpath
     toml = config.inipath is not None and config.inipath.suffix == ".toml"
     where = config.inipath.name if config.inipath else "the pytest config"
@@ -103,14 +105,16 @@ def _import_factory_modules(config, *, settled_only=False):
             files=config.stash[_FILES],
         )
     except FactoryError as e:
-        raise pytest.UsageError(
+        message = (
             f"{str(e).removesuffix('.')}. To leave it out, set factory_bot_modules in the pytest"
             " config to narrower globs, or to nothing to turn discovery off."
-        ) from None
+        )
+        # While collecting, it fails the lookup, inside the test module that made it.
+        raise (FactoryError if settled_only else pytest.UsageError)(message) from None
 
 
 def pytest_unconfigure(config):
-    _core._import_hint = _core._on_miss = None
+    _core._import_hint = _core._on_miss = _core._root = None
 
 
 def pytest_report_header(config):
@@ -182,10 +186,10 @@ def pytest_runtestloop(session):
     if not session.config.option.factories:
         return None
     write = session.config.get_terminal_writer().line
-    root, verbose = session.config.rootpath, session.config.option.verbose > 0
+    verbose = session.config.option.verbose > 0
     for d in sorted(_core._registry.values(), key=lambda d: d.name):
         parent = f" (parent: {d.parent.name})" if d.parent else ""
-        for line in _listing(d, f"{d.name}{parent}", root, "", verbose):
+        for line in _listing(d, f"{d.name}{parent}", "", verbose):
             write(line)
     return True
 
@@ -198,20 +202,20 @@ def pytest_sessionfinish(session, exitstatus):
         session.exitstatus = pytest.ExitCode.OK  # listing factories needs no tests
 
 
-def _listing(definition, label, root, indent, verbose):
+def _listing(definition, label, indent, verbose):
     """A factory or trait; under -v, its own attributes, traits and callbacks indented under it."""
-    yield f"{indent}{label}  {_relative(definition.body, root)}"
+    yield f"{indent}{label}  {_core._location(definition.body)}"
     if not verbose:
         return
     if definition.attributes:
         names = ", ".join(map(_attribute, definition.attributes.items()))
         yield f"{indent}    {names}"
     for name, t in definition.traits.items():
-        yield from _listing(t, f"trait {name}", root, indent + "    ", verbose)
+        yield from _listing(t, f"trait {name}", indent + "    ", verbose)
     for kind, callbacks in definition.callbacks.items():
         for fn in callbacks:
             name = getattr(fn, "__name__", type(fn).__name__)  # a partial has none
-            yield f"{indent}    {kind} {name}  {_relative(fn, root)}".rstrip()
+            yield f"{indent}    {kind} {name}  {_core._location(fn) or ''}".rstrip()
 
 
 def _attribute(item):
@@ -223,15 +227,3 @@ def _attribute(item):
         shown = target if isinstance(target, str) else target.__name__
         return f"{name} ({value.call} to {shown})"
     return name
-
-
-def _relative(fn, root):
-    location = _core._location(fn)
-    if location is None:  # a partial or other callable object
-        return ""
-    path, _, line = location.rpartition(":")
-    if Path(path).is_relative_to(
-        root
-    ):  # else outside rootdir, e.g. an installed package
-        path = Path(path).relative_to(root).as_posix()
-    return f"{path}:{line}"
