@@ -1603,7 +1603,17 @@ def _save(obj, savers):
         if not hasattr(obj, "save"):
             raise FactoryError(_no_save("save", obj) + ".")
         if _is_new_django_row(obj):
-            obj.save(force_insert=True)  # as objects.create() does: a taken pk raises
+            # As objects.create() does: a taken pk raises.
+            try:
+                obj.save(force_insert=True)
+            except TypeError as e:
+                # Raised by the call itself, before save() ran: it takes no force_insert.
+                if getattr(e.__traceback__, "tb_next", None) is None:
+                    e.add_note(
+                        "create saves a new Django row with save(force_insert=True), as objects.create() does:"
+                        f" make {type(obj).__name__}.save() accept **kwargs and pass them to super().save(**kwargs)"
+                    )
+                raise
         else:
             obj.save()
         return

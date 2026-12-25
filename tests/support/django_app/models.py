@@ -22,3 +22,13 @@ class Tag(models.Model):
 class Article(models.Model):
     title = models.CharField(max_length=100)
     tags = models.ManyToManyField(Tag)
+
+
+class StrictNote(Note):
+    """A save() override that takes no keywords."""
+
+    class Meta:
+        proxy = True
+
+    def save(self):
+        super().save()

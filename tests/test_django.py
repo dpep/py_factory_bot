@@ -10,7 +10,7 @@ setup()
 from django.db import IntegrityError, transaction
 from django.test import TestCase
 from factory.django import DjangoModelFactory
-from support.django_app.models import Author, Book, Note
+from support.django_app.models import Author, Book, Note, StrictNote
 
 from factory_bot import (
     FactoryError,
@@ -103,6 +103,18 @@ class CreateTests(TestCase):
         with pytest.raises(IntegrityError), transaction.atomic():
             create("author", pk=ann.pk, name="Bea")
         assert Author.objects.get(pk=ann.pk).name == "Ann"
+
+    def test_a_save_override_without_keywords_says_to_accept_them(self):
+        @factory(StrictNote)
+        def strict_note():
+            f.body = "x"
+
+        with pytest.raises(TypeError) as e:
+            create(strict_note)
+        assert e.value.__notes__[0] == (
+            "create saves a new Django row with save(force_insert=True), as objects.create() does:"
+            " make StrictNote.save() accept **kwargs and pass them to super().save(**kwargs)"
+        )
 
     def test_an_id_override_makes_no_spare_author(self):
         ann = Author.objects.create(name="Ann")
