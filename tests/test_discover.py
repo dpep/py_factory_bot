@@ -406,6 +406,23 @@ def test_a_later_miss_looks_again_once_sys_path_has_changed(pytester):
     )
 
 
+def test_a_later_miss_looks_again_once_another_package_is_imported(pytester):
+    # Under importlib, collecting pkg_b imports the package without touching sys.path.
+    for pkg, name in (("pkg_a", "patron"), ("pkg_b", "order")):
+        write(
+            pytester,
+            {
+                f"{pkg}/__init__.py": "",
+                f"{pkg}/factories.py": USER if name == "patron" else ORDER,
+                f"{pkg}/test_{pkg}.py": "from factory_bot import build\n\n"
+                f"X = build({name!r})\n\ndef test_it():\n    assert X\n",
+            },
+        )
+    pytester.runpytest("-p", "no:randomly", "--import-mode=importlib").assert_outcomes(
+        passed=2
+    )
+
+
 def test_values_built_while_collecting_are_the_same_whatever_was_collected(pytester):
     write(
         pytester,

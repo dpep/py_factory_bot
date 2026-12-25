@@ -30,15 +30,18 @@ def discover(*patterns: str, root: str | os.PathLike[str]) -> list[str]:
     )
 
 
-def import_matching(patterns, root, caller, reach, *, seed=None, settled_only=False):
+def import_matching(
+    patterns, root, caller, reach, *, seed=None, settled_only=False, files=None
+):
     """Import the matching modules; reach(directory) says how to put a directory on sys.path.
 
     With a seed, each module draws its import-time fake values from a stream of its own.
     settled_only leaves out each module whose name a later sys.path entry could still change.
+    files(root) lists the files under root, as _files does.
     """
     root = Path(root).resolve()
     matchers = [re.compile(_regex(p)) for p in patterns]
-    found, left_out = _files(root)
+    found, left_out = (files or _files)(root)
     by_file = {}  # one file reached through a symlink too is one module
     for path in found:
         if any(m.fullmatch(_relative(path, root)) for m in matchers):
