@@ -16,6 +16,7 @@ from factory_bot import (
     after_create,
     as_factory_boy,
     association,
+    build,
     create,
     create_list,
     f,
@@ -263,6 +264,23 @@ def test_create_refuses_an_object_the_session_cant_save(session, payload):
         "Factory 'payload': can't create this dict: persist_with(session)"
         f" (test_sqlalchemy.py:{line_of('persist_with(session)  # the fixture')})"
         " saves only SQLAlchemy models. To make one without saving, call build(payload)."
+    )
+
+
+def test_an_association_create_the_session_cant_save_suggests_association(session):
+    @factory(dict)
+    def meta():
+        f.k = 1
+
+    @factory(dict)
+    def form():
+        f.meta = association.create(meta)
+
+    with pytest.raises(FactoryError) as e:
+        build(form)
+    assert str(e.value).endswith(
+        "saves only SQLAlchemy models. To build it with its parent,"
+        " declare it with association(), not association.create()."
     )
 
 

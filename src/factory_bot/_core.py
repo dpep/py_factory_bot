@@ -1662,7 +1662,11 @@ def _cant_create(evaluator, obj, savers):
     else:  # an association.create under a build: building the caller creates it too
         build = None
     if not _at_bottom(savers):
-        fix = f" To make one without saving, call {build}." if build else ""
+        fix = (
+            f" To make one without saving, call {build}."
+            if build
+            else " To build it with its parent, declare it with association(), not association.create()."
+        )
         return f"can't create this {type(obj).__name__}: {_saved_by()} saves only SQLAlchemy models.{fix}"
     return (
         _no_save("create", obj, build=build)
