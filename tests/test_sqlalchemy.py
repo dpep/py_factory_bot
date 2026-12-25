@@ -309,7 +309,7 @@ def test_a_constant_on_a_unique_column_says_to_make_it_a_sequence(session):
     [hint] = unique_hint(session, "label")
     assert hint == (
         f"Factory 'label': attribute 'name' (test_sqlalchemy.py:{line_of('# label name')})"
-        " is the same for every label, so a second one breaks the unique constraint on labels.name."
+        " is the same for every label, and another row already has it, so the unique constraint on labels.name refuses it."
         ' Make it unique per object: f.name = sequence(lambda n: f"Ruby{n}")'
     )
 
@@ -322,7 +322,7 @@ def test_the_unique_hint_maps_a_column_to_its_attribute(session):
 
     [hint] = unique_hint(session, "label")
     assert "attribute 'code'" in hint
-    assert "on labels.label_code." in hint
+    assert "on labels.label_code refuses" in hint
     assert hint.endswith('f.code = sequence(lambda n: f"rb{n}")')
 
 
@@ -351,7 +351,7 @@ def test_the_unique_hint_shows_in_lint(session):
     with pytest.raises(LintError) as e:
         lint("label")
     assert str(e.value).endswith(
-        "is the same for every label, so a second one breaks the unique constraint on labels.name."
+        "is the same for every label, and another row already has it, so the unique constraint on labels.name refuses it."
         ' Make it unique per object: f.name = sequence(lambda n: f"Ruby{n}")'
     )
 

@@ -535,6 +535,7 @@ class _Definition:
             declared={n for layer in layers for n in layer.attributes},
             passed=set(passed),
             sites={n: site for layer in layers for n, site in layer.sites.items()},
+            bodies={n: layer.body for layer in layers for n in layer.sites},
             associations={
                 n
                 for n, v in definitions.items()
@@ -628,8 +629,9 @@ class _Plan:
     declared: set[str]
     # Overrides and an association's declarations: values the factory's own layers don't decide.
     passed: set[str]
-    # Where the winning layer assigned each declared attribute: file:line.
+    # Where the winning layer assigned each declared attribute: file:line, and its body.
     sites: dict[str, str]
+    bodies: dict[str, Callable[..., Any]]
     # Associations declared and not passed: attributes_for leaves them out.
     associations: set[str]
     # Associations not made because an override gave their `<name>_id`: name -> that key.
@@ -1721,10 +1723,14 @@ def _unique_hint(e, plan, obj):
             and (length is None or len(str(declared)) < length)
         ):
             site = f" ({plan.sites[name]})" if name in plan.sites else ""
+            scope = getattr(plan.bodies.get(name), "__globals__", {})
+            imported = scope.get("sequence") is sequence
             return (
                 f"Factory {plan.factory!r}: attribute {name!r}{site} is the same for every"
-                f" {plan.factory}, so a second one breaks the unique constraint on {owner}.{column}."
-                f" Make it unique per object: f.{name} = {_sequence_like(declared)}"
+                f" {plan.factory}, and another row already has it, so the unique constraint on"
+                f" {owner}.{column} refuses it. Make it unique per object"
+                f"{'' if imported else ', with `from factory_bot import sequence`'}:"
+                f" f.{name} = {_sequence_like(declared)}"
             )
     return None
 
