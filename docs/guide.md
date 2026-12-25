@@ -278,7 +278,7 @@ payload = build(task_payload, account__plan="pro")
 assert payload == {"title": "Write docs", "account_id": 1}
 ```
 
-`f.account_id = association.create(account)` would store the `Account` itself, so it's an error that shows this recipe.
+`f.account_id = association.create(account)` would store the `Account` itself. When the model has an `id` or `pk`, that's an error that shows this recipe, raised when the factory is defined, or at its first build if `account` is defined after it.
 
 To replace one at build time:
 

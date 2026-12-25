@@ -452,6 +452,7 @@ class _Definition:
         self.callbacks = {"after_build": [], "after_create": []}
         self.sites: dict[str, str] = {}  # attribute -> file:line of its f.name = ...
         self.import_run = None  # set by _register
+        self.ids_checked = False  # by _refuse_objects_as_ids
 
     def lineage(self):
         return [*(self.parent.lineage() if self.parent else []), self]
@@ -1086,6 +1087,7 @@ def _run(
         return _run_factory_boy(strategy, target, traits, overrides)
     # Outside the frame below: an unknown factory, trait or key is the caller's mistake.
     definition = _lookup(target)
+    _refuse_objects_as_ids(definition)
     for name, value in overrides.items():
         _refuse_factory_boy_declaration(name, value, target, called=False)
     plan = definition.resolve(traits, overrides, declarations, strategy)
@@ -1768,6 +1770,59 @@ def _never_evaluated(name, marker, value):
             " and take that attribute as a parameter"
         )
     return f"{marker!r} is inside a container, which never evaluates it: {fix}."
+
+
+def _refuse_object_as_id(name, value):
+    """f.author_id = association(user) stores the User, not its id. Only a factory known now to
+    make instances with an id is refused: one whose model is a function, or an id type such as
+    UUID, might make the id."""
+    head = name.removesuffix("_id")
+    if head in ("", name) or not isinstance(value, _Association):
+        return
+    target = _registry.get(value.factory) if isinstance(value.factory, str) else None
+    model = target.resolved_model() if target else None
+    if not isinstance(model, type) or (key := _id_key(model)) is None:
+        return
+    args = ", ".join(
+        [
+            value.factory,
+            *map(repr, value.traits),
+            *(f"{k}={_pasteable(v)}" for k, v in value.overrides.items()),
+        ]
+    )
+    call = f"{value.call}({args})"
+    raise FactoryError(
+        f"f.{name} = {call} stores the {model.__name__} itself, not its id."
+        f" For the id: f.{head} = transient({call}) and f.{name} = lambda {head}: {head}.{key}."
+        f" For the {model.__name__}: f.{head} = {call}."
+    )
+
+
+def _id_key(model):
+    """The attribute holding an instance's id: id, else pk; None for a model with neither."""
+    for key in ("id", "pk"):
+        if hasattr(model, key):
+            return key
+    with contextlib.suppress(TypeError, ValueError):  # a dataclass's id with no default
+        if "id" in _signature(model).parameters:
+            return "id"
+    return None
+
+
+def _refuse_objects_as_ids(definition):
+    """The _id check again at a factory's first build, for a target defined after it (or the
+    factory itself), so the outcome doesn't depend on import order."""
+    if definition.ids_checked:
+        return
+    for layer in [*definition.lineage(), *definition.visible_traits().values()]:
+        for name, value in layer.attributes.items():
+            try:
+                _refuse_object_as_id(name, value)
+            except FactoryError as e:
+                raise FactoryError(
+                    f"{e} ({layer.sites[name]})", factory=definition.name
+                ) from None
+    definition.ids_checked = True
 
 
 def _pasteable(value):
