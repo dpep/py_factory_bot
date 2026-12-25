@@ -3,6 +3,7 @@ fixture's own scope; tell persist_with which test or fixture is running, so its 
 it; optionally reset sequences; list the factories with --factories. Disable with -p no:factory_bot."""
 
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -45,19 +46,38 @@ def pytest_configure(config):
     # Fake values made while collecting, e.g. in parametrize, are part of test ids.
     fake.seed(f"{_seed(config)}:collection")
     if config.getini("factory_bot_modules"):
-        _core._import_hint = (
-            "factory_bot_modules imports factory modules once collection finishes: to call one by"
-            " name while collecting, e.g. in parametrize, import its module in conftest.py."
-        )
+        _core._on_miss = _while_collecting(config)
+
+
+def _while_collecting(config):
+    """On a lookup that misses while collecting, import the factory modules whose names are
+    settled: again only once sys.path has changed, since nothing else can settle another."""
+    last = None
+
+    def on_miss():
+        nonlocal last
+        if sys.path == last:
+            return
+        last = list(sys.path)
+        # A miss inside a factory module then fails as it would after collection.
+        _core._on_miss = None
+        try:
+            _import_factory_modules(config, settled_only=True)
+        finally:
+            _core._on_miss = on_miss
+
+    return on_miss
 
 
 def pytest_collection_finish(session):
     # After the test modules are imported, so a factory module they import keeps that name, and
     # sys.path holds what the import mode added; in every xdist worker.
-    config = session.config
-    patterns = config.getini("factory_bot_modules")
-    if not patterns:
-        return
+    _core._on_miss = None
+    if session.config.getini("factory_bot_modules"):
+        _import_factory_modules(session.config)
+
+
+def _import_factory_modules(config, *, settled_only=False):
     root = config.rootpath
     toml = config.inipath is not None and config.inipath.suffix == ".toml"
     where = config.inipath.name if config.inipath else "the pytest config"
@@ -68,7 +88,12 @@ def pytest_collection_finish(session):
 
     try:
         _discover.import_matching(
-            patterns, root, "factory_bot_modules", reach, seed=_seed(config)
+            config.getini("factory_bot_modules"),
+            root,
+            "factory_bot_modules",
+            reach,
+            seed=_seed(config),
+            settled_only=settled_only,
         )
     except FactoryError as e:
         raise pytest.UsageError(
@@ -78,7 +103,7 @@ def pytest_collection_finish(session):
 
 
 def pytest_unconfigure(config):
-    _core._import_hint = None
+    _core._import_hint = _core._on_miss = None
 
 
 def pytest_report_header(config):

@@ -7,7 +7,7 @@ import sys
 
 import pytest
 
-from factory_bot import FactoryError, _core, build, discover
+from factory_bot import FactoryError, _core, build, clear_factories, discover
 
 pytest_plugins = ["pytester"]
 
@@ -252,32 +252,156 @@ def test_a_module_no_import_reaches_is_skipped_and_the_error_says_so(
     assert run("--import-mode=importlib").returncode == 0
 
 
-def test_a_factory_called_by_name_while_collecting_needs_a_conftest_import(pytester):
+WHILE_COLLECTING = {
+    "class body": (
+        "class TestUser:\n    patron = build('patron')\n\n"
+        "    def test_it(self):\n        assert self.patron == {'name': 'u'}\n"
+    ),
+    "parametrize": (
+        "@pytest.mark.parametrize('user', [build('patron')])\n"
+        "def test_it(user):\n    assert user == {'name': 'u'}\n"
+    ),
+    "module constant": (
+        "PATRON = build('patron')\n\ndef test_it():\n    assert PATRON == {'name': 'u'}\n"
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    "args", [[], ["--import-mode=importlib"]], ids=["prepend", "importlib"]
+)
+@pytest.mark.parametrize("test", WHILE_COLLECTING.values(), ids=WHILE_COLLECTING.keys())
+def test_a_factory_in_a_package_is_found_while_collecting(pytester, test, args):
     write(
         pytester,
         {
-            "tests/conftest.py": "",
-            "tests/factories.py": USER,
-            "tests/test_users.py": (
-                "import pytest\nfrom factory_bot import build\n\n"
-                "@pytest.mark.parametrize('user', [build('patron')])\n"
-                "def test_user(user):\n    assert user == {'name': 'u'}\n"
-            ),
+            "app/__init__.py": "",
+            "app/factories.py": USER,
+            "app/test_users.py": "import pytest\nfrom factory_bot import build\n\n"
+            + test,
         },
     )
-    result = pytester.runpytest()
-    result.assert_outcomes(errors=1)
+    pytester.runpytest("-p", "no:randomly", *args).assert_outcomes(passed=1)
+
+
+def test_every_xdist_worker_finds_it_while_collecting(pytester):
+    pytest.importorskip("xdist")
+    write(
+        pytester,
+        {
+            "app/__init__.py": "",
+            "app/factories.py": USER,
+            "app/test_users.py": "from factory_bot import build\n\n"
+            + WHILE_COLLECTING["class body"],
+        },
+    )
+    pytester.runpytest("-n", "2").assert_outcomes(passed=1)
+
+
+def test_a_factory_outside_a_package_while_collecting_says_how_to_fix_it(pytester):
+    write(
+        pytester,
+        {
+            "spec/conftest.py": "",
+            "spec/factories.py": USER,
+            "spec/test_users.py": "import pytest\nfrom factory_bot import build\n\n"
+            + WHILE_COLLECTING["parametrize"],
+            # The second miss finds sys.path as the first left it: no second look, same error.
+            "spec/test_more.py": "from factory_bot import build\n\nPATRON = build('patron')\n",
+        },
+    )
+    result = pytester.runpytest("-p", "no:randomly")
+    result.assert_outcomes(errors=2)
     result.stdout.fnmatch_lines(
         [
             (
-                "*No factory named 'patron', and none are registered: factory_bot_modules imports"
-                " factory modules once collection finishes: to call one by name while collecting,"
-                " e.g. in parametrize, import its module in conftest.py."
+                "*No factory named 'patron', and none are registered: factory_bot_modules"
+                " can't import spec/factories.py (add spec/__init__.py) while collecting, only"
+                " modules in a package Python can already import: look it up inside a test or"
+                " fixture instead."
             ),
         ]
     )
-    (pytester.path / "tests/conftest.py").write_text("import factories  # noqa: F401\n")
-    pytester.runpytest().assert_outcomes(passed=1)
+    assert result.stdout.str().count("can't import spec/factories.py") == 2
+    clear_factories()  # in-process, the first run's spec/factories.py is still registered
+    (pytester.path / "spec/__init__.py").write_text("")  # the fix, pasted
+    (pytester.path / "spec/test_more.py").unlink()
+    pytester.runpytest("-p", "no:randomly").assert_outcomes(passed=1)
+
+
+def test_a_module_whose_name_isnt_settled_waits_for_collection_to_finish(pytester):
+    # When test_a.py looks up order, only the rootdir reaches units/factories/users.py, as
+    # units.factories.users; collecting units/test_users.py then puts units/ on sys.path,
+    # and the import there names it factories.users.
+    write(
+        pytester,
+        {
+            "conftest.py": "",
+            "shop/__init__.py": "",
+            "shop/factories.py": ORDER,
+            "test_a.py": "from factory_bot import build\n\nORDER = build('order')\n\n"
+            "def test_a():\n    assert ORDER == {'total': 5}\n",
+            "units/factories/users.py": USER,
+            "units/test_users.py": (
+                "import sys\nfrom factory_bot import build\nfrom factories.users import patron\n\n"
+                "def test_one_name():\n"
+                "    assert 'units.factories.users' not in sys.modules\n"
+                "    assert build(patron) == {'name': 'u'}\n"
+            ),
+        },
+    )
+    pytester.runpytest("-p", "no:randomly").assert_outcomes(passed=2)
+
+
+def test_a_later_miss_looks_again_once_sys_path_has_changed(pytester):
+    # Until shop/test_shop.py is collected, nothing puts the rootdir on sys.path.
+    write(
+        pytester,
+        {
+            "a/test_a.py": "from factory_bot import build\n\nA = build('patron')\n",
+            "shop/__init__.py": "",
+            "shop/factories.py": USER,
+            "shop/test_shop.py": "from factory_bot import build\n\n"
+            + WHILE_COLLECTING["module constant"],
+        },
+    )
+    result = pytester.runpytest("-p", "no:randomly", "--continue-on-collection-errors")
+    result.assert_outcomes(passed=1, errors=1)
+    result.stdout.fnmatch_lines(
+        [
+            (
+                "*No factory named 'patron', and none are registered: factory_bot_modules can't"
+                " import shop/factories.py (`import shop` doesn't reach it yet) while collecting,*"
+            )
+        ]
+    )
+
+
+def test_a_lookup_while_importing_factory_modules_doesnt_import_more(pytester):
+    # The parent lookup misses during the early pass as in the final one: a run fails the
+    # same whether or not a test looked a factory up while collecting.
+    child = "from factory_bot import factory\n\n@factory(parent='patron')\ndef child():\n    pass\n"
+    write(
+        pytester,
+        {
+            "app/__init__.py": "",
+            "app/factories/__init__.py": "",
+            "app/factories/a_child.py": child,
+            "app/factories/b_users.py": USER,
+            "app/test_users.py": "from factory_bot import build\n\n"
+            + WHILE_COLLECTING["module constant"],
+        },
+    )
+    result = pytester.runpytest("-p", "no:randomly")
+    assert result.ret == pytest.ExitCode.USAGE_ERROR
+    result.stderr.fnmatch_lines(
+        [
+            (
+                "ERROR: factory_bot_modules: importing app/factories/a_child.py failed:"
+                " FactoryError: No factory named 'patron'*"
+            )
+        ]
+    )
 
 
 def test_an_import_failure_names_the_line_in_your_code(pytester):
