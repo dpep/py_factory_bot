@@ -9,6 +9,7 @@
 ### Changed
 
 - When two factory modules would import under one name, the error lists the `__init__.py` files that give each a package path of its own, and the `pythonpath` line to add, in place of "Rename one". Two top-level packages with one name, such as each app's `tests/factories/`, get this error in place of a `ModuleNotFoundError`.
+- "No factory named 'x'. Did you mean 'y'?" goes on to name any factory module discovery skipped, and the fix, as it does when no name is close.
 
 - A child's parent is looked up when the child is first used, not when it is defined: `@factory(parent="user")` works whether `user`'s module is imported before or after the child's, so one factory per module needs no imports between them, and a reloaded parent reaches children in modules that weren't reloaded. An unknown parent name fails at the child's first build or `lint()`, naming the child; parents that loop are an error naming the loop.
 

@@ -8,7 +8,15 @@ import sys
 
 import pytest
 
-from factory_bot import FactoryError, _core, build, clear_factories, discover
+from factory_bot import (
+    FactoryError,
+    _core,
+    build,
+    clear_factories,
+    discover,
+    f,
+    factory,
+)
 
 pytest_plugins = ["pytester"]
 
@@ -710,6 +718,22 @@ def test_discover_skips_a_module_no_import_reaches(tree, module):
         match=rf"^No factory named 'order', and none are registered: discover\(\) skipped"
         rf" {re.escape(module)} \(no sys\.path entry reaches it: put {re.escape(str(tree))}"
         r" on sys\.path\)\.$",
+    ):
+        build("order")
+
+
+def test_a_close_name_doesnt_hide_a_skipped_module(tree):
+    (tree / "factories.py").write_text(ORDER)
+
+    @factory(dict)
+    def orders():
+        f.total = 0
+
+    discover(root=tree)
+    with pytest.raises(
+        FactoryError,
+        match=r"^No factory named 'order'\. Did you mean 'orders'\? discover\(\) skipped"
+        r" factories\.py \(no sys\.path entry reaches it: put .* on sys\.path\)\.$",
     ):
         build("order")
 

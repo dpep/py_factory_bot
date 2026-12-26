@@ -2349,7 +2349,7 @@ def _unknown_factory_hint(name, exclude=None, otherwise=None):
         )
     candidates = [n for n in _registry if n != exclude]
     if hint := _suggest(name, candidates):
-        return f".{hint}"
+        return f".{hint} {_import_hint}" if _import_hint else f".{hint}"
     if otherwise:
         return otherwise
     fix = _import_hint or (
