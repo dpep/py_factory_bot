@@ -449,6 +449,14 @@ def clear_factories() -> None:
 
 
 @dataclass
+class _Registrations:
+    count: int = 0  # ever made, so a registry that changed reads differently
+
+
+_registrations = _Registrations()
+
+
+@dataclass
 class _Cleared:
     """What the last clear_factories() removed, and where it was called, for 'No factory named'."""
 
@@ -475,7 +483,8 @@ class _Definition:
         self.callbacks = {"after_build": [], "after_create": []}
         self.sites: dict[str, str] = {}  # attribute -> file:line of its f.name = ...
         self.import_run = None  # set by _register
-        self.ids_checked = False  # by _refuse_objects_as_ids
+        # By _refuse_objects_as_ids: True, or the registration count when it couldn't tell.
+        self.ids_checked: bool | int | None = None
 
     @property
     def parent(self):
@@ -687,7 +696,7 @@ def _register(definition):
         # One module name can hold two files: pytest loads each rootless conftest.py as "conftest".
         same_file = first.__code__.co_filename == again.__code__.co_filename
         if reloaded and same_file and first.__module__ == again.__module__:
-            _registry[definition.name] = definition
+            _store(definition)
             return
         same_line = _where(first) == _where(again)
         if same_line and first.__module__ != again.__module__:
@@ -703,7 +712,12 @@ def _register(definition):
         raise FactoryError(
             f"Factory {definition.name!r} is already defined{_where(first)}{again_at}{fix}"
         )
+    _store(definition)
+
+
+def _store(definition):
     _registry[definition.name] = definition
+    _registrations.count += 1
 
 
 def _import_run(body):
@@ -1973,11 +1987,12 @@ def _refuse_object_as_id(name, value, *, importing=False):
         return True
     if not isinstance(value.factory, str):  # a factory_boy class
         return True
-    if importing:
-        model = _target_model(value.factory)
-    else:
-        target = _registry.get(value.factory)
-        model = _model_if_resolved(target) if target else None
+    known = _registered(value.factory) if importing else value.factory in _registry
+    model = (
+        _model_if_resolved(_registry[value.factory], importing=importing)
+        if known
+        else None
+    )
     if model is None:
         return False
     if not isinstance(model, type) or (key := _id_key(model)) is None:
@@ -2011,7 +2026,7 @@ def _id_key(model):
 def _refuse_objects_as_ids(definition):
     """The _id check again at a factory's first build, for a target defined after it (or the
     factory itself), so the outcome doesn't depend on import order."""
-    if definition.ids_checked:
+    if definition.ids_checked is True or definition.ids_checked == _registrations.count:
         return
     told = True
     for layer in [*definition.lineage(), *definition.visible_traits().values()]:
@@ -2022,16 +2037,8 @@ def _refuse_objects_as_ids(definition):
                 raise FactoryError(
                     f"{e} ({layer.sites[name]})", factory=definition.name
                 ) from None
-    definition.ids_checked = told  # else again at the next build
-
-
-def _target_model(name):
-    """The model of the factory named name, importing its module and its parents' if need be,
-    or None when it can't be resolved: that error is the association's own build's to raise."""
-    try:
-        return _lookup(name).resolved_model()
-    except FactoryError:
-        return None
+    # Untold: again only once more factories are registered, as a lookup that missed misses again.
+    definition.ids_checked = True if told else _registrations.count
 
 
 def _pasteable(value):
@@ -2286,17 +2293,19 @@ def _shown(target):
     return repr(target) if isinstance(target, str) else target.__name__
 
 
-def _model_if_resolved(definition):
+def _model_if_resolved(definition, *, importing=False):
     """Its model, or None while a parent isn't registered: that error is its own build's to
-    raise. Never imports a factory module, so a scan of the registry can't change it."""
+    raise. Imports a factory module only when importing, so a scan of the registry can't change
+    it; an import that fails raises."""
     seen = []  # parents that loop
     while (
         definition.parent_name and definition.model is None and definition not in seen
     ):
         seen.append(definition)
-        if (parent := _registry.get(definition.parent_name)) is None:
+        name = definition.parent_name
+        if not (_registered(name) if importing else name in _registry):
             return None
-        definition = parent
+        definition = _registry[name]
     return definition.model
 
 

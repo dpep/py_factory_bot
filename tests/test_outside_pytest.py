@@ -5,6 +5,7 @@ import re
 import subprocess
 import sys
 import types
+from dataclasses import dataclass
 
 import pytest
 
@@ -582,6 +583,51 @@ def test_an_id_refusal_imports_the_parent_of_its_target(tree):
 
     with pytest.raises(FactoryError, match=r"stores the Owner itself"):
         build(ledger_r13c)
+
+
+def test_an_id_refusal_lets_a_failed_import_of_its_target_fail_the_build(tree):
+    broken = (
+        KEEPER.replace("keeper_r13c", "steward_r13d") + "\nraise RuntimeError('half')\n"
+    )
+    write(tree, {"pyproject.toml": "", "tests/factories.py": broken})
+
+    @factory(dict)
+    def roster_r13d():
+        f.steward_id = association("steward_r13d")
+
+    with pytest.raises(
+        FactoryError, match=r"importing tests/factories.py failed: RuntimeError: half"
+    ):
+        build(roster_r13d)
+
+
+def test_an_id_refusal_looks_an_unknown_target_up_again_only_once_more_are_registered(
+    tree, monkeypatch
+):
+    write(tree, {"pyproject.toml": ""})
+    import factory_bot._discover as discover
+
+    looked = []
+    monkeypatch.setattr(discover, "import_defining", lambda name: looked.append(name))
+
+    @factory(dict)
+    def tally_r13d():
+        f.clerk_id = association("clerk_r13d")
+
+    build(tally_r13d, clerk_id=1)
+    build(tally_r13d, clerk_id=1)
+    assert looked == ["clerk_r13d"]
+
+    @dataclass
+    class Clerk:
+        id: int = 7
+
+    @factory(Clerk)
+    def clerk_r13d():
+        pass
+
+    with pytest.raises(FactoryError, match=r"stores the Clerk itself"):
+        build(tally_r13d, clerk_id=1)
 
 
 def test_a_def_with_no_decorator_above_it_isnt_a_factory(tree):
