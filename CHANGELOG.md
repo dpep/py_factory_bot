@@ -2,7 +2,20 @@
 
 ## Unreleased
 
+### What you must do
+
+- Create the `__init__.py` files the error lists, so each factory module has a package path of its own, such as `blog.tests.factories` and `shop.tests.factories`, and add the `pythonpath` line it names. Applies if two factory modules under the rootdir would import under one name, such as `apps/blog/tests/factories.py` and `apps/shop/tests/factories.py` with `__init__.py` in each `tests/` under `--import-mode=importlib`: discovery imported one and silently left out the other's factories, and now fails the run. Also applies if a copy of a package sits under the rootdir outside git, such as a `build/lib/` copy: delete it, or set `factory_bot_modules` to globs that leave it out.
+- Run a script that calls `discover(root=...)` from the project's directory, or put the directory that names your factory modules on `sys.path`. Applies if the working directory, or another `sys.path` entry, sits above `root` and is the only one that reaches a factory module outside a package: the module was named by its path from there, such as `home.me.proj.tests.factories`, and is now left out, as the "No factory named" error reports.
+
 ### Changed
+
+- When two factory modules would import under one name, the error lists the `__init__.py` files that give each a package path of its own, and the `pythonpath` line to add, in place of "Rename one". Two top-level packages with one name, such as each app's `tests/factories/`, get this error in place of a `ModuleNotFoundError`.
+- Outside pytest, in a script, a Django shell or `manage.py test`, "No factory named" says to call `factory_bot.discover(root=...)` first, until discovery has run. Under pytest it says to import the module that defines it, without an example module name that may not be yours.
+- A factory looked up while collecting whose module waits for collection to finish gets one fix for all the modules that need it: `create tests/factories/__init__.py` for modules in a directory that isn't a package, the `pythonpath` line for a module nothing reaches yet, or one conftest.py line importing the rest, such as `import factories.post, factories.user`, in place of one conftest.py import per module. An association to such a factory gives the same message, in place of "Is the module that defines it imported?".
+- A factory module that fails to import because no `sys.path` entry reaches a package under the rootdir, such as a src layout's `src/app`, names the `pythonpath` line to add.
+- Discovery leaves empty files alone, such as a package's empty `__init__.py`: they're no longer imported, returned by `discover()`, or listed among the modules it skipped. Modules skipped for one reason are listed together, with the reason once.
+- A package's `__init__.py` that can't be imported while collecting is shown as `import factories`, not `import factories.__init__`.
+- "No factory named 'x'. Did you mean 'y'?" goes on to name any factory module discovery skipped, and the fix, as it does when no name is close.
 
 - A child's parent is looked up when the child is first used, not when it is defined: `@factory(parent="user")` works whether `user`'s module is imported before or after the child's, so one factory per module needs no imports between them, and a reloaded parent reaches children in modules that weren't reloaded. An unknown parent name fails at the child's first build or `lint()`, naming the child; parents that loop are an error naming the loop.
 

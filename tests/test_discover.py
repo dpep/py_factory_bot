@@ -1,5 +1,6 @@
 """discover() and the plugin's factory_bot_modules: factory modules imported before any test."""
 
+import functools
 import os
 import re
 import subprocess
@@ -7,7 +8,15 @@ import sys
 
 import pytest
 
-from factory_bot import FactoryError, _core, build, clear_factories, discover
+from factory_bot import (
+    FactoryError,
+    _core,
+    build,
+    clear_factories,
+    discover,
+    f,
+    factory,
+)
 
 pytest_plugins = ["pytester"]
 
@@ -173,8 +182,8 @@ def test_a_package_comes_from_where_the_tests_import_it(pytester, tmp_path_facto
     pytester.runpytest().assert_outcomes(passed=1)
 
 
-def test_a_second_copy_of_a_package_is_left_alone(pytester):
-    # Outside git nothing skips a build directory: both are the module myapp.factories.
+def test_a_second_copy_of_a_package_inside_the_rootdir_is_an_error(pytester):
+    # Outside git nothing skips a build directory: both would be the module myapp.factories.
     for root in ("", "build/lib/"):
         write(
             pytester,
@@ -182,7 +191,75 @@ def test_a_second_copy_of_a_package_is_left_alone(pytester):
         )
     pytester.makeini("[pytest]\npythonpath = .\n")
     write(pytester, {"tests/test_users.py": BY_NAME})
-    pytester.runpytest().assert_outcomes(passed=1)
+    pytester.runpytest().stderr.fnmatch_lines(
+        [
+            (
+                "ERROR: factory_bot_modules: build/lib/myapp/factories.py would be the module"
+                " 'myapp.factories', but 'myapp' is myapp/. Rename one, or narrow the globs. *"
+            )
+        ]
+    )
+
+
+ONE_NAME = {
+    # Under importlib, pytest imports both apps' tests as the package tests.
+    "tests package, importlib": (
+        "--import-mode=importlib",
+        {"tests/__init__.py": "", "tests/factories.py": USER},
+        (
+            "apps/shop/tests/factories.py would be the module 'tests.factories', but 'tests'"
+            " is apps/blog/tests/. Give each its own package path: create"
+            " apps/blog/__init__.py and apps/shop/__init__.py"
+        ),
+    ),
+    # A Django app is a package; its tests directory often isn't.
+    "app package, prepend": (
+        "--import-mode=prepend",
+        {"__init__.py": "", "tests/factories.py": USER},
+        (
+            "apps/blog/tests/factories.py would be the module 'factories', but 'factories' is"
+            " apps/shop/tests/factories.py. Give each its own package path: create"
+            " apps/blog/tests/__init__.py and apps/shop/tests/__init__.py"
+        ),
+    ),
+    "factories package, prepend": (
+        "--import-mode=prepend",
+        {"tests/factories/__init__.py": "", "tests/factories/{app}_user.py": USER},
+        (
+            "apps/blog/tests/factories/blog_user.py would be the module"
+            " 'factories.blog_user', but 'factories' is apps/shop/tests/factories/. Give each"
+            " its own package path:"
+            " create apps/blog/__init__.py, apps/blog/tests/__init__.py,"
+            " apps/shop/__init__.py and apps/shop/tests/__init__.py"
+        ),
+    ),
+}
+
+
+@pytest.mark.parametrize(("mode", "layout", "error"), ONE_NAME.values(), ids=ONE_NAME)
+def test_two_modules_with_one_name_are_an_error_that_says_how_to_part_them(
+    pytester, mode, layout, error
+):
+    for app in ("blog", "shop"):
+        files = {f"apps/{app}/{p.format(app=app)}": t for p, t in layout.items()}
+        files[f"apps/{app}/tests/test_{app}.py"] = BY_NAME
+        write(
+            pytester, {p: t.replace("patron", f"{app}_user") for p, t in files.items()}
+        )
+    # A subprocess: this suite's own importlib mode holds a module named tests.
+    run = functools.partial(pytester.runpytest_subprocess, "-p", "no:randomly", mode)
+    result = run()
+    assert result.ret == pytest.ExitCode.USAGE_ERROR
+    pythonpath = ", and add pythonpath = apps to the pytest config."
+    assert result.stderr.lines[0].startswith(
+        f"ERROR: factory_bot_modules: {error}{pythonpath} To leave it out, "
+    )
+    for path in re.split(
+        ", | and ", error.split("path: create ")[1]
+    ):  # the fix, pasted
+        write(pytester, {path: ""})
+    pytester.makeini("[pytest]\npythonpath = apps\n")
+    run().assert_outcomes(passed=2)
 
 
 def test_a_symlinked_module_is_found(pytester, tmp_path_factory):
@@ -320,10 +397,9 @@ def test_a_factory_outside_a_package_while_collecting_says_how_to_fix_it(pyteste
         [
             (
                 "*No factory named 'patron', and none are registered: factory_bot_modules"
-                " can't import spec/factories.py (`import factories` in conftest.py) while"
-                " collecting, since a factory module's name isn't settled until collection"
-                " finishes: import it in conftest.py under the name your tests use, or look the"
-                " factory up inside a test or fixture."
+                " can't import spec/factories.py while collecting, since a factory module's"
+                " name isn't settled until collection finishes: add `import factories` to"
+                " conftest.py, or look the factory up inside a test or fixture."
             ),
         ]
     )
@@ -334,6 +410,100 @@ def test_a_factory_outside_a_package_while_collecting_says_how_to_fix_it(pyteste
         "import factories\n"
     )  # the fix, pasted
     pytester.runpytest("-p", "no:randomly").assert_outcomes(passed=2)
+
+
+def test_a_factories_directory_while_collecting_says_to_make_it_a_package(pytester):
+    # The guide's one-factory-per-module layout. Building post needs user's module too.
+    write(
+        pytester,
+        {
+            "spec/conftest.py": "",
+            "spec/factories/user.py": USER,
+            "spec/factories/post.py": (
+                "from factory_bot import association, f, factory\n\n"
+                "@factory(dict)\ndef post():\n    f.author = association('patron')\n"
+            ),
+            "spec/test_posts.py": (
+                "import pytest\nfrom factory_bot import build\n\n"
+                "@pytest.mark.parametrize('post', [build('post')])\n"
+                "def test_it(post):\n    assert post['author'] == {'name': 'u'}\n"
+            ),
+        },
+    )
+    result = pytester.runpytest("-p", "no:randomly")
+    result.assert_outcomes(errors=1)
+    result.stdout.fnmatch_lines(
+        [
+            (
+                "E   *No factory named 'post', and none are registered: factory_bot_modules"
+                " can't import spec/factories/post.py and spec/factories/user.py while"
+                " collecting, since a factory module's name isn't settled until collection"
+                " finishes: create spec/factories/__init__.py, or look the factory up inside"
+                " a test or fixture."
+            ),
+        ]
+    )
+    clear_factories()
+    write(pytester, {"spec/factories/__init__.py": ""})  # the fix, pasted
+    pytester.runpytest("-p", "no:randomly").assert_outcomes(passed=1)
+
+
+def test_modules_waiting_for_different_fixes_each_show_theirs(pytester):
+    write(
+        pytester,
+        {
+            "spec/conftest.py": "",
+            "spec/factories.py": USER,
+            "spec/shop/factories.py": ORDER,
+            "lib/factories.py": ORDER.replace("order", "invoice"),
+            "spec/test_a.py": "from factory_bot import build\n\nA = build('patron')\n",
+        },
+    )
+    pytester.runpytest("-p", "no:randomly").stdout.fnmatch_lines(
+        [
+            (
+                "E   *factory_bot_modules can't import lib/factories.py (add pythonpath = lib to"
+                " the pytest config); spec/factories.py (add `import factories` to"
+                " conftest.py); spec/shop/factories.py (create spec/shop/__init__.py) while"
+                " collecting, since a factory module's name isn't settled until collection"
+                " finishes: do as each says, or look the factory up inside a test or fixture."
+            ),
+        ]
+    )
+
+
+def test_an_association_missing_while_collecting_says_why(pytester):
+    # A test module imports post's module, but nothing has imported the author's yet.
+    write(
+        pytester,
+        {
+            "spec/conftest.py": "",
+            "spec/factories/user.py": USER,
+            "spec/factories/post.py": (
+                "from factory_bot import association, f, factory\n\n"
+                "@factory(dict)\ndef post():\n    f.author = association('patron')\n"
+            ),
+            "spec/test_a.py": "from factories.post import post\n\ndef test_a():\n    pass\n",
+            "spec/test_b.py": (
+                "import pytest\nfrom factory_bot import build\n\n"
+                "@pytest.mark.parametrize('post', [build('post')])\n"
+                "def test_b(post):\n    pass\n"
+            ),
+        },
+    )
+    result = pytester.runpytest("-p", "no:randomly")
+    result.assert_outcomes(errors=1)
+    result.stdout.fnmatch_lines(
+        [
+            (
+                "E   *Factory 'post': 'author' is an association to 'patron', but no factory"
+                " named 'patron' is registered: factory_bot_modules can't import"
+                " spec/factories/user.py while collecting, *: create"
+                " spec/factories/__init__.py, or look the factory up inside a test or fixture."
+                " Factories: post"
+            ),
+        ]
+    )
 
 
 def test_a_broken_factory_module_while_collecting_shows_only_its_error(pytester):
@@ -403,6 +573,29 @@ def test_a_package_module_a_sys_path_entry_inside_its_package_reaches_waits(pyte
     assert any("can't import spec/factories.py" in x for x in tracebacks), tracebacks
 
 
+def test_a_package_init_waiting_for_collection_is_imported_by_its_package_name(
+    pytester,
+):
+    pytester.makeini("[pytest]\npythonpath = spec\n")
+    write(
+        pytester,
+        {
+            "spec/__init__.py": "",
+            "spec/factories/__init__.py": USER,
+            "spec/factories/orders.py": ORDER,
+            "spec/test_a.py": "import pytest\nfrom factory_bot import build\n\n"
+            + WHILE_COLLECTING["parametrize"],
+        },
+    )
+    result = pytester.runpytest("-p", "no:randomly", "--import-mode=importlib")
+    tracebacks = [x for x in result.stdout.lines if x.startswith("E ")]
+    assert any(
+        "import spec/factories/__init__.py and spec/factories/orders.py while" in x
+        and "add `import factories, factories.orders` to conftest.py" in x
+        for x in tracebacks
+    ), tracebacks
+
+
 def test_a_later_miss_looks_again_once_sys_path_has_changed(pytester):
     # Until shop/test_shop.py is collected, nothing puts the rootdir on sys.path.
     write(
@@ -421,10 +614,15 @@ def test_a_later_miss_looks_again_once_sys_path_has_changed(pytester):
         [
             (
                 "*No factory named 'patron', and none are registered: factory_bot_modules can't"
-                " import shop/factories.py (`import shop` doesn't reach it yet) while collecting,*"
+                " import shop/factories.py while collecting, since a factory module's name"
+                " isn't settled until collection finishes: add pythonpath = . to the pytest"
+                " config, or look the factory up inside a test or fixture."
             )
         ]
     )
+    clear_factories()
+    pytester.makeini("[pytest]\npythonpath = .\n")  # the fix, pasted
+    pytester.runpytest("-p", "no:randomly").assert_outcomes(passed=1)
 
 
 def test_a_later_miss_looks_again_once_another_package_is_imported(pytester):
@@ -497,6 +695,33 @@ def test_a_child_can_load_before_its_parent(pytester, args):
         },
     )
     pytester.runpytest("-p", "no:randomly", *args).assert_outcomes(passed=1)
+
+
+def test_a_package_under_the_rootdir_no_import_reaches_names_the_pythonpath(pytester):
+    # A src layout whose package isn't installed.
+    write(
+        pytester,
+        {
+            "src/shopapp/__init__.py": "",
+            "src/shopapp/models.py": "Patron = dict\n",
+            "tests/factories.py": "from shopapp.models import Patron\n" + USER,
+            "tests/test_users.py": BY_NAME,
+        },
+    )
+    result = pytester.runpytest()
+    assert result.ret == pytest.ExitCode.USAGE_ERROR
+    result.stderr.fnmatch_lines(
+        [
+            (
+                "ERROR: factory_bot_modules: importing tests/factories.py failed:"
+                " ModuleNotFoundError: No module named 'shopapp' (tests/factories.py:1)."
+                " No sys.path entry reaches src/shopapp: add pythonpath = src to the pytest"
+                " config. To leave it out, *"
+            )
+        ]
+    )
+    pytester.makeini("[pytest]\npythonpath = src\n")  # the fix, pasted
+    pytester.runpytest().assert_outcomes(passed=1)
 
 
 def test_an_import_failure_names_the_line_in_your_code(pytester):
@@ -631,6 +856,30 @@ def test_a_package_module_is_its_package_path(tree):
     assert discover(root=tree) == ["shop.factories"]
 
 
+def test_an_empty_module_is_left_alone_and_skipped_ones_share_their_reason(tree):
+    (tree / "tests/factories").mkdir(parents=True)
+    (tree / "tests/factories/__init__.py").write_text("\n")
+    (tree / "tests/factories/orders.py").write_text(ORDER)
+    (tree / "tests/factories/users.py").write_text(USER)
+    assert discover(root=tree) == []
+    with pytest.raises(
+        FactoryError,
+        match=r"discover\(\) skipped tests/factories/orders\.py and tests/factories/users\.py"
+        r" \(no sys\.path entry reaches it: put \S+/tests on sys\.path\)\.$",
+    ):
+        build("order")
+
+
+def test_a_sys_path_entry_above_root_doesnt_name_a_module(tree):
+    # As the working directory does, for a script run from above the project.
+    (tree / "proj/tests").mkdir(parents=True)
+    (tree / "proj/tests/factories.py").write_text(ORDER)
+    sys.path.insert(0, str(tree))
+    assert discover(root=tree / "proj") == []
+    with pytest.raises(FactoryError, match=r"put .*proj/tests on sys\.path"):
+        build("order")
+
+
 @pytest.mark.parametrize("module", ["factories.py", "shop/factories.py"])
 def test_discover_skips_a_module_no_import_reaches(tree, module):
     (tree / "shop").mkdir()
@@ -646,6 +895,34 @@ def test_discover_skips_a_module_no_import_reaches(tree, module):
         build("order")
 
 
+def test_a_close_name_doesnt_hide_a_skipped_module(tree):
+    (tree / "factories.py").write_text(ORDER)
+
+    @factory(dict)
+    def orders():
+        f.total = 0
+
+    discover(root=tree)
+    with pytest.raises(
+        FactoryError,
+        match=r"^No factory named 'order'\. Did you mean 'orders'\? discover\(\) skipped"
+        r" factories\.py \(no sys\.path entry reaches it: put .* on sys\.path\)\.$",
+    ):
+        build("order")
+
+
+def test_once_discover_has_run_a_miss_says_only_to_import_it(tree, monkeypatch):
+    monkeypatch.setattr(_core, "_root", None)  # as when the plugin isn't running
+    (tree / "factories.py").write_text(ORDER)
+    sys.path.insert(0, str(tree))
+    discover(root=tree)
+    with pytest.raises(
+        FactoryError,
+        match=r"^No factory named 'invoice': import the module that defines it\. Factories:",
+    ):
+        build("invoice")
+
+
 def test_a_syntax_error_names_its_line(tree):
     (tree / "factories.py").write_text("x = 1\ndef (:\n")
     sys.path.insert(0, str(tree))
@@ -658,25 +935,36 @@ def test_a_syntax_error_names_its_line(tree):
 
 def test_two_modules_with_one_name_are_an_error(tree):
     for app in ("billing", "orders"):
-        (tree / app).mkdir()
-        (tree / app / "factories.py").write_text("")
-        sys.path.insert(0, str(tree / app))
+        (tree / app / "tests").mkdir(parents=True)
+        (tree / app / "tests/factories.py").write_text("X = 1\n")
+        sys.path.insert(0, str(tree / app / "tests"))
+    clash = (
+        r"^discover\(\): billing/tests/factories\.py would be the module 'factories', but"
+        r" 'factories' is orders/tests/factories\.py\. Give each its own package path: create"
+        r" billing/__init__\.py, billing/tests/__init__\.py, orders/__init__\.py and"
+        r" orders/tests/__init__\.py"
+    )
     with pytest.raises(
-        FactoryError,
-        match=r"^discover\(\): billing/factories\.py would be the module 'factories', but that is"
-        r" orders/factories\.py\. Rename one, or narrow the globs\.$",
+        FactoryError, match=rf"{clash}, and put {re.escape(str(tree))} on sys\.path\.$"
     ):
         discover(root=tree)
+    sys.path.insert(0, str(tree))
+    with pytest.raises(FactoryError, match=rf"{clash}\.$"):
+        discover(root=tree)
+    del sys.modules["factories"]  # a fresh process
+    for package in ("billing", "billing/tests", "orders", "orders/tests"):  # the fix
+        (tree / package / "__init__.py").write_text("")
+    assert discover(root=tree) == ["billing.tests.factories", "orders.tests.factories"]
 
 
 def test_a_module_named_like_one_already_imported_is_an_error(tree):
     (tree / "factories").mkdir()
-    (tree / "factories/json.py").write_text("")
+    (tree / "factories/json.py").write_text("X = 1\n")
     sys.path.insert(0, str(tree / "factories"))
     with pytest.raises(
         FactoryError,
-        match=r"^discover\(\): factories/json\.py would be the module 'json', but that is"
-        r" .*json/__init__\.py\. Rename one, or narrow the globs\.$",
+        match=r"^discover\(\): factories/json\.py would be the module 'json', but 'json' is"
+        r" .*json/\. Rename one, or narrow the globs\.$",
     ):
         discover(root=tree)
 

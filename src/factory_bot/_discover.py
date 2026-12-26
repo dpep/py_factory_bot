@@ -21,7 +21,7 @@ def discover(*patterns: str, root: str | os.PathLike[str]) -> list[str]:
 
     With no globs, **/factories.py and **/factories/*.py. Skips what git ignores, or outside a
     git repo, virtualenvs. A module already imported keeps its name; any other is named by its
-    package path, or else its path from the nearest sys.path entry, and one no sys.path entry
+    package path, or else its path from the nearest sys.path entry within root, and one none
     reaches is left out, which a 'No factory named' error then reports. Never changes sys.path.
     Returns the module names.
     """
@@ -48,18 +48,27 @@ def import_matching(
             by_file.setdefault(os.path.realpath(path), path)
     paths = list(by_file.values())
     imported = _already_imported(paths)
-    names, skipped, unsettled = [], [], []
+    names, skipped, unsettled = [], {}, {}  # {why, or its fix: the files}
+    imports = []  # for conftest.py, one line for all
     for path in paths:
+        # Defines nothing, as a package's __init__.py often.
+        if not path.read_bytes().strip():
+            continue
         relative = _relative(path, root)
         name = imported.get(os.path.realpath(path))
-        if name is None and settled_only and (fix := _unsettled(path, root)):
-            unsettled.append(f"{relative} ({fix})")
-            continue
+        if name is None and settled_only:
+            fix, module = _unsettled(path, root, reach)
+            if module:
+                imports.append(module)
+                fix = _CONFTEST
+            if fix:
+                unsettled.setdefault(fix, []).append(relative)
+                continue
         if name is None:
             name, directory = _module_name(path, root)
             if name is None:
-                reason = f"no sys.path entry reaches it: {reach(directory)}"
-                skipped.append(f"{relative} ({reason})")
+                why = f"no sys.path entry reaches it: {reach(directory)}"
+                skipped.setdefault(why, []).append(relative)
                 continue
             scope = (
                 contextlib.nullcontext()
@@ -67,27 +76,34 @@ def import_matching(
                 else _fake.scoped(f"{seed}:import:{relative}", outlives_test=True)
             )
             with scope:
-                why = _import(name, path, root, caller)
+                why = _import(name, path, root, caller, reach, found)
             if why:
-                skipped.append(f"{relative} ({why})")
+                skipped.setdefault(why, []).append(relative)
                 continue
         if name not in names:
             names.append(name)
     hints = []
     if skipped:
-        hints.append(f"{caller} skipped {'; '.join(skipped)}.")
+        hints.append(f"{caller} skipped {_each(skipped)}.")
     if unsettled:
+        conftest = f"add `import {', '.join(imports)}` to conftest.py"
+        unsettled = {conftest if k is _CONFTEST else k: v for k, v in unsettled.items()}
+        if len(unsettled) == 1:
+            [(fix, files)] = unsettled.items()
+            what = _and(files)
+        else:
+            what, fix = _each(unsettled), "do as each says"
         hints.append(
-            f"{caller} can't import {'; '.join(unsettled)} while collecting, since a factory"
-            " module's name isn't settled until collection finishes: import it in conftest.py"
-            " under the name your tests use, or look the factory up inside a test or fixture."
+            f"{caller} can't import {what} while collecting, since a factory module's name"
+            f" isn't settled until collection finishes: {fix}, or look the factory up inside"
+            " a test or fixture."
         )
     if not paths:
         hints.append(
             f"{caller} found no module matching {' or '.join(patterns)} under {root},"
             f" outside {left_out}: import the module that defines it, or change the globs."
         )
-    _core._import_hint = " ".join(hints) or None
+    _core._import_hint = " ".join(hints)
     return names
 
 
@@ -159,9 +175,12 @@ def _package(path):
     return parts, base
 
 
-def _unsettled(path, root):
-    """If a directory added to sys.path later could change its name: the conftest.py import
-    that settles it, or why none can yet.
+_CONFTEST = object()  # an unsettled module's fix: import it in conftest.py
+
+
+def _unsettled(path, root, reach):
+    """If a directory added to sys.path later could change its name: (what settles it, None),
+    or (None, the name to import in conftest.py); else (None, None).
 
     A module in a package whose top package imports from this tree now is settled when no
     sys.path entry lies inside the package: a name below the top resolves through the top
@@ -171,16 +190,23 @@ def _unsettled(path, root):
         parts, base = package
         # Checks sys.modules first, so this counts pytest's importlib mode importing the package.
         spec = importlib.util.find_spec(parts[0])
-        found = spec and spec.origin and os.path.realpath(spec.origin)
-        if found != os.path.realpath(base / parts[0] / "__init__.py"):
-            return f"`import {parts[0]}` doesn't reach it yet"
+        if spec is None:
+            return reach(base), None
         top = (base / parts[0]).resolve()
-        if not any(e.is_relative_to(top) for e in _entries_above(path)):
-            return None
-    name = _path_name(path)
+        # Another package with its name is an installed copy, or an error _import raises now.
+        if _top_package(parts[0]) != top or not any(
+            e.is_relative_to(top) for e in _entries_above(path, root)
+        ):
+            return None, None
+    name = _path_name(path, root)
     if name is None:
-        return "no sys.path entry reaches it yet"
-    return f"`import {name}` in conftest.py"
+        return reach(_module_name(path, root)[1]), None
+    # Directories between its sys.path entry and it, namespace packages until made packages.
+    namespaces = list(path.parents)[: name.count(".")]
+    if missing := [d for d in namespaces if not (d / "__init__.py").is_file()]:
+        paths = [f"{_relative(d, root)}/__init__.py" for d in sorted(missing)]
+        return f"create {_and(paths)}", None
+    return None, name
 
 
 def _module_name(path, root):
@@ -193,33 +219,49 @@ def _module_name(path, root):
         if importlib.util.find_spec(parts[0]) is None:
             return None, base
         return ".".join(parts), None
-    if name := _path_name(path):
+    if name := _path_name(path, root):
         return name, None
     top = _relative(path, root).split("/")[0]
     return None, root / top if top != path.name else root
 
 
-def _path_name(path):
-    """Its name from the deepest sys.path entry above it, or None if none is."""
-    entries = _entries_above(path)
+def _path_name(path, root):
+    """Its name from the deepest sys.path entry above it within root, or None if none is."""
+    entries = _entries_above(path, root)
     if not entries:
         return None
     base = max(entries, key=lambda e: len(e.parts))
-    directory = path.parent.resolve()
-    return ".".join((*directory.relative_to(base).parts, path.stem))
+    parts = path.parent.resolve().relative_to(base).parts
+    if path.name != "__init__.py":
+        parts = (*parts, path.stem)
+    return ".".join(parts) or None
 
 
-def _entries_above(path):
-    """The sys.path entries its directory is in, resolved."""
+def _entries_above(path, root):
+    """The sys.path entries at or inside root its directory is in, resolved: one above root,
+    such as the working directory of a script run from elsewhere, names nothing under it."""
     directory = path.parent.resolve()
     # Imports skip an entry that isn't a str; '' is the working directory.
     entries = [Path(e or ".").resolve() for e in sys.path if isinstance(e, str)]
-    return [e for e in entries if directory.is_relative_to(e)]
+    return [
+        e for e in entries if directory.is_relative_to(e) and e.is_relative_to(root)
+    ]
 
 
-def _import(name, path, root, caller):
-    """Import it, checking an import gave this file; why it's left out, if it skipped itself."""
+def _import(name, path, root, caller, reach, files):
+    """Import it, checking an import gave this file; why it's left out, if it skipped itself.
+
+    files: the files under root, for a package under it that a failed import named."""
     relative = _relative(path, root)
+    installed = False
+    if package := _package(path):
+        # Checked first: a package of this name elsewhere fails the import, or gives its own module.
+        parts, base = package
+        mine = Path(os.path.realpath(base / parts[0]))
+        top = _top_package(parts[0])
+        if top is not None and top != mine and top.is_relative_to(root):
+            raise _one_name(caller, relative, name, parts[0], mine, top, root, reach)
+        installed = top != mine  # as the tests import it, as in a src layout under tox
     try:
         module = importlib.import_module(name)
     except KeyboardInterrupt:
@@ -227,22 +269,92 @@ def _import(name, path, root, caller):
     except BaseException as e:  # SystemExit too: a script named factories.py
         if _skipped(e):
             return f"it called pytest.skip: {e}"
+        fix = ""
+        if unreached := _unreached_package(e, files):
+            fix = (
+                f" No sys.path entry reaches {_relative(unreached, root)}:"
+                f" {reach(unreached.parent)}."
+            )
         raise FactoryError(
             f"{caller}: importing {relative} failed: {type(e).__name__}: {e}"
-            f" ({_where(e, root) or relative})."
+            f" ({_where(e, root) or relative}).{fix}"
         ) from e
-    if (path.parent / "__init__.py").is_file():
-        return None  # perhaps an installed copy of this package, as the tests import it
+    if installed:
+        return None
     found = getattr(module, "__file__", None)
     if found is None or not os.path.samefile(found, path):
-        shown = (
-            (found and _ours(found, root)) or found or repr(module)
-        )  # repr: a built-in
-        raise FactoryError(
-            f"{caller}: {relative} would be the module {name!r}, but that is {shown}."
-            " Rename one, or narrow the globs."
-        )
+        other = Path(os.path.realpath(found)) if found else None  # None: a built-in
+        if other is not None and other.name == "__init__.py":
+            other = other.parent
+        raise _one_name(caller, relative, name, name, path, other, root, reach)
     return None
+
+
+def _unreached_package(error, files):
+    """The top-level package directory among files that a ModuleNotFoundError names."""
+    if not isinstance(error, ModuleNotFoundError) or not error.name:
+        return None
+    top = error.name.partition(".")[0]
+    for file in files:
+        package = file.parent
+        if (
+            file.name == "__init__.py"
+            and package.name == top
+            and not (package.parent / "__init__.py").is_file()
+        ):
+            return package
+    return None
+
+
+def _top_package(name):
+    """The real directory `import name` finds a package in, or None."""
+    spec = importlib.util.find_spec(name)
+    origin = spec and spec.origin
+    return Path(os.path.realpath(origin)).parent if origin else None
+
+
+def _one_name(caller, relative, name, label, mine, other, root, reach):
+    """The error for a file whose module would be name, when label, the top of name that
+    mine is, is another file or package directory: other, or None for a built-in."""
+    shown = (other and _ours(str(other), root)) or other or "a built-in module"
+    if other and other.is_dir():
+        shown = f"{shown}/"
+    message = (
+        f"{caller}: {relative} would be the module {name!r}, but {label!r} is {shown}."
+    )
+    depth = len(label.split("."))
+    parting = other and _parting(
+        mine.parents[depth - 1], other.parents[depth - 1], root
+    )
+    if not parting:
+        return FactoryError(f"{message} Rename one, or narrow the globs.")
+    directories, bases = parting
+    fix = _and([f"{_relative(d, root)}/__init__.py" for d in sorted(directories)])
+    entries = {Path(e or ".").resolve() for e in sys.path if isinstance(e, str)}
+    if reaches := [reach(b) for b in sorted(bases) if b not in entries]:
+        fix += f", and {_and(reaches)}"
+    return FactoryError(f"{message} Give each its own package path: create {fix}.")
+
+
+def _parting(mine, other, root):
+    """For two directories whose contents import under one name: (the directories inside root
+    to make packages so the names differ, the directories then above them), or None."""
+    directories = []
+    while mine != other and root in mine.parents and root in other.parents:
+        directories += [d for d in (mine, other) if not (d / "__init__.py").is_file()]
+        if mine.name != other.name:
+            return directories, {mine.parent, other.parent}
+        mine, other = mine.parent, other.parent
+    return None
+
+
+def _and(items):
+    return " and ".join(filter(None, [", ".join(items[:-1]), items[-1]]))
+
+
+def _each(files_by_note):
+    """'a.py and b.py (note); c.py (other note)'."""
+    return "; ".join(f"{_and(files)} ({note})" for note, files in files_by_note.items())
 
 
 def _skipped(error):

@@ -35,7 +35,8 @@ if sys.version_info >= (3, 14):
     import annotationlib
 
 _registry: dict[str, "_Definition"] = {}
-# Set by discovery: why a factory module may be missing, as the fix 'No factory named' suggests.
+# Set by discovery: why a factory module may be missing, as the fix 'No factory named' suggests;
+# '' when nothing is, and None until discovery runs.
 _import_hint: str | None = None
 # Set by the pytest plugin while collecting: imports what factory modules it can, before a
 # lookup by name gives up.
@@ -1081,11 +1082,7 @@ class _Evaluator:
             )
         if not _registered(assoc.factory):
             what = f"{name!r} is an association" if name else "an association"
-            hint = _unknown_factory_hint(
-                assoc.factory,
-                exclude=self.plan.factory,
-                otherwise=". Is the module that defines it imported?",
-            )
+            hint = _unknown_factory_hint(assoc.factory, exclude=self.plan.factory)
             raise self.error(
                 f"{what} to {assoc.factory!r}, but no factory named {assoc.factory!r}"
                 f" is registered{hint}"
@@ -2336,11 +2333,10 @@ def _lookup(name, *, defining=False):
     return _registry[name]
 
 
-def _unknown_factory_hint(name, exclude=None, otherwise=None):
+def _unknown_factory_hint(name, exclude=None):
     """Why no factory has this name, and what to do: completes 'No factory named ...'.
 
-    exclude: a name never to suggest, like the factory asking. otherwise: the hint when
-    nothing was cleared and nothing is close.
+    exclude: a name never to suggest, like the factory asking.
     """
     if name in _cleared.names:
         return (
@@ -2349,12 +2345,13 @@ def _unknown_factory_hint(name, exclude=None, otherwise=None):
         )
     candidates = [n for n in _registry if n != exclude]
     if hint := _suggest(name, candidates):
-        return f".{hint}"
-    if otherwise:
-        return otherwise
-    fix = _import_hint or (
-        "import the module that defines it, e.g. `import factories` in tests/conftest.py."
-    )
+        return f".{hint} {_import_hint}" if _import_hint else f".{hint}"
+    fix = _import_hint or "import the module that defines it."
+    if _import_hint is None and _root is None:  # no discovery, and no plugin to run it
+        fix = (
+            "call `factory_bot.discover(root=...)` first, with your project's directory,"
+            f" or {fix}"
+        )
     if not _registry:
         return f", and none are registered: {fix}"
     return f": {fix} Factories: {', '.join(_registry)}"
