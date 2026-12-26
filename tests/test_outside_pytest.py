@@ -597,6 +597,53 @@ def test_a_def_with_no_decorator_above_it_isnt_a_factory(tree):
     assert build("bench") == {"name": "Acme"}
 
 
+DECORATED = """
+@factory(
+    dict,
+)
+def jug():
+    pass
+
+@factory(dict)
+# a comment
+def pitcher():
+    pass
+
+@dataclass
+class Row:
+    id: int
+
+def helper():
+    pass
+
+@register
+class Ewer:
+    pass
+def basin():
+    pass
+"""
+
+
+def test_the_scan_reads_decorators_as_black_formats_them(tmp_path):
+    (tmp_path / "factories.py").write_text(DECORATED)
+    assert _discover._names_defined(tmp_path / "factories.py") == {"jug", "pitcher"}
+
+
+def test_a_multi_line_decorator_imports_only_its_module(tree):
+    write(
+        tree,
+        {
+            "pyproject.toml": "",
+            "legacy/__init__.py": "",
+            "legacy/factories.py": "X = 1\n",
+            "tests/factories.py": "from factory_bot import f, factory\n\n"
+            "@factory(\n    dict,\n)\ndef carafe():\n    f.name = 'Acme'\n",
+        },
+    )
+    assert build("carafe") == {"name": "Acme"}
+    assert "legacy.factories" not in sys.modules
+
+
 def test_a_module_that_fails_to_import_is_skipped_when_importing_every_one(tree):
     write(
         tree,

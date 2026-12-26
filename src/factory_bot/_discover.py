@@ -37,7 +37,7 @@ def import_defining(name):
     source defines name, read without importing them; if none does, or importing them didn't
     register it, every one, skipping those that fail.
 
-    Read, a module defines the names of its top-level defs with a decorator line directly above;
+    Read, a module defines the names of its top-level defs under a decorator;
     one that defines a factory in any other way, such as inside a function, is found by
     importing all. The globs are factory_bot_modules from the project's pytest config, if set.
     """
@@ -217,9 +217,12 @@ def _defines(path):
     return cached[1]
 
 
-# A def at the start of a line, a decorator line directly above it: a regex reads a module many
-# times faster than ast.parse.
-_TOP_LEVEL_DEF = re.compile(rb"^@[^\n]*\ndef[ \t]+(\w+)", re.MULTILINE)
+# A def at the start of a line under a decorator, with only lines that continue it between them:
+# its indented arguments, a closing parenthesis, comments, more decorators. A regex reads a
+# module many times faster than ast.parse.
+_TOP_LEVEL_DEF = re.compile(
+    rb"^@[^\n]*\n(?:[ \t)#@][^\n]*\n)*def[ \t]+(\w+)", re.MULTILINE
+)
 
 
 def _names_defined(path):
