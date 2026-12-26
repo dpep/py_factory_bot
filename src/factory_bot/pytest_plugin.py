@@ -44,6 +44,9 @@ def pytest_cmdline_main(config):
         config.option.dist, config.option.tx = "no", []
 
 
+# tryfirst: before another plugin's imports the project's modules, as pytest-django's
+# django.setup() does.
+@pytest.hookimpl(tryfirst=True)
 def pytest_load_initial_conftests(early_config):
     # Before conftest.py files load, since they may import modules that make fake values.
     finder = _SeededImports(early_config.rootpath)

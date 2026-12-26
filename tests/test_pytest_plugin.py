@@ -799,3 +799,24 @@ def test_factories_shows_a_path_outside_rootdir_in_full(listed):
     result = listed.runpytest("-p", "no:randomly", "--factories", "--rootdir=app_a")
 
     result.stdout.fnmatch_lines(["gadget  /*/test_things.py:4"])
+
+
+def test_a_module_another_plugin_imports_before_conftest_draws_its_own_values(
+    pytester, monkeypatch
+):
+    # As pytest-django's django.setup() imports models.py, from a plugin registered after this one.
+    pytester.makepyfile(
+        models_r13="from factory_bot import fake\n\nWORD = fake.word()\n",
+        early_r13=(
+            "def pytest_load_initial_conftests(early_config):\n    import models_r13\n"
+        ),
+        test_word=(
+            "import models_r13\nfrom factory_bot import _fake, fake\n\n"
+            "def test_word():\n"
+            "    with _fake.importing('models_r13.py'):\n"
+            "        assert models_r13.WORD == fake.word()\n"
+        ),
+    )
+    pytester.syspathinsert()
+    monkeypatch.setenv("PYTEST_PLUGINS", "early_r13")
+    pytester.runpytest("-p", "no:randomly").assert_outcomes(passed=1)
