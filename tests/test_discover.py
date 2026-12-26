@@ -1,5 +1,6 @@
 """discover() and the plugin's factory_bot_modules: factory modules imported before any test."""
 
+import functools
 import os
 import re
 import subprocess
@@ -173,8 +174,8 @@ def test_a_package_comes_from_where_the_tests_import_it(pytester, tmp_path_facto
     pytester.runpytest().assert_outcomes(passed=1)
 
 
-def test_a_second_copy_of_a_package_is_left_alone(pytester):
-    # Outside git nothing skips a build directory: both are the module myapp.factories.
+def test_a_second_copy_of_a_package_inside_the_rootdir_is_an_error(pytester):
+    # Outside git nothing skips a build directory: both would be the module myapp.factories.
     for root in ("", "build/lib/"):
         write(
             pytester,
@@ -182,7 +183,74 @@ def test_a_second_copy_of_a_package_is_left_alone(pytester):
         )
     pytester.makeini("[pytest]\npythonpath = .\n")
     write(pytester, {"tests/test_users.py": BY_NAME})
-    pytester.runpytest().assert_outcomes(passed=1)
+    pytester.runpytest().stderr.fnmatch_lines(
+        [
+            (
+                "ERROR: factory_bot_modules: build/lib/myapp/factories.py would be the module"
+                " 'myapp.factories', but 'myapp' is myapp/. Rename one, or narrow the globs. *"
+            )
+        ]
+    )
+
+
+ONE_NAME = {
+    # Under importlib, pytest imports both apps' tests as the package tests.
+    "tests package, importlib": (
+        "--import-mode=importlib",
+        {"tests/__init__.py": "", "tests/factories.py": USER},
+        (
+            "apps/shop/tests/factories.py would be the module 'tests.factories', but 'tests'"
+            " is apps/blog/tests/. Give each its own package path: create"
+            " apps/blog/__init__.py and apps/shop/__init__.py"
+        ),
+    ),
+    # A Django app is a package; its tests directory often isn't.
+    "app package, prepend": (
+        "--import-mode=prepend",
+        {"__init__.py": "", "tests/factories.py": USER},
+        (
+            "apps/blog/tests/factories.py would be the module 'factories', but 'factories' is"
+            " apps/shop/tests/factories.py. Give each its own package path: create"
+            " apps/blog/tests/__init__.py and apps/shop/tests/__init__.py"
+        ),
+    ),
+    "factories package, prepend": (
+        "--import-mode=prepend",
+        {"tests/factories/__init__.py": "", "tests/factories/{app}_user.py": USER},
+        (
+            "apps/blog/tests/factories/__init__.py would be the module 'factories', but"
+            " 'factories' is apps/shop/tests/factories/. Give each its own package path:"
+            " create apps/blog/__init__.py, apps/blog/tests/__init__.py,"
+            " apps/shop/__init__.py and apps/shop/tests/__init__.py"
+        ),
+    ),
+}
+
+
+@pytest.mark.parametrize(("mode", "layout", "error"), ONE_NAME.values(), ids=ONE_NAME)
+def test_two_modules_with_one_name_are_an_error_that_says_how_to_part_them(
+    pytester, mode, layout, error
+):
+    for app in ("blog", "shop"):
+        files = {f"apps/{app}/{p.format(app=app)}": t for p, t in layout.items()}
+        files[f"apps/{app}/tests/test_{app}.py"] = BY_NAME
+        write(
+            pytester, {p: t.replace("patron", f"{app}_user") for p, t in files.items()}
+        )
+    # A subprocess: this suite's own importlib mode holds a module named tests.
+    run = functools.partial(pytester.runpytest_subprocess, "-p", "no:randomly", mode)
+    result = run()
+    assert result.ret == pytest.ExitCode.USAGE_ERROR
+    pythonpath = ", and add pythonpath = apps to the pytest config."
+    assert result.stderr.lines[0].startswith(
+        f"ERROR: factory_bot_modules: {error}{pythonpath} To leave it out, "
+    )
+    for path in re.split(
+        ", | and ", error.split("path: create ")[1]
+    ):  # the fix, pasted
+        write(pytester, {path: ""})
+    pytester.makeini("[pytest]\npythonpath = apps\n")
+    run().assert_outcomes(passed=2)
 
 
 def test_a_symlinked_module_is_found(pytester, tmp_path_factory):
@@ -658,15 +726,26 @@ def test_a_syntax_error_names_its_line(tree):
 
 def test_two_modules_with_one_name_are_an_error(tree):
     for app in ("billing", "orders"):
-        (tree / app).mkdir()
-        (tree / app / "factories.py").write_text("")
-        sys.path.insert(0, str(tree / app))
+        (tree / app / "tests").mkdir(parents=True)
+        (tree / app / "tests/factories.py").write_text("")
+        sys.path.insert(0, str(tree / app / "tests"))
+    clash = (
+        r"^discover\(\): billing/tests/factories\.py would be the module 'factories', but"
+        r" 'factories' is orders/tests/factories\.py\. Give each its own package path: create"
+        r" billing/__init__\.py, billing/tests/__init__\.py, orders/__init__\.py and"
+        r" orders/tests/__init__\.py"
+    )
     with pytest.raises(
-        FactoryError,
-        match=r"^discover\(\): billing/factories\.py would be the module 'factories', but that is"
-        r" orders/factories\.py\. Rename one, or narrow the globs\.$",
+        FactoryError, match=rf"{clash}, and put {re.escape(str(tree))} on sys\.path\.$"
     ):
         discover(root=tree)
+    sys.path.insert(0, str(tree))
+    with pytest.raises(FactoryError, match=rf"{clash}\.$"):
+        discover(root=tree)
+    del sys.modules["factories"]  # a fresh process
+    for package in ("billing", "billing/tests", "orders", "orders/tests"):  # the fix
+        (tree / package / "__init__.py").write_text("")
+    assert discover(root=tree) == ["billing.tests.factories", "orders.tests.factories"]
 
 
 def test_a_module_named_like_one_already_imported_is_an_error(tree):
@@ -675,8 +754,8 @@ def test_a_module_named_like_one_already_imported_is_an_error(tree):
     sys.path.insert(0, str(tree / "factories"))
     with pytest.raises(
         FactoryError,
-        match=r"^discover\(\): factories/json\.py would be the module 'json', but that is"
-        r" .*json/__init__\.py\. Rename one, or narrow the globs\.$",
+        match=r"^discover\(\): factories/json\.py would be the module 'json', but 'json' is"
+        r" .*json/\. Rename one, or narrow the globs\.$",
     ):
         discover(root=tree)
 

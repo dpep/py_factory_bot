@@ -67,7 +67,7 @@ def import_matching(
                 else _fake.scoped(f"{seed}:import:{relative}", outlives_test=True)
             )
             with scope:
-                why = _import(name, path, root, caller)
+                why = _import(name, path, root, caller, reach)
             if why:
                 skipped.append(f"{relative} ({why})")
                 continue
@@ -217,9 +217,18 @@ def _entries_above(path):
     return [e for e in entries if directory.is_relative_to(e)]
 
 
-def _import(name, path, root, caller):
+def _import(name, path, root, caller, reach):
     """Import it, checking an import gave this file; why it's left out, if it skipped itself."""
     relative = _relative(path, root)
+    installed = False
+    if package := _package(path):
+        # Checked first: a package of this name elsewhere fails the import, or gives its own module.
+        parts, base = package
+        mine = Path(os.path.realpath(base / parts[0]))
+        top = _top_package(parts[0])
+        if top is not None and top != mine and top.is_relative_to(root):
+            raise _one_name(caller, relative, name, parts[0], mine, top, root, reach)
+        installed = top != mine  # as the tests import it, as in a src layout under tox
     try:
         module = importlib.import_module(name)
     except KeyboardInterrupt:
@@ -231,18 +240,61 @@ def _import(name, path, root, caller):
             f"{caller}: importing {relative} failed: {type(e).__name__}: {e}"
             f" ({_where(e, root) or relative})."
         ) from e
-    if (path.parent / "__init__.py").is_file():
-        return None  # perhaps an installed copy of this package, as the tests import it
+    if installed:
+        return None
     found = getattr(module, "__file__", None)
     if found is None or not os.path.samefile(found, path):
-        shown = (
-            (found and _ours(found, root)) or found or repr(module)
-        )  # repr: a built-in
-        raise FactoryError(
-            f"{caller}: {relative} would be the module {name!r}, but that is {shown}."
-            " Rename one, or narrow the globs."
-        )
+        other = Path(os.path.realpath(found)) if found else None  # None: a built-in
+        if other is not None and other.name == "__init__.py":
+            other = other.parent
+        raise _one_name(caller, relative, name, name, path, other, root, reach)
     return None
+
+
+def _top_package(name):
+    """The real directory `import name` finds a package in, or None."""
+    spec = importlib.util.find_spec(name)
+    origin = spec and spec.origin
+    return Path(os.path.realpath(origin)).parent if origin else None
+
+
+def _one_name(caller, relative, name, label, mine, other, root, reach):
+    """The error for a file whose module would be name, when label, the top of name that
+    mine is, is another file or package directory: other, or None for a built-in."""
+    shown = (other and _ours(str(other), root)) or other or "a built-in module"
+    if other and other.is_dir():
+        shown = f"{shown}/"
+    message = (
+        f"{caller}: {relative} would be the module {name!r}, but {label!r} is {shown}."
+    )
+    depth = len(label.split("."))
+    parting = other and _parting(
+        mine.parents[depth - 1], other.parents[depth - 1], root
+    )
+    if not parting:
+        return FactoryError(f"{message} Rename one, or narrow the globs.")
+    directories, bases = parting
+    fix = _and([f"{_relative(d, root)}/__init__.py" for d in sorted(directories)])
+    entries = {Path(e or ".").resolve() for e in sys.path if isinstance(e, str)}
+    if reaches := [reach(b) for b in sorted(bases) if b not in entries]:
+        fix += f", and {_and(reaches)}"
+    return FactoryError(f"{message} Give each its own package path: create {fix}.")
+
+
+def _parting(mine, other, root):
+    """For two directories whose contents import under one name: (the directories inside root
+    to make packages so the names differ, the directories then above them), or None."""
+    directories = []
+    while mine != other and root in mine.parents and root in other.parents:
+        directories += [d for d in (mine, other) if not (d / "__init__.py").is_file()]
+        if mine.name != other.name:
+            return directories, {mine.parent, other.parent}
+        mine, other = mine.parent, other.parent
+    return None
+
+
+def _and(items):
+    return " and ".join(filter(None, [", ".join(items[:-1]), items[-1]]))
 
 
 def _skipped(error):

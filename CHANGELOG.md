@@ -2,7 +2,13 @@
 
 ## Unreleased
 
+### What you must do
+
+- Create the `__init__.py` files the error lists, so each factory module has a package path of its own, such as `blog.tests.factories` and `shop.tests.factories`, and add the `pythonpath` line it names. Applies if two factory modules under the rootdir would import under one name, such as `apps/blog/tests/factories.py` and `apps/shop/tests/factories.py` with `__init__.py` in each `tests/` under `--import-mode=importlib`: discovery imported one and silently left out the other's factories, and now fails the run. Also applies if a copy of a package sits under the rootdir outside git, such as a `build/lib/` copy: delete it, or set `factory_bot_modules` to globs that leave it out.
+
 ### Changed
+
+- When two factory modules would import under one name, the error lists the `__init__.py` files that give each a package path of its own, and the `pythonpath` line to add, in place of "Rename one". Two top-level packages with one name, such as each app's `tests/factories/`, get this error in place of a `ModuleNotFoundError`.
 
 - A child's parent is looked up when the child is first used, not when it is defined: `@factory(parent="user")` works whether `user`'s module is imported before or after the child's, so one factory per module needs no imports between them, and a reloaded parent reaches children in modules that weren't reloaded. An unknown parent name fails at the child's first build or `lint()`, naming the child; parents that loop are an error naming the loop.
 
