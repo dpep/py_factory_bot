@@ -371,19 +371,22 @@ def test_a_script_run_from_outside_any_project_is_told_where_to_run(tree, monkey
 
 
 @pytest.mark.parametrize(
-    "factories",
+    ("name", "factories"),
     [
-        {"other/factories.py": ""},  # a miss
-        {  # two definitions
-            "other/a/__init__.py": "",
-            "other/b/__init__.py": "",
-            "other/a/factories.py": COMPANY.replace("company", "anvil"),
-            "other/b/factories.py": COMPANY.replace("company", "anvil"),
-        },
+        ("bellows", {"other/factories.py": ""}),  # a miss
+        (
+            "anvil",
+            {  # two definitions
+                "other/a/__init__.py": "",
+                "other/b/__init__.py": "",
+                "other/a/factories.py": COMPANY.replace("company", "anvil"),
+                "other/b/factories.py": COMPANY.replace("company", "anvil"),
+            },
+        ),
     ],
 )
 def test_a_script_run_from_another_project_is_told_where_to_run(
-    tree, monkeypatch, factories
+    tree, monkeypatch, name, factories
 ):
     write(
         tree,
@@ -398,7 +401,7 @@ def test_a_script_run_from_another_project_is_told_where_to_run(
     monkeypatch.chdir(tree / "other")
     sys.path.insert(0, str(tree / "other"))  # as `python -m` from there
     with pytest.raises(FactoryError) as excinfo:
-        build("anvil")
+        build(name)
     proj, other = (tree / "proj").resolve(), (tree / "other").resolve()
     assert str(excinfo.value).endswith(
         f". Or run seed.py from {proj}, its project: factory_bot looks for factory modules in"
