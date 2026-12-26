@@ -33,9 +33,9 @@ def discover(*patterns: str, root: str | os.PathLike[str]) -> list[str]:
 
 
 def import_defining(name):
-    """Outside pytest, on a miss: import, one at a time until it's registered, the factory
-    modules under the project root whose source defines name, read without importing them; if
-    none does, every one, skipping those that fail.
+    """Outside pytest, on a miss: import the factory modules under the project root whose
+    source defines name, read without importing them; if none does, or importing them didn't
+    register it, every one, skipping those that fail.
 
     Read, a module defines the names of its top-level defs with a decorator line directly above;
     one that defines a factory in any other way, such as inside a function, is found by
@@ -61,9 +61,10 @@ def import_defining(name):
         return
     paths, listing = _factory_modules(root, globs)
     defining = [p for p in paths if name in _defines(p)]
-    for path in defining:
-        # A file's own path is a glob matching just it.
-        _import_lazily(root, [_relative(path, root)], listing)
+    if defining:
+        # Every one, so a second definition fails as it does under pytest. A file's own path
+        # is a glob matching just it.
+        _import_lazily(root, [_relative(p, root) for p in defining], listing)
         if name in _core._registry:
             return
     _release()  # listed afresh, for a module created since

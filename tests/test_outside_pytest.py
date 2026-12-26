@@ -476,17 +476,20 @@ def test_a_package_no_sys_path_entry_reaches_names_the_entry_to_add(tree):
     )
 
 
-def test_the_lookup_stops_at_the_first_module_that_defines_the_name(tree):
+def test_a_name_two_modules_define_is_an_error_as_under_pytest(tree):
     stool = COMPANY.replace("company", "stool")
     write(
         tree,
         {
             "pyproject.toml": "",
+            "a/__init__.py": "",
             "a/factories.py": stool,
-            "b/factories.py": "raise SystemExit('imported')\n" + stool,
+            "b/__init__.py": "",
+            "b/factories.py": stool,
         },
     )
-    assert build("stool") == {"name": "Acme"}
+    with pytest.raises(FactoryError, match=r"'stool'.*b/factories\.py"):
+        build("stool")
 
 
 def test_a_def_with_no_decorator_above_it_isnt_a_factory(tree):
