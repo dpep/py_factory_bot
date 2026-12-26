@@ -144,16 +144,6 @@ def test_an_unknown_name_says_what_was_searched_and_what_was_skipped(project):
     ), result.stderr
 
 
-def test_an_unknown_name_with_nothing_skipped_says_to_import_its_module(project):
-    (project / "unrelated/factories.py").write_text(UNRELATED)
-    result = run(project, "build('ofice')\n")
-    assert result.stderr.endswith(
-        "FactoryError: No factory named 'ofice'. Did you mean 'office'? factory_bot searched"
-        f" **/factories.py and **/factories/*.py under {project.resolve()}, outside"
-        " virtualenvs: import the module that defines it.\n"
-    ), result.stderr
-
-
 @pytest.mark.parametrize("marker", [".git", "pyproject.toml", "manage.py"])
 def test_the_root_is_the_nearest_directory_above_that_marks_a_project(project, marker):
     (project / "unrelated/factories.py").write_text(UNRELATED)
@@ -172,22 +162,6 @@ def test_the_root_is_the_nearest_directory_above_that_marks_a_project(project, m
     assert result.stdout.splitlines() == ["{'name': 'Acme'}"], result.stderr
 
 
-def test_with_no_project_above_the_working_directory_a_miss_says_to_discover(project):
-    (project / "pyproject.toml").unlink()
-    result = run(
-        project,
-        f"try:\n    build('company')\nexcept FactoryError as e:\n    print(e)\n{FACTORY_MODULES}\n",
-    )
-    root = project.resolve()
-    message = (
-        "No factory named 'company', and none are registered: no directory at or above"
-        f" {root} holds .git, pyproject.toml or manage.py, so factory_bot can't tell where"
-        f" your factory modules are: call `factory_bot.discover(root={str(root)!r})` first,"
-        " with your project's directory, or import the module that defines it."
-    )
-    assert result.stdout.splitlines() == [message, "[]"], result.stderr
-
-
 def test_a_module_imported_lazily_draws_no_fake_values_from_the_caller(project):
     write(
         project,
@@ -201,22 +175,6 @@ def test_a_module_imported_lazily_draws_no_fake_values_from_the_caller(project):
     )
     result = run(project, script)
     assert result.stdout.splitlines() == ["True"], result.stderr
-
-
-def test_a_miss_while_its_module_imports_doesnt_import_it_again(project):
-    (project / "unrelated/factories.py").write_text(UNRELATED)
-    # Builds a factory it defines further down, so reading it finds this module mid-import.
-    early = "from factory_bot import build\n\nprint('importing')\nbuild('desk')\n"
-    desk = "\n@factory(dict)\ndef desk():\n    pass\n"
-    write(project, {"app/factories.py": early + OFFICE + desk})
-    result = run(project, "build('office')\n")
-    assert result.stdout.splitlines() == ["importing"]
-    assert (
-        "factory_bot: importing app/factories.py failed: FactoryError: No factory named"
-        " 'desk': app/factories.py has a top-level `def desk`, but importing it didn't define"
-        " that factory: decorate it with @factory, and look the factory up only below it."
-        " Factories: company, hq, widget (app/factories.py:4)."
-    ) in result.stderr, result.stderr
 
 
 @pytest.fixture
@@ -296,3 +254,51 @@ def test_the_fallback_releases_the_cache(project, tree):
     with pytest.raises(FactoryError, match="factory_bot searched"):
         build("nothing")
     assert _discover._scanned == {}
+
+
+# In this process, so coverage sees the lookup: the rest run as scripts.
+
+
+def test_an_unknown_name_with_nothing_skipped_says_to_import_its_module(project, tree):
+    (project / "unrelated/factories.py").write_text(UNRELATED)
+    with pytest.raises(FactoryError) as excinfo:
+        build("ofice")
+    assert str(excinfo.value) == (
+        "No factory named 'ofice'. Did you mean 'office'? factory_bot searched"
+        f" **/factories.py and **/factories/*.py under {project.resolve()}, outside"
+        " virtualenvs: import the module that defines it."
+    )
+
+
+def test_with_no_project_above_the_working_directory_a_miss_says_to_discover(
+    project, tree
+):
+    (project / "pyproject.toml").unlink()
+    before = set(sys.modules)
+    with pytest.raises(FactoryError) as excinfo:
+        build("plant")
+    root = project.resolve()
+    assert str(excinfo.value) == (
+        "No factory named 'plant', and none are registered: no directory at or above"
+        f" {root} holds .git, pyproject.toml or manage.py, so factory_bot can't tell where"
+        f" your factory modules are: call `factory_bot.discover(root={str(root)!r})` first,"
+        " with your project's directory, or import the module that defines it."
+    )
+    assert set(sys.modules) == before
+
+
+def test_a_miss_while_its_module_imports_doesnt_import_it_again(project, tree, capsys):
+    (project / "unrelated/factories.py").write_text(UNRELATED)
+    # Builds a factory it defines further down, so reading it finds this module mid-import.
+    early = "from factory_bot import build\n\nprint('importing')\nbuild('lamp')\n"
+    lamp = "\n@factory(dict)\ndef lamp():\n    pass\n"
+    write(project, {"app/factories.py": early + OFFICE + lamp})
+    with pytest.raises(FactoryError) as excinfo:
+        build("office")
+    assert capsys.readouterr().out == "importing\n"
+    assert str(excinfo.value) == (
+        "factory_bot: importing app/factories.py failed: FactoryError: No factory named"
+        " 'lamp': app/factories.py has a top-level `def lamp`, but importing it didn't define"
+        " that factory: decorate it with @factory, and look the factory up only below it."
+        " Factories: company, hq, widget (app/factories.py:4)."
+    )
