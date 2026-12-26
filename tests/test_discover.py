@@ -201,6 +201,30 @@ def test_a_second_copy_of_a_package_inside_the_rootdir_is_an_error(pytester):
     )
 
 
+def test_a_namespace_package_shadowing_a_package_is_an_error(pytester):
+    # src isn't on sys.path, so `import myapp` finds tests/myapp, which has no __init__.py.
+    write(
+        pytester,
+        {
+            "src/myapp/__init__.py": "",
+            "src/myapp/factories.py": USER.replace("patron", "widget"),
+            "tests/myapp/factories.py": USER,
+            "tests/test_users.py": BY_NAME,
+        },
+    )
+    pytester.makeini("[pytest]\npythonpath = tests\n")
+    result = pytester.runpytest()
+    assert result.ret == pytest.ExitCode.USAGE_ERROR
+    result.stderr.fnmatch_lines(
+        [
+            (
+                "ERROR: factory_bot_modules: src/myapp/factories.py would be the module"
+                " 'myapp.factories', but 'myapp.factories' is tests/myapp/factories.py. *"
+            )
+        ]
+    )
+
+
 ONE_NAME = {
     # Under importlib, pytest imports both apps' tests as the package tests.
     "tests package, importlib": (

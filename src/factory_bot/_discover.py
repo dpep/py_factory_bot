@@ -379,7 +379,9 @@ def _import(name, path, root, caller, reach, files):
         top = _top_package(parts[0])
         if top is not None and top != mine and top.is_relative_to(root):
             raise _one_name(caller, relative, name, parts[0], mine, top, root, reach)
-        installed = top != mine  # as the tests import it, as in a src layout under tox
+        # As the tests import it, as in a src layout under tox. A namespace package (top None)
+        # is never an installed copy: the import below checks which file it gives.
+        installed = top is not None and top != mine
     try:
         module = importlib.import_module(name)
     except KeyboardInterrupt:
