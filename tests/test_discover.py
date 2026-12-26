@@ -201,6 +201,55 @@ def test_a_second_copy_of_a_package_inside_the_rootdir_is_an_error(pytester):
     )
 
 
+def test_a_lookup_in_the_root_conftest_imports_nothing_as_a_script_would(pytester):
+    # Imported before pytest_configure: still under pytest, before sys.path settles.
+    write(
+        pytester,
+        {
+            "pyproject.toml": "",
+            "conftest.py": "from factory_bot import build\n\nbuild('patron')\n",
+            "shop/__init__.py": "",
+            "shop/factories.py": "print('IMPORTED')\n" + USER,
+            "test_users.py": BY_NAME,
+        },
+    )
+    # A subprocess: in this one, the outer run's plugin has set the root already.
+    result = pytester.runpytest_subprocess("-s")
+    assert "IMPORTED" not in result.stdout.str()
+    result.stderr.fnmatch_lines(
+        [
+            (
+                "*No factory named 'patron', and none are registered: import the module"
+                " that defines it."
+            )
+        ]
+    )
+
+
+def test_a_namespace_package_shadowing_a_package_is_an_error(pytester):
+    # src isn't on sys.path, so `import myapp` finds tests/myapp, which has no __init__.py.
+    write(
+        pytester,
+        {
+            "src/myapp/__init__.py": "",
+            "src/myapp/factories.py": USER.replace("patron", "widget"),
+            "tests/myapp/factories.py": USER,
+            "tests/test_users.py": BY_NAME,
+        },
+    )
+    pytester.makeini("[pytest]\npythonpath = tests\n")
+    result = pytester.runpytest()
+    assert result.ret == pytest.ExitCode.USAGE_ERROR
+    result.stderr.fnmatch_lines(
+        [
+            (
+                "ERROR: factory_bot_modules: src/myapp/factories.py would be the module"
+                " 'myapp.factories', but 'myapp.factories' is tests/myapp/factories.py. *"
+            )
+        ]
+    )
+
+
 ONE_NAME = {
     # Under importlib, pytest imports both apps' tests as the package tests.
     "tests package, importlib": (
@@ -260,6 +309,40 @@ def test_two_modules_with_one_name_are_an_error_that_says_how_to_part_them(
         write(pytester, {path: ""})
     pytester.makeini("[pytest]\npythonpath = apps\n")
     run().assert_outcomes(passed=2)
+
+
+def test_a_package_name_another_app_took_says_how_to_part_them(pytester):
+    # Under prepend, each app's qa/ is the package qa; the factories directory isn't a package,
+    # so blog's qa takes the name before shop's factory module imports.
+    for app in ("blog", "shop"):
+        write(
+            pytester,
+            {
+                f"apps/{app}/qa/__init__.py": "",
+                f"apps/{app}/qa/factories/{app}_patron.py": USER.replace(
+                    "patron", f"{app}_patron"
+                ),
+                f"apps/{app}/qa/test_{app}.py": BY_NAME.replace(
+                    "patron", f"{app}_patron"
+                ),
+            },
+        )
+    args = ("-p", "no:randomly", "--import-mode=prepend")
+    result = pytester.runpytest(*args)
+    assert result.ret == pytest.ExitCode.USAGE_ERROR
+    error = (
+        "ERROR: factory_bot_modules: apps/shop/qa/factories/shop_patron.py would be the module"
+        " 'qa.factories.shop_patron', but 'qa' is apps/blog/qa/. Give each its own package"
+        " path: create apps/blog/__init__.py and apps/shop/__init__.py, and add pythonpath"
+        " = apps to the pytest config. To leave it out, "
+    )
+    assert result.stderr.lines[0].startswith(error), result.stderr.lines[0]
+    write(
+        pytester, {"apps/blog/__init__.py": "", "apps/shop/__init__.py": ""}
+    )  # pasted
+    pytester.makeini("[pytest]\npythonpath = apps\n")
+    # A fresh process: this one has blog's factory registered under its old name.
+    pytester.runpytest_subprocess(*args).assert_outcomes(passed=2)
 
 
 def test_a_symlinked_module_is_found(pytester, tmp_path_factory):
@@ -909,6 +992,20 @@ def test_a_close_name_doesnt_hide_a_skipped_module(tree):
         r" factories\.py \(no sys\.path entry reaches it: put .* on sys\.path\)\.$",
     ):
         build("order")
+
+
+def test_a_missing_submodule_of_an_importable_package_names_no_sys_path_entry(tree):
+    # vendor/json is under root, but `import json` already finds the standard library's.
+    (tree / "vendor/json").mkdir(parents=True)
+    (tree / "vendor/json/__init__.py").write_text("")
+    (tree / "factories.py").write_text("import json.no_such_submodule\n")
+    sys.path.insert(0, str(tree))
+    with pytest.raises(FactoryError) as excinfo:
+        discover(root=tree)
+    assert str(excinfo.value) == (
+        "discover(): importing factories.py failed: ModuleNotFoundError: No module named"
+        " 'json.no_such_submodule' (factories.py:1)."
+    )
 
 
 def test_a_syntax_error_names_its_line(tree):

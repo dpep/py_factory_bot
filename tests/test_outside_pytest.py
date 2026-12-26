@@ -7,7 +7,7 @@ import sys
 
 import pytest
 
-from factory_bot import FactoryError, _core, _discover, build, discover
+from factory_bot import FactoryError, _core, _discover, build, discover, f, factory
 
 COMPANY = """
 from factory_bot import f, factory
@@ -138,7 +138,8 @@ def test_an_unknown_name_says_what_was_searched_and_what_was_skipped(project):
         r" searched \*\*/factories\.py and \*\*/factories/\*\.py under"
         rf" {root}, outside virtualenvs, and skipped app/factories\.py,"
         r" company/factories\.py, hq/factories\.py and unrelated/factories\.py"
-        rf" \(no sys\.path entry reaches it: put {root} on sys\.path\); tools/factories\.py"
+        r" \(no sys\.path entry reaches it: run `python -m scripts\.seed` from"
+        rf" {root}, or put {root} on sys\.path\); tools/factories\.py"
         rf" \(no sys\.path entry reaches it: put {root}/tools on sys\.path\)\.\n$",
         result.stderr,
     ), result.stderr
@@ -205,16 +206,15 @@ def test_a_modules_import_time_values_are_the_same_under_pytest_and_in_a_script(
 
 @pytest.fixture
 def tree(tmp_path, monkeypatch):
-    """In this process, as a script run from tmp_path: no plugin root, nothing scanned yet."""
+    """In this process, as `python -c` run from tmp_path: no plugin root, nothing scanned yet."""
     monkeypatch.setattr(_core, "_root", None)
     monkeypatch.setattr(_discover, "_scanned", {})
     monkeypatch.setattr(sys, "path", [str(tmp_path), *sys.path])
+    monkeypatch.delattr(sys.modules["__main__"], "__file__", raising=False)
     monkeypatch.chdir(tmp_path)
-    _discover._project_root.cache_clear()
     _discover._factory_modules.cache_clear()
     before = set(sys.modules)
     yield tmp_path
-    _discover._project_root.cache_clear()
     _discover._factory_modules.cache_clear()
     for name in set(sys.modules) - before:
         del sys.modules[name]
@@ -296,6 +296,13 @@ def test_an_unknown_name_with_nothing_skipped_says_to_import_its_module(project,
     )
 
 
+NO_PROJECT = (
+    "holds .git, pyproject.toml or manage.py, so factory_bot can't tell where your factory"
+    " modules are: import the module that defines it, or call"
+    " `factory_bot.discover(root=...)` first, with your project's directory."
+)
+
+
 def test_with_no_project_above_the_working_directory_a_miss_says_to_discover(
     project, tree
 ):
@@ -303,14 +310,73 @@ def test_with_no_project_above_the_working_directory_a_miss_says_to_discover(
     before = set(sys.modules)
     with pytest.raises(FactoryError) as excinfo:
         build("plant")
-    root = project.resolve()
     assert str(excinfo.value) == (
         "No factory named 'plant', and none are registered: no directory at or above"
-        f" {root} holds .git, pyproject.toml or manage.py, so factory_bot can't tell where"
-        f" your factory modules are: call `factory_bot.discover(root={str(root)!r})` first,"
-        " with your project's directory, or import the module that defines it."
+        f" {project.resolve()} {NO_PROJECT}"
     )
     assert set(sys.modules) == before
+
+
+def run_from(monkeypatch, script):
+    """As `python script`: the running script's file."""
+    script.parent.mkdir(parents=True, exist_ok=True)
+    script.write_text("")
+    monkeypatch.setattr(sys.modules["__main__"], "__file__", str(script), raising=False)
+
+
+def test_the_project_is_found_above_the_running_script(tree, monkeypatch):
+    # python proj/manage.py shell, run from a directory outside the project.
+    write(
+        tree,
+        {
+            "proj/pyproject.toml": "",
+            "proj/rugs/__init__.py": "",
+            "proj/rugs/factories.py": COMPANY.replace("company", "rug"),
+        },
+    )
+    run_from(monkeypatch, tree / "proj/manage.py")
+    sys.path.insert(0, str(tree / "proj"))
+    (tree / "elsewhere").mkdir()
+    monkeypatch.chdir(tree / "elsewhere")
+    assert build("rug") == {"name": "Acme"}
+
+
+def test_with_no_project_above_the_script_or_the_working_directory_a_miss_says_so(
+    tree, monkeypatch
+):
+    run_from(monkeypatch, tree / "scripts/seed.py")
+    with pytest.raises(FactoryError) as excinfo:
+        build("cactus")
+    root = tree.resolve()
+    assert str(excinfo.value) == (
+        "No factory named 'cactus', and none are registered: no directory at or above"
+        f" {root}/scripts or {root} {NO_PROJECT}"
+    )
+
+
+def test_a_miss_with_no_project_keeps_what_discover_said(tree):
+    # tree, on sys.path, is above the root: no entry reaches the module.
+    write(tree, {"sub/factories.py": COMPANY.replace("company", "fern")})
+    discover(root=tree / "sub")
+    with pytest.raises(FactoryError, match=r"discover\(\) skipped factories\.py"):
+        build("fern")
+
+
+def test_the_project_follows_the_working_directory(tree, monkeypatch):
+    for name in ("vase", "urn"):
+        write(
+            tree,
+            {
+                f"{name}_proj/pyproject.toml": "",
+                f"{name}_proj/{name}s/__init__.py": "",
+                f"{name}_proj/{name}s/factories.py": COMPANY.replace("company", name),
+            },
+        )
+        sys.path.insert(0, str(tree / f"{name}_proj"))
+    monkeypatch.chdir(tree / "vase_proj")
+    assert build("vase") == {"name": "Acme"}
+    monkeypatch.chdir(tree / "urn_proj")
+    assert build("urn") == {"name": "Acme"}
 
 
 def test_a_miss_while_its_module_imports_doesnt_import_it_again(project, tree, capsys):
@@ -327,4 +393,198 @@ def test_a_miss_while_its_module_imports_doesnt_import_it_again(project, tree, c
         " 'lamp': app/factories.py has a top-level `def lamp`, but importing it didn't define"
         " that factory: decorate it with @factory, and look the factory up only below it."
         " Factories: company, hq, widget (app/factories.py:4)."
+    )
+
+
+@pytest.mark.parametrize(("root", "file"), [("real", "link"), ("link", "real")])
+def test_a_path_through_a_symlink_is_shown_relative_to_the_root(
+    tree, monkeypatch, root, file
+):
+    # As /tmp is /private/tmp on macOS.
+    (tree / "real").mkdir()
+    (tree / "link").symlink_to(tree / "real")
+    monkeypatch.setattr(_core, "_root", str(tree / root))
+    assert _core._path(str(tree / file / "factories.py")) == "factories.py"
+    assert _core._path("/elsewhere/factories.py") == "/elsewhere/factories.py"
+
+
+def test_a_script_run_by_its_path_is_told_to_run_as_a_module(tree, monkeypatch):
+    write(
+        tree,
+        {
+            "pyproject.toml": "",
+            "kiosks/__init__.py": "",
+            "kiosks/factories.py": COMPANY.replace("company", "kiosk"),
+            "scripts/seed.py": "from factory_bot import build\n\nprint(build('kiosk'))\n",
+        },
+    )
+    monkeypatch.setattr(sys, "path", [p for p in sys.path if p != str(tree)])
+    monkeypatch.setattr(
+        sys.modules["__main__"],
+        "__file__",
+        str(tree / "scripts/seed.py"),
+        raising=False,
+    )
+    with pytest.raises(FactoryError) as excinfo:
+        build("kiosk")
+    root = tree.resolve()
+    assert str(excinfo.value).endswith(
+        f"(no sys.path entry reaches it: run `python -m scripts.seed` from {root}, or put"
+        f" {root} on sys.path)."
+    )
+    pasted = subprocess.run(
+        [sys.executable, "-m", "scripts.seed"],
+        cwd=root,
+        env={k: v for k, v in os.environ.items() if k != "PYTHONPATH"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert pasted.stdout == "{'name': 'Acme'}\n", pasted.stderr
+
+
+def test_looking_for_a_models_factory_imports_no_module(project, tree):
+    @factory(parent="no_such_parent_r13")
+    def stray_r13():
+        f.x = 1
+
+    class Lamp:
+        pass
+
+    before = set(sys.modules)
+    with pytest.raises(FactoryError, match="Lamp is a model, not a factory"):
+        build(Lamp)  # pyright: ignore[reportArgumentType]
+    assert set(sys.modules) == before
+
+
+def test_a_package_no_sys_path_entry_reaches_names_the_entry_to_add(tree):
+    # A src layout run from the project's directory: src isn't on sys.path.
+    write(
+        tree,
+        {
+            "pyproject.toml": "",
+            "src/srcapp/__init__.py": "",
+            "src/srcapp/models.py": "Shelf = dict\n",
+            "tests/factories.py": "from srcapp.models import Shelf\n"
+            + COMPANY.replace("company", "hutch"),
+        },
+    )
+    with pytest.raises(FactoryError) as excinfo:
+        build("hutch")
+    assert str(excinfo.value).endswith(
+        f" No sys.path entry reaches src/srcapp: put {tree.resolve()}/src on sys.path."
+    )
+
+
+def test_the_lookup_stops_at_the_first_module_that_defines_the_name(tree):
+    stool = COMPANY.replace("company", "stool")
+    write(
+        tree,
+        {
+            "pyproject.toml": "",
+            "a/factories.py": stool,
+            "b/factories.py": "raise SystemExit('imported')\n" + stool,
+        },
+    )
+    assert build("stool") == {"name": "Acme"}
+
+
+def test_a_def_with_no_decorator_above_it_isnt_a_factory(tree):
+    write(
+        tree,
+        {
+            "pyproject.toml": "",
+            # A helper named like a factory, needing what isn't installed.
+            "scripts/factories.py": "import no_such_module_r13\n\ndef bench(name):\n    return name\n",
+            "tests/factories.py": COMPANY.replace("company", "bench"),
+        },
+    )
+    assert build("bench") == {"name": "Acme"}
+
+
+def test_a_module_that_fails_to_import_is_skipped_when_importing_every_one(tree):
+    write(
+        tree,
+        {
+            "pyproject.toml": "",
+            "legacy/factories.py": "raise RuntimeError('needs settings')\n",
+            "tests/factories.py": COMPANY.replace("company", "sofa"),
+        },
+    )
+    with pytest.raises(FactoryError) as excinfo:
+        build("sofs")
+    assert str(excinfo.value) == (
+        "No factory named 'sofs'. Did you mean 'sofa'? factory_bot searched **/factories.py"
+        f" and **/factories/*.py under {tree.resolve()}, outside virtualenvs, and skipped"
+        " legacy/factories.py (importing it failed: RuntimeError: needs settings"
+        " (legacy/factories.py:1))."
+    )
+
+
+GLOBS = '["tests/factories.py", "lib/factories.py"]'
+CONFIGS = {
+    "pytest.toml": f"[pytest]\nfactory_bot_modules = {GLOBS}\n",
+    "pytest.ini": "[pytest]\nfactory_bot_modules =\n    tests/factories.py\n    lib/factories.py\n",
+    "pyproject.toml": f"[tool.pytest.ini_options]\nfactory_bot_modules = {GLOBS}\n",
+    "tox.ini": "[pytest]\nfactory_bot_modules = tests/factories.py\n  lib/factories.py\n",
+    "setup.cfg": "[tool:pytest]\nfactory_bot_modules = tests/factories.py\n  lib/factories.py\n",
+}
+
+
+@pytest.mark.parametrize(("config", "text"), CONFIGS.items(), ids=CONFIGS)
+def test_the_lookup_takes_the_globs_from_the_pytest_config(tree, config, text):
+    write(
+        tree,
+        {
+            ".git/HEAD": "",
+            config: text,
+            "other/factories.py": COMPANY.replace("company", "ottoman"),
+        },
+    )
+    with pytest.raises(FactoryError) as excinfo:
+        build("ottoman")
+    assert " factory_bot searched tests/factories.py and lib/factories.py under" in str(
+        excinfo.value
+    )
+
+
+def test_the_pytest_table_in_pyproject_sets_the_globs(tree):
+    write(
+        tree,
+        {
+            "pyproject.toml": '[tool.pytest]\nfactory_bot_modules = ["lib/*.py"]\n',
+            "lib/furniture.py": COMPANY.replace("company", "divan"),
+        },
+    )
+    assert build("divan") == {"name": "Acme"}
+
+
+def test_a_pytest_config_that_doesnt_set_the_globs_leaves_the_defaults(tree):
+    write(
+        tree,
+        {
+            "pyproject.toml": "",
+            "tox.ini": "[tox]\nenvlist = py\n",  # no [pytest]: not pytest's config
+            "setup.cfg": "[tool:pytest]\naddopts = -q\n",
+            "tests/factories.py": COMPANY.replace("company", "pouf"),
+        },
+    )
+    assert build("pouf") == {"name": "Acme"}
+
+
+def test_an_empty_factory_bot_modules_turns_the_lookup_off(tree):
+    write(
+        tree,
+        {
+            "pytest.ini": "[pytest]\nfactory_bot_modules =\n",
+            "pyproject.toml": "",
+            "tests/factories.py": COMPANY.replace("company", "futon"),
+        },
+    )
+    with pytest.raises(FactoryError) as excinfo:
+        build("futon")
+    assert str(excinfo.value) == (
+        "No factory named 'futon', and none are registered: factory_bot_modules in"
+        " pytest.ini is empty, which turns off importing factory modules by name: import"
+        " the module that defines it."
     )

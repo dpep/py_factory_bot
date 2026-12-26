@@ -1,5 +1,6 @@
 """discover(): import the modules that define factories, found by glob."""
 
+import configparser
 import functools
 import importlib
 import importlib.util
@@ -7,6 +8,7 @@ import os
 import re
 import subprocess
 import sys
+import tomllib
 import traceback
 from pathlib import Path
 
@@ -31,29 +33,42 @@ def discover(*patterns: str, root: str | os.PathLike[str]) -> list[str]:
 
 
 def import_defining(name):
-    """Outside pytest, on a miss: import the factory modules under the project root whose
-    source defines name, read without importing them; if that doesn't register it, every one.
+    """Outside pytest, on a miss: import, one at a time until it's registered, the factory
+    modules under the project root whose source defines name, read without importing them; if
+    none does, every one, skipping those that fail.
 
-    Read, a module defines the names of its top-level defs, whatever decorates them; one that
-    defines a factory in any other way, such as inside a function, is found by importing all.
+    Read, a module defines the names of its top-level defs with a decorator line directly above;
+    one that defines a factory in any other way, such as inside a function, is found by
+    importing all. The globs are factory_bot_modules from the project's pytest config, if set.
     """
-    root = _project_root()
+    starts = _starts()
+    root = next(filter(None, map(_marked_above, starts)), None)
     if root is None:
-        cwd = Path.cwd().resolve()
+        if not _core._import_hint:  # discover()'s says more
+            _core._import_hint = (
+                f"no directory at or above {' or '.join(map(str, starts))} holds"
+                f" {', '.join(_MARKERS[:-1])} or {_MARKERS[-1]}, so factory_bot can't tell"
+                " where your factory modules are: import the module that defines it, or call"
+                " `factory_bot.discover(root=...)` first, with your project's directory."
+            )
+        return
+    globs, config = _globs(root)
+    if not globs:
         _core._import_hint = (
-            f"no directory at or above {cwd} holds {', '.join(_MARKERS[:-1])} or {_MARKERS[-1]}, so factory_bot can't"
-            f" tell where your factory modules are: call `factory_bot.discover(root={str(cwd)!r})`"
-            " first, with your project's directory, or import the module that defines it."
+            f"factory_bot_modules in {config} is empty, which turns off importing factory"
+            " modules by name: import the module that defines it."
         )
         return
-    paths, left_out = _factory_modules(root)
-    if defining := [p for p in paths if name in _defines(p)]:
-        _import_lazily(root, defining, left_out)
+    paths, listing = _factory_modules(root, globs)
+    defining = [p for p in paths if name in _defines(p)]
+    for path in defining:
+        # A file's own path is a glob matching just it.
+        _import_lazily(root, [_relative(path, root)], listing)
         if name in _core._registry:
             return
     _release()  # listed afresh, for a module created since
-    paths, left_out = _factory_modules(root)
-    _import_lazily(root, paths, left_out, searched=True)
+    _, listing = _factory_modules(root, globs)
+    _import_lazily(root, globs, listing, searched=True)
     _release()  # every module is imported: nothing left to look for
     # Imported, or still importing: the miss came from inside it, above its def.
     if imported := _already_imported(defining):
@@ -65,19 +80,40 @@ def import_defining(name):
         )
 
 
-def _import_lazily(root, paths, left_out, *, searched=False):
+def _import_lazily(root, patterns, listing, *, searched=False):
     import_matching(
-        PATTERNS,
+        patterns,
         root,
         "factory_bot",
         _put_on_sys_path,
-        files=lambda _: (paths, left_out),
+        files=lambda _: listing,
         searched=searched,
     )
 
 
 def _put_on_sys_path(directory):
-    return f"put {directory} on sys.path"
+    fix = f"put {directory} on sys.path"
+    if module := _script_module(directory):
+        return f"run `python -m {module}` from {directory}, or {fix}"
+    return fix
+
+
+def _script_module(directory):
+    """The running script's module name from directory, if the script lives under it: run so,
+    from directory, it has directory on sys.path."""
+    if not (script := _script()):
+        return None
+    try:
+        parts = script.with_suffix("").relative_to(directory).parts
+    except ValueError:
+        return None
+    return ".".join(parts) if all(p.isidentifier() for p in parts) else None
+
+
+def _script():
+    """The file __main__ ran from, resolved, or None: a shell, `python -c`."""
+    file = getattr(sys.modules.get("__main__"), "__file__", None)
+    return Path(file).resolve() if file and os.path.isfile(file) else None
 
 
 # What marks a project's top: a git work tree, a packaged project, or a Django project, which
@@ -85,21 +121,70 @@ def _put_on_sys_path(directory):
 _MARKERS = (".git", "pyproject.toml", "manage.py")
 
 
-@functools.cache
-def _project_root():
-    """The nearest directory at or above the working directory holding a marker, or None."""
-    cwd = Path.cwd().resolve()
-    for directory in (cwd, *cwd.parents):
-        if any((directory / marker).exists() for marker in _MARKERS):
-            return directory
+def _starts():
+    """Where the project's directory is looked for: the running script's directory, if
+    __main__ ran from a file, then the working directory. Not cached: a notebook's %cd moves it."""
+    script = [s.parent] if (s := _script()) else []
+    return list(dict.fromkeys([*script, Path.cwd().resolve()]))
+
+
+def _marked_above(directory):
+    """The nearest directory at or above directory holding a marker, or None."""
+    for each in (directory, *directory.parents):
+        if any((each / marker).exists() for marker in _MARKERS):
+            return each
     return None
 
 
 @functools.cache
-def _factory_modules(root):
-    """(the files under root matching the default globs, what was left out)."""
-    found, left_out = _files(root)
-    return _matching(found, PATTERNS, root), left_out
+def _factory_modules(root, globs):
+    """(the files under root matching globs, _files(root))."""
+    listing = _files(root)
+    return _matching(listing[0], globs, root), listing
+
+
+def _globs(root):
+    """(factory_bot_modules from the pytest config file in root, or the default globs; the
+    config file's name). Read as pytest reads it, never importing pytest."""
+    for name, section in _PYTEST_CONFIGS:
+        path = root / name
+        if path.is_file() and (config := section(path)) is not None:
+            value = config.get("factory_bot_modules")
+            if value is None:
+                break
+            lines = value if isinstance(value, list) else str(value).splitlines()
+            return tuple(filter(None, (line.strip() for line in lines))), name
+    return PATTERNS, None
+
+
+def _toml(path):
+    return tomllib.loads(path.read_text(encoding="utf-8"))
+
+
+def _ini(path, section, *, always=False):
+    parser = configparser.ConfigParser(interpolation=None, strict=False)
+    parser.read(path, encoding="utf-8")
+    if parser.has_section(section):
+        return dict(parser[section])
+    return {} if always else None
+
+
+def _tool_pytest(path):
+    table = _toml(path).get("tool", {}).get("pytest")
+    return None if table is None else table.get("ini_options", table)
+
+
+# pytest's config files in the order it picks one, mirroring _pytest/config/findpaths.py:
+# (name, its pytest section, or None when the file holds none and isn't pytest's own).
+_PYTEST_CONFIGS = (
+    ("pytest.toml", lambda p: _toml(p).get("pytest", {})),
+    (".pytest.toml", lambda p: _toml(p).get("pytest", {})),
+    ("pytest.ini", lambda p: _ini(p, "pytest", always=True)),
+    (".pytest.ini", lambda p: _ini(p, "pytest", always=True)),
+    ("pyproject.toml", _tool_pytest),
+    ("tox.ini", lambda p: _ini(p, "pytest")),
+    ("setup.cfg", lambda p: _ini(p, "tool:pytest")),
+)
 
 
 # {real path: ((mtime, size), the names it defines)}, so each version of a file is read once.
@@ -125,12 +210,13 @@ def _defines(path):
     return cached[1]
 
 
-# A def at the start of a line: a regex reads a module many times faster than ast.parse.
-_TOP_LEVEL_DEF = re.compile(rb"^def[ \t]+(\w+)", re.MULTILINE)
+# A def at the start of a line, a decorator line directly above it: a regex reads a module many
+# times faster than ast.parse.
+_TOP_LEVEL_DEF = re.compile(rb"^@[^\n]*\ndef[ \t]+(\w+)", re.MULTILINE)
 
 
 def _names_defined(path):
-    """The names of its top-level defs."""
+    """The names of its decorated top-level defs."""
     return frozenset(m.decode() for m in _TOP_LEVEL_DEF.findall(path.read_bytes()))
 
 
@@ -149,7 +235,7 @@ def import_matching(
     Each module draws its import-time fake values from a stream seeded by its path.
     settled_only leaves out each module whose name a later sys.path entry could still change.
     files(root) lists the files under root, as _files does. searched: a miss's hint says
-    what was searched.
+    what was searched, and a module that fails to import is skipped, saying why.
     """
     root = Path(root).resolve()
     found, left_out = (files or _files)(root)
@@ -177,8 +263,15 @@ def import_matching(
                 why = f"no sys.path entry reaches it: {reach(directory)}"
                 skipped.setdefault(why, []).append(relative)
                 continue
-            with _fake.importing(relative):
-                why = _import(name, path, root, caller, reach, found)
+            try:
+                with _fake.importing(relative):
+                    why = _import(name, path, root, caller, reach, found)
+            except FactoryError as e:
+                if not searched:
+                    raise
+                # Each message starts with the caller and names the file once: "it" here.
+                why = str(e).removeprefix(f"{caller}: ").replace(relative, "it", 1)
+                why = why.removesuffix(".")
             if why:
                 skipped.setdefault(why, []).append(relative)
                 continue
@@ -379,7 +472,9 @@ def _import(name, path, root, caller, reach, files):
         top = _top_package(parts[0])
         if top is not None and top != mine and top.is_relative_to(root):
             raise _one_name(caller, relative, name, parts[0], mine, top, root, reach)
-        installed = top != mine  # as the tests import it, as in a src layout under tox
+        # As the tests import it, as in a src layout under tox. A namespace package (top None)
+        # is never an installed copy: the import below checks which file it gives.
+        installed = top is not None and top != mine
     try:
         module = importlib.import_module(name)
     except KeyboardInterrupt:
@@ -387,6 +482,11 @@ def _import(name, path, root, caller, reach, files):
     except BaseException as e:  # SystemExit too: a script named factories.py
         if _skipped(e):
             return f"it called pytest.skip: {e}"
+        if not package and (taken := _taken(e, name, path)):
+            top, mine, other = taken
+            raise _one_name(
+                caller, relative, name, top, mine, other, root, reach
+            ) from e
         fix = ""
         if unreached := _unreached_package(e, files):
             fix = (
@@ -408,11 +508,27 @@ def _import(name, path, root, caller, reach, files):
     return None
 
 
+def _taken(error, name, path):
+    """For a module outside a package whose import found no module of its name, when its top
+    name imports from another package directory, as another app's tests/ does: (the top name,
+    its directory in path, the other), else None."""
+    missing = isinstance(error, ModuleNotFoundError) and error.name
+    if not missing or "." not in name or not f"{name}.".startswith(f"{missing}."):
+        return None
+    top = name.partition(".")[0]
+    mine = Path(os.path.realpath(path.parents[name.count(".") - 1]))
+    other = _top_package(top)
+    return (top, mine, other) if other is not None and other != mine else None
+
+
 def _unreached_package(error, files):
-    """The top-level package directory among files that a ModuleNotFoundError names."""
+    """The top-level package directory among files that a ModuleNotFoundError names, when no
+    sys.path entry reaches one by that name."""
     if not isinstance(error, ModuleNotFoundError) or not error.name:
         return None
     top = error.name.partition(".")[0]
+    if importlib.util.find_spec(top) is not None:
+        return None
     for file in files:
         package = file.parent
         if (
