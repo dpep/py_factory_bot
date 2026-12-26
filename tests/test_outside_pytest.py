@@ -430,11 +430,11 @@ def test_a_package_no_sys_path_entry_reaches_names_the_entry_to_add(tree):
             "src/srcapp/__init__.py": "",
             "src/srcapp/models.py": "Shelf = dict\n",
             "tests/factories.py": "from srcapp.models import Shelf\n"
-            + COMPANY.replace("company", "shelf"),
+            + COMPANY.replace("company", "hutch"),
         },
     )
     with pytest.raises(FactoryError) as excinfo:
-        build("shelf")
+        build("hutch")
     assert str(excinfo.value).endswith(
         f" No sys.path entry reaches src/srcapp: put {tree.resolve()}/src on sys.path."
     )
