@@ -205,16 +205,15 @@ def test_a_modules_import_time_values_are_the_same_under_pytest_and_in_a_script(
 
 @pytest.fixture
 def tree(tmp_path, monkeypatch):
-    """In this process, as a script run from tmp_path: no plugin root, nothing scanned yet."""
+    """In this process, as `python -c` run from tmp_path: no plugin root, nothing scanned yet."""
     monkeypatch.setattr(_core, "_root", None)
     monkeypatch.setattr(_discover, "_scanned", {})
     monkeypatch.setattr(sys, "path", [str(tmp_path), *sys.path])
+    monkeypatch.delattr(sys.modules["__main__"], "__file__", raising=False)
     monkeypatch.chdir(tmp_path)
-    _discover._project_root.cache_clear()
     _discover._factory_modules.cache_clear()
     before = set(sys.modules)
     yield tmp_path
-    _discover._project_root.cache_clear()
     _discover._factory_modules.cache_clear()
     for name in set(sys.modules) - before:
         del sys.modules[name]
@@ -296,6 +295,13 @@ def test_an_unknown_name_with_nothing_skipped_says_to_import_its_module(project,
     )
 
 
+NO_PROJECT = (
+    "holds .git, pyproject.toml or manage.py, so factory_bot can't tell where your factory"
+    " modules are: import the module that defines it, or call"
+    " `factory_bot.discover(root=...)` first, with your project's directory."
+)
+
+
 def test_with_no_project_above_the_working_directory_a_miss_says_to_discover(
     project, tree
 ):
@@ -303,14 +309,73 @@ def test_with_no_project_above_the_working_directory_a_miss_says_to_discover(
     before = set(sys.modules)
     with pytest.raises(FactoryError) as excinfo:
         build("plant")
-    root = project.resolve()
     assert str(excinfo.value) == (
         "No factory named 'plant', and none are registered: no directory at or above"
-        f" {root} holds .git, pyproject.toml or manage.py, so factory_bot can't tell where"
-        f" your factory modules are: call `factory_bot.discover(root={str(root)!r})` first,"
-        " with your project's directory, or import the module that defines it."
+        f" {project.resolve()} {NO_PROJECT}"
     )
     assert set(sys.modules) == before
+
+
+def run_from(monkeypatch, script):
+    """As `python script`: the running script's file."""
+    script.parent.mkdir(parents=True, exist_ok=True)
+    script.write_text("")
+    monkeypatch.setattr(sys.modules["__main__"], "__file__", str(script), raising=False)
+
+
+def test_the_project_is_found_above_the_running_script(tree, monkeypatch):
+    # python proj/manage.py shell, run from a directory outside the project.
+    write(
+        tree,
+        {
+            "proj/pyproject.toml": "",
+            "proj/rugs/__init__.py": "",
+            "proj/rugs/factories.py": COMPANY.replace("company", "rug"),
+        },
+    )
+    run_from(monkeypatch, tree / "proj/manage.py")
+    sys.path.insert(0, str(tree / "proj"))
+    (tree / "elsewhere").mkdir()
+    monkeypatch.chdir(tree / "elsewhere")
+    assert build("rug") == {"name": "Acme"}
+
+
+def test_with_no_project_above_the_script_or_the_working_directory_a_miss_says_so(
+    tree, monkeypatch
+):
+    run_from(monkeypatch, tree / "scripts/seed.py")
+    with pytest.raises(FactoryError) as excinfo:
+        build("cactus")
+    root = tree.resolve()
+    assert str(excinfo.value) == (
+        "No factory named 'cactus', and none are registered: no directory at or above"
+        f" {root}/scripts or {root} {NO_PROJECT}"
+    )
+
+
+def test_a_miss_with_no_project_keeps_what_discover_said(tree):
+    # tree, on sys.path, is above the root: no entry reaches the module.
+    write(tree, {"sub/factories.py": COMPANY.replace("company", "fern")})
+    discover(root=tree / "sub")
+    with pytest.raises(FactoryError, match=r"discover\(\) skipped factories\.py"):
+        build("fern")
+
+
+def test_the_project_follows_the_working_directory(tree, monkeypatch):
+    for name in ("vase", "urn"):
+        write(
+            tree,
+            {
+                f"{name}_proj/pyproject.toml": "",
+                f"{name}_proj/{name}s/__init__.py": "",
+                f"{name}_proj/{name}s/factories.py": COMPANY.replace("company", name),
+            },
+        )
+        sys.path.insert(0, str(tree / f"{name}_proj"))
+    monkeypatch.chdir(tree / "vase_proj")
+    assert build("vase") == {"name": "Acme"}
+    monkeypatch.chdir(tree / "urn_proj")
+    assert build("urn") == {"name": "Acme"}
 
 
 def test_a_miss_while_its_module_imports_doesnt_import_it_again(project, tree, capsys):

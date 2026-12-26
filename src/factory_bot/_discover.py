@@ -41,14 +41,16 @@ def import_defining(name):
     one that defines a factory in any other way, such as inside a function, is found by
     importing all. The globs are factory_bot_modules from the project's pytest config, if set.
     """
-    root = _project_root()
+    starts = _starts()
+    root = next(filter(None, map(_marked_above, starts)), None)
     if root is None:
-        cwd = Path.cwd().resolve()
-        _core._import_hint = (
-            f"no directory at or above {cwd} holds {', '.join(_MARKERS[:-1])} or {_MARKERS[-1]}, so factory_bot can't"
-            f" tell where your factory modules are: call `factory_bot.discover(root={str(cwd)!r})`"
-            " first, with your project's directory, or import the module that defines it."
-        )
+        if not _core._import_hint:  # discover()'s says more
+            _core._import_hint = (
+                f"no directory at or above {' or '.join(map(str, starts))} holds"
+                f" {', '.join(_MARKERS[:-1])} or {_MARKERS[-1]}, so factory_bot can't tell"
+                " where your factory modules are: import the module that defines it, or call"
+                " `factory_bot.discover(root=...)` first, with your project's directory."
+            )
         return
     globs, config = _globs(root)
     if not globs:
@@ -98,13 +100,19 @@ def _put_on_sys_path(directory):
 _MARKERS = (".git", "pyproject.toml", "manage.py")
 
 
-@functools.cache
-def _project_root():
-    """The nearest directory at or above the working directory holding a marker, or None."""
-    cwd = Path.cwd().resolve()
-    for directory in (cwd, *cwd.parents):
-        if any((directory / marker).exists() for marker in _MARKERS):
-            return directory
+def _starts():
+    """Where the project's directory is looked for: the running script's directory, if
+    __main__ ran from a file, then the working directory. Not cached: a notebook's %cd moves it."""
+    file = getattr(sys.modules.get("__main__"), "__file__", None)
+    script = [Path(file).resolve().parent] if file and os.path.isfile(file) else []
+    return list(dict.fromkeys([*script, Path.cwd().resolve()]))
+
+
+def _marked_above(directory):
+    """The nearest directory at or above directory holding a marker, or None."""
+    for each in (directory, *directory.parents):
+        if any((each / marker).exists() for marker in _MARKERS):
+            return each
     return None
 
 
