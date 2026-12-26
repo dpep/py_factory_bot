@@ -801,6 +801,13 @@ def test_factories_shows_a_path_outside_rootdir_in_full(listed):
     result.stdout.fnmatch_lines(["gadget  /*/test_things.py:4"])
 
 
+def test_a_test_module_that_fails_to_import_shows_no_frame_of_the_plugin(pytester):
+    pytester.makepyfile(test_broken="import no_such_module_r13\n")
+    result = pytester.runpytest("-p", "no:randomly")
+    result.stdout.fnmatch_lines(["test_broken.py:1: in <module>"])
+    assert "pytest_plugin.py" not in result.stdout.str()
+
+
 def test_a_module_another_plugin_imports_before_conftest_draws_its_own_values(
     pytester, monkeypatch
 ):

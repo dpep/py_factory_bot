@@ -87,6 +87,7 @@ class _SeededLoader:
         return getattr(self._loader, attr)
 
     def exec_module(self, module):
+        __tracebackhide__ = True
         # The module keeps the real loader, as an import without the finder leaves it.
         self._spec.loader = module.__loader__ = self._loader
         with _fake.importing(self._relative):
