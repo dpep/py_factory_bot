@@ -113,19 +113,6 @@ def test_a_factory_handle_assigned_as_a_value_suggests_association():
     assert build(author, name=author) == {"name": author}
 
 
-def test_a_parent_defined_later_says_to_define_it_first():
-    message = (
-        r"^No factory named 'later', and none are registered: import the module that defines it,"
-        r" e\.g\. `import factories` in tests/conftest\.py\. @factory\(parent='later'\) def early:"
-        r" a parent must be defined or imported before its child\.$"
-    )
-    with pytest.raises(FactoryError, match=message):
-
-        @factory(parent="later")
-        def early():
-            pass
-
-
 def test_a_zero_argument_model_function_is_named_as_a_possible_model():
     def make_thing():
         return {}

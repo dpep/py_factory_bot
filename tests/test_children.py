@@ -3,7 +3,17 @@ import re
 import pytest
 from support.models import User
 
-from factory_bot import FactoryError, after_build, build, f, factory, sequence, trait
+from factory_bot import (
+    FactoryError,
+    LintError,
+    after_build,
+    build,
+    f,
+    factory,
+    lint,
+    sequence,
+    trait,
+)
 
 
 class Admin(User):
@@ -85,10 +95,59 @@ def test_an_unknown_trait_lists_inherited_traits_too(user_factory):
         build("ghost", "x")
 
 
-def test_a_child_of_an_unknown_parent_is_an_error():
-    with pytest.raises(FactoryError, match=r"^No factory named 'usr'"):
+def test_a_parent_can_be_defined_after_its_child():
+    @factory(parent="user")
+    def guest():
+        f.first_name = "Guest"
 
-        @factory(parent="usr")
+    @factory(User)
+    def user():
+        f.first_name = "Ann"
+        f.email = "ann@example.com"
+
+    assert build(guest).first_name == "Guest"
+    assert build(guest).email == "ann@example.com"
+
+
+def test_a_child_of_an_unknown_parent_fails_when_used():
+    @factory(User)
+    def user():
+        pass
+
+    @factory(parent="usr")
+    def guest():
+        pass
+
+    message = r"^@factory\(parent='usr'\) def guest: No factory named 'usr'\. Did you mean 'user'\?"
+    with pytest.raises(FactoryError, match=message):
+        build(guest)
+    with pytest.raises(
+        LintError, match=r"build\('guest'\): FactoryError: @factory\(parent='usr'\)"
+    ):
+        lint(strategy="build")
+
+
+def test_parents_that_loop_are_an_error():
+    @factory(parent="b")
+    def a():
+        pass
+
+    @factory(parent="a")
+    def b():
+        pass
+
+    with pytest.raises(
+        FactoryError, match=r"^Factory 'a': its parents loop: a -> b -> a\."
+    ):
+        build(a)
+
+
+def test_a_factory_cant_be_its_own_parent():
+    with pytest.raises(
+        FactoryError, match=r"def guest: a factory can't be its own parent\.$"
+    ):
+
+        @factory(parent="guest")
         def guest():
             pass
 

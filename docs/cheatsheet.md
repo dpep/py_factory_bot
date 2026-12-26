@@ -74,7 +74,7 @@ def admin_account():
 assert build(admin_account)["plan"] == "admin"
 ```
 
-A child inherits the model, attributes, traits, sequences and callbacks. Details: [Child factories](guide.md#child-factories).
+A child inherits the model, attributes, traits, sequences and callbacks. `parent="account"` names the parent instead, looked up when the child is first used, so its module can load after the child's. Details: [Child factories](guide.md#child-factories).
 
 
 ## Associations

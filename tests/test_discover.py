@@ -474,61 +474,29 @@ def test_values_built_while_collecting_are_the_same_whatever_was_collected(pytes
     assert built() == built("app/test_b.py")
 
 
-def test_a_lookup_while_importing_factory_modules_doesnt_import_more(pytester):
-    # The parent lookup misses during the early pass as in the final one: a run fails the
-    # same whether or not a test looked a factory up while collecting.
-    child = "from factory_bot import factory\n\n@factory(parent='patron')\ndef child():\n    pass\n"
+@pytest.mark.parametrize(
+    "args", [[], ["--import-mode=importlib"]], ids=["prepend", "importlib"]
+)
+def test_a_child_can_load_before_its_parent(pytester, args):
+    # One factory per file: discovery imports a_child.py first, and nothing imports the parent's.
     write(
         pytester,
         {
             "app/__init__.py": "",
             "app/factories/__init__.py": "",
-            "app/factories/a_child.py": child,
+            "app/factories/a_child.py": (
+                "from factory_bot import f, factory\n\n"
+                "@factory(parent='patron')\ndef child():\n    f.role = 'child'\n"
+            ),
             "app/factories/b_users.py": USER,
-            "app/test_users.py": "from factory_bot import build\n\n"
-            + WHILE_COLLECTING["module constant"],
+            "app/test_users.py": (
+                "from factory_bot import build\n\nCHILD = build('child')\n\n"
+                "def test_it():\n    assert CHILD == {'name': 'u', 'role': 'child'}\n"
+                "    assert build('child') == CHILD\n"
+            ),
         },
     )
-    result = pytester.runpytest("-p", "no:randomly")
-    assert result.ret == pytest.ExitCode.USAGE_ERROR
-    result.stderr.fnmatch_lines(
-        [
-            (
-                "ERROR: factory_bot_modules: importing app/factories/a_child.py failed:"
-                " FactoryError: No factory named 'patron'*"
-            )
-        ]
-    )
-
-
-def test_a_parent_lookup_never_imports_factory_modules(pytester):
-    # Importing posts.py looks up its parent: importing comments.py then would be circular.
-    write(
-        pytester,
-        {
-            "app/__init__.py": "",
-            "app/factories/__init__.py": "",
-            "app/factories/base.py": USER,
-            "app/factories/comments.py": (
-                "from factory_bot import association, f, factory\n"
-                "from app.factories.posts import post\n\n"
-                "@factory(dict)\ndef comment():\n    f.post = association(post)\n"
-            ),
-            "app/factories/posts.py": (
-                "from factory_bot import factory\n\n"
-                "@factory(parent='patron')\ndef post():\n    pass\n"
-            ),
-            "app/test_posts.py": "from app.factories.posts import post\n",
-        },
-    )
-    result = pytester.runpytest("-p", "no:randomly")
-    result.assert_outcomes(errors=1)
-    tracebacks = [x for x in result.stdout.lines if x.startswith("E ")]
-    assert any(
-        "No factory named 'patron'" in x
-        and "a parent must be defined or imported before its child" in x
-        for x in tracebacks
-    ), tracebacks
+    pytester.runpytest("-p", "no:randomly", *args).assert_outcomes(passed=1)
 
 
 def test_an_import_failure_names_the_line_in_your_code(pytester):

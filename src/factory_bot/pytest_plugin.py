@@ -188,7 +188,7 @@ def pytest_runtestloop(session):
     write = session.config.get_terminal_writer().line
     verbose = session.config.option.verbose > 0
     for d in sorted(_core._registry.values(), key=lambda d: d.name):
-        parent = f" (parent: {d.parent.name})" if d.parent else ""
+        parent = f" (parent: {d.parent_name})" if d.parent_name else ""
         for line in _listing(d, f"{d.name}{parent}", "", verbose):
             write(line)
     return True

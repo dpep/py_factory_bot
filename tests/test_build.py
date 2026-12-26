@@ -166,6 +166,11 @@ def test_a_reloaded_module_redefines_its_factories(tmp_path, monkeypatch):
         monkeypatch,
         "from factory_bot import f, factory\n\n@factory(dict)\ndef user():\n    f.name = 'Ann'\n",
     )
+
+    @factory(parent="user")
+    def guest():
+        f.role = "guest"
+
     (tmp_path / "reloaded_factories.py").write_text(
         "from factory_bot import f, factory\n\n# moved down a line\n"
         "@factory(dict)\ndef user():\n    f.name = 'Bea'\n"
@@ -173,6 +178,10 @@ def test_a_reloaded_module_redefines_its_factories(tmp_path, monkeypatch):
     importlib.reload(module)
 
     assert build("user") == {"name": "Bea"}
+    assert build(guest) == {
+        "name": "Bea",
+        "role": "guest",
+    }  # its module wasn't reloaded
 
 
 def test_two_modules_defining_a_name_is_an_error(tmp_path, monkeypatch):

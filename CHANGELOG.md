@@ -4,6 +4,8 @@
 
 ### Changed
 
+- A child's parent is looked up when the child is first used, not when it is defined: `@factory(parent="user")` works whether `user`'s module is imported before or after the child's, so one factory per module needs no imports between them, and a reloaded parent reaches children in modules that weren't reloaded. An unknown parent name fails at the child's first build or `lint()`, naming the child; parents that loop are an error naming the loop.
+
 - Every `file:line` in an error, `lint()`'s `location` and `pytest --factories` is relative to pytest's rootdir, or outside pytest to the working directory, such as `tests/factories.py:12`; a file outside it shows its full path.
 - A factory module that fails to import while a test module is being collected fails that test module with a `FactoryError` naming the module and the failing line, without the plugin's own frames in the traceback.
 
