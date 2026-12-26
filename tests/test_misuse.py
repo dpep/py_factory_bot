@@ -109,7 +109,7 @@ def test_a_factory_removed_by_clear_factories_says_where():
     )
 
 
-def test_an_association_to_an_unregistered_factory_asks_whether_it_is_imported():
+def test_an_association_to_an_unregistered_factory_says_to_import_it():
     @factory(dict)
     def ping():
         f.pong = association("pong")
@@ -118,7 +118,7 @@ def test_an_association_to_an_unregistered_factory_asks_whether_it_is_imported()
         build(ping)
     assert str(excinfo.value) == (
         "Factory 'ping': 'pong' is an association to 'pong', but no factory named 'pong'"
-        " is registered. Is the module that defines it imported?"
+        " is registered: import the module that defines it. Factories: ping"
     )
 
 

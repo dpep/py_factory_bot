@@ -396,10 +396,9 @@ def test_a_factory_outside_a_package_while_collecting_says_how_to_fix_it(pyteste
         [
             (
                 "*No factory named 'patron', and none are registered: factory_bot_modules"
-                " can't import spec/factories.py (`import factories` in conftest.py) while"
-                " collecting, since a factory module's name isn't settled until collection"
-                " finishes: import it in conftest.py under the name your tests use, or look the"
-                " factory up inside a test or fixture."
+                " can't import spec/factories.py while collecting, since a factory module's"
+                " name isn't settled until collection finishes: add `import factories` to"
+                " conftest.py, or look the factory up inside a test or fixture."
             ),
         ]
     )
@@ -410,6 +409,100 @@ def test_a_factory_outside_a_package_while_collecting_says_how_to_fix_it(pyteste
         "import factories\n"
     )  # the fix, pasted
     pytester.runpytest("-p", "no:randomly").assert_outcomes(passed=2)
+
+
+def test_a_factories_directory_while_collecting_says_to_make_it_a_package(pytester):
+    # The guide's one-factory-per-module layout. Building post needs user's module too.
+    write(
+        pytester,
+        {
+            "spec/conftest.py": "",
+            "spec/factories/user.py": USER,
+            "spec/factories/post.py": (
+                "from factory_bot import association, f, factory\n\n"
+                "@factory(dict)\ndef post():\n    f.author = association('patron')\n"
+            ),
+            "spec/test_posts.py": (
+                "import pytest\nfrom factory_bot import build\n\n"
+                "@pytest.mark.parametrize('post', [build('post')])\n"
+                "def test_it(post):\n    assert post['author'] == {'name': 'u'}\n"
+            ),
+        },
+    )
+    result = pytester.runpytest("-p", "no:randomly")
+    result.assert_outcomes(errors=1)
+    result.stdout.fnmatch_lines(
+        [
+            (
+                "E   *No factory named 'post', and none are registered: factory_bot_modules"
+                " can't import spec/factories/post.py and spec/factories/user.py while"
+                " collecting, since a factory module's name isn't settled until collection"
+                " finishes: create spec/factories/__init__.py, or look the factory up inside"
+                " a test or fixture."
+            ),
+        ]
+    )
+    clear_factories()
+    write(pytester, {"spec/factories/__init__.py": ""})  # the fix, pasted
+    pytester.runpytest("-p", "no:randomly").assert_outcomes(passed=1)
+
+
+def test_modules_waiting_for_different_fixes_each_show_theirs(pytester):
+    write(
+        pytester,
+        {
+            "spec/conftest.py": "",
+            "spec/factories.py": USER,
+            "spec/shop/factories.py": ORDER,
+            "lib/factories.py": ORDER.replace("order", "invoice"),
+            "spec/test_a.py": "from factory_bot import build\n\nA = build('patron')\n",
+        },
+    )
+    pytester.runpytest("-p", "no:randomly").stdout.fnmatch_lines(
+        [
+            (
+                "E   *factory_bot_modules can't import lib/factories.py (add pythonpath = lib to"
+                " the pytest config); spec/factories.py (add `import factories` to"
+                " conftest.py); spec/shop/factories.py (create spec/shop/__init__.py) while"
+                " collecting, since a factory module's name isn't settled until collection"
+                " finishes: do as each says, or look the factory up inside a test or fixture."
+            ),
+        ]
+    )
+
+
+def test_an_association_missing_while_collecting_says_why(pytester):
+    # A test module imports post's module, but nothing has imported the author's yet.
+    write(
+        pytester,
+        {
+            "spec/conftest.py": "",
+            "spec/factories/user.py": USER,
+            "spec/factories/post.py": (
+                "from factory_bot import association, f, factory\n\n"
+                "@factory(dict)\ndef post():\n    f.author = association('patron')\n"
+            ),
+            "spec/test_a.py": "from factories.post import post\n\ndef test_a():\n    pass\n",
+            "spec/test_b.py": (
+                "import pytest\nfrom factory_bot import build\n\n"
+                "@pytest.mark.parametrize('post', [build('post')])\n"
+                "def test_b(post):\n    pass\n"
+            ),
+        },
+    )
+    result = pytester.runpytest("-p", "no:randomly")
+    result.assert_outcomes(errors=1)
+    result.stdout.fnmatch_lines(
+        [
+            (
+                "E   *Factory 'post': 'author' is an association to 'patron', but no factory"
+                " named 'patron' is registered: factory_bot_modules can't import"
+                " spec/factories/user.py while collecting, *: create"
+                " spec/factories/__init__.py, or look the factory up inside a test or fixture."
+                " Factories: post"
+            ),
+        ]
+    )
 
 
 def test_a_broken_factory_module_while_collecting_shows_only_its_error(pytester):
@@ -495,7 +588,8 @@ def test_a_package_init_waiting_for_collection_is_imported_by_its_package_name(
     result = pytester.runpytest("-p", "no:randomly", "--import-mode=importlib")
     tracebacks = [x for x in result.stdout.lines if x.startswith("E ")]
     assert any(
-        "spec/factories/__init__.py (`import factories` in conftest.py)" in x
+        "import spec/factories/__init__.py while" in x
+        and "add `import factories` to" in x
         for x in tracebacks
     ), tracebacks
 
@@ -518,10 +612,15 @@ def test_a_later_miss_looks_again_once_sys_path_has_changed(pytester):
         [
             (
                 "*No factory named 'patron', and none are registered: factory_bot_modules can't"
-                " import shop/factories.py (`import shop` doesn't reach it yet) while collecting,*"
+                " import shop/factories.py while collecting, since a factory module's name"
+                " isn't settled until collection finishes: add pythonpath = . to the pytest"
+                " config, or look the factory up inside a test or fixture."
             )
         ]
     )
+    clear_factories()
+    pytester.makeini("[pytest]\npythonpath = .\n")  # the fix, pasted
+    pytester.runpytest("-p", "no:randomly").assert_outcomes(passed=1)
 
 
 def test_a_later_miss_looks_again_once_another_package_is_imported(pytester):
