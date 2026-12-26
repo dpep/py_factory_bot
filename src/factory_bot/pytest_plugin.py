@@ -4,6 +4,9 @@ it; optionally reset sequences; list the factories with --factories. Disable wit
 
 import functools
 import json
+import os
+import sys
+from pathlib import Path
 
 import pytest
 
@@ -39,6 +42,52 @@ def pytest_cmdline_main(config):
     if config.option.factories:
         # pytest-xdist's controller doesn't collect, so it would miss factories in test modules.
         config.option.dist, config.option.tx = "no", []
+
+
+def pytest_load_initial_conftests(early_config):
+    # Before conftest.py files load, since they may import modules that make fake values.
+    finder = _SeededImports(early_config.rootpath)
+    sys.meta_path.insert(0, finder)
+    early_config.add_cleanup(lambda: sys.meta_path.remove(finder))
+
+
+class _SeededImports:
+    """A module of the project's (under root, outside site-packages) draws the fake values it
+    makes while imported from a stream seeded by its path, so they're the same whoever imports
+    it first: discovery, conftest.py, a test module, in any xdist worker. Not by the run's seed,
+    which pytest-randomly settles only after conftest.py files are imported."""
+
+    def __init__(self, root):
+        self._root = Path(os.path.realpath(root))
+
+    def find_spec(self, name, path, target=None):
+        for finder in sys.meta_path[sys.meta_path.index(self) + 1 :]:
+            find = getattr(finder, "find_spec", None)
+            if find and (spec := find(name, path, target)):
+                break
+        else:
+            return None
+        if (
+            spec.has_location
+            and hasattr(spec.loader, "exec_module")
+            and (relative := _discover._ours(spec.origin, self._root))
+        ):
+            spec.loader = _SeededLoader(spec, f"import:{relative}")
+        return spec
+
+
+class _SeededLoader:
+    def __init__(self, spec, key):
+        self._spec, self._loader, self._key = spec, spec.loader, key
+
+    def __getattr__(self, attr):
+        return getattr(self._loader, attr)
+
+    def exec_module(self, module):
+        # The module keeps the real loader, as an import without the finder leaves it.
+        self._spec.loader = module.__loader__ = self._loader
+        with _fake.scoped(self._key, outlives_test=True):
+            self._loader.exec_module(module)
 
 
 # trylast: after pytest-randomly's pytest_configure has resolved --randomly-seed.

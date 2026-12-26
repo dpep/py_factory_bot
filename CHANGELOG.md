@@ -23,6 +23,7 @@
 
 - A child's parent is looked up when the child is first used, not when it is defined: `@factory(parent="user")` works whether `user`'s module is imported before or after the child's, so one factory per module needs no imports between them, and a reloaded parent reaches children in modules that weren't reloaded. An unknown parent name fails at the child's first build or `lint()`, naming the child; parents that loop are an error naming the loop.
 
+- `fake` values a module under the rootdir, outside site-packages, makes while it's imported, at module level, in a class body or in `parametrize`, draw from a stream seeded by its path, whoever imports it first: discovery, a conftest.py, a test module or any pytest-xdist worker. A factory or helper module that conftest.py or several test modules import gets the same values in every run, subset and worker. These values no longer change with `--randomly-seed`, and differ from 0.4.1's, as do test ids built from them.
 - Every `file:line` in an error, `lint()`'s `location` and `pytest --factories` is relative to pytest's rootdir, or outside pytest to the working directory, such as `tests/factories.py:12`; a file outside it shows its full path.
 - A factory module that fails to import while a test module is being collected fails that test module with a `FactoryError` naming the module and the failing line, without the plugin's own frames in the traceback.
 
