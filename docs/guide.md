@@ -13,7 +13,7 @@ The manual. For the whole API on one page, read the [cheat sheet](https://github
 - [Gotchas](#gotchas)
 - [Organizing factories](#organizing-factories)
 - [Test isolation](#test-isolation)
-- [Without pytest](#without-pytest)
+- [unittest and Django test runners](#unittest-and-django-test-runners)
 - [Type checkers](#type-checkers)
 - [Recipes](#recipes)
 - [Logging](#logging)
@@ -176,7 +176,7 @@ assert build(moderator) == {"name": "Ann", "role": "moderator"}
 
 `@factory(OtherModel, parent=member)` switches model too.
 
-`parent=` also takes a name, `@factory(parent="member")`, so a child in another module needn't import its parent's: the parent is looked up when the child is first used, so its module can load before or after the child's, and a missing one is an error then, naming the child.
+`parent=` also takes a name, `@factory(parent="member")`, looked up when the child is first used. That's how a child in another module refers to its parent: see [Refer to factories by name](#refer-to-factories-by-name).
 
 
 ## Associations
@@ -431,17 +431,34 @@ assert build(customer) == first
 
 ## Organizing factories
 
-Put your factories in `tests/factories.py`, or in modules under `tests/factories/`. Nothing needs to import them: the pytest plugin does, before any test runs.
+Give factories modules of their own, inside packages, and have them refer to each other by name. Then pytest, scripts and Django commands all find them with no setup.
+
+### Where they go
+
+One module per model, in a `factories` package inside a `tests` package:
 
 ```
+pyproject.toml
+myapp/
+├── __init__.py
+└── models.py
 tests/
-├── factories.py
+├── __init__.py
+├── conftest.py
+├── factories/
+│   ├── __init__.py
+│   ├── posts.py
+│   └── users.py
 └── test_users.py
 ```
 
+In a project with several apps, give each app its own: `blog/tests/factories/posts.py`, with an `__init__.py` in `blog/`, `blog/tests/` and `blog/tests/factories/`.
+
+The `__init__.py` files do the work. They give each module one name, `tests.factories.users` or `blog.tests.factories.posts`, whatever imports it: pytest, a script or a shell. So a factory looked up while pytest collects, in `parametrize` or a class body, is found, and two apps' `factories/posts.py` can't collide.
+
 <!-- doctest: factories-module -->
 ```python
-# tests/factories.py
+# tests/factories/users.py
 from factory_bot import f, factory, fake, sequence, trait
 from myapp.models import User
 
@@ -456,7 +473,30 @@ def user():
         f.is_admin = True
 ```
 
-It imports every `factories.py`, and every module in a `factories/` directory, under the rootdir, in every pytest-xdist worker. Tests then use `build("user")` without importing anything, or `from factories import user` for types. It skips what git ignores, so virtualenvs and scratch directories stay out (outside a git repo, it skips virtualenvs), and a module that fails to import fails the run, naming the file; one that skips itself, with `pytest.importorskip`, is left out.
+### Refer to factories by name
+
+A factory uses another module's factory by name, `association("user")` or `@factory(parent="user")`, so factory modules never import each other and load in any order:
+
+<!-- doctest: factories-posts -->
+```python
+# tests/factories/posts.py
+from factory_bot import association, f, factory, fake
+from myapp.models import Post
+
+
+@factory(Post)
+def post():
+    f.title = fake.catch_phrase
+    f.author = association("user")
+```
+
+A name is looked up when it's used: an association's when the post is built, a parent's when the child is first used. A name nothing defines is an error then, naming the factory that asked.
+
+Tests call factories by name too: `create("post")`. Import a factory function for its type, since `build(user)` is typed as a `User` and `build("user")` as `Any`: `from tests.factories.users import user`.
+
+### Under pytest
+
+The plugin imports every `factories.py`, and every module in a `factories/` directory, under the rootdir, in every pytest-xdist worker. It skips what git ignores, so virtualenvs and scratch directories stay out (outside a git repo, it skips virtualenvs). A module that fails to import fails the run, naming the file; one that skips itself, with `pytest.importorskip`, is left out.
 
 To choose the modules, list globs relative to the rootdir; an empty value turns discovery off:
 
@@ -466,25 +506,71 @@ To choose the modules, list globs relative to the rootdir; an empty value turns 
 factory_bot_modules = ["**/tests/factories.py", "**/tests/factories/*.py"]
 ```
 
-It runs once the tests are collected, and gives each module the name your tests would import it by. A module a test already imported keeps that name. Any other module in a package gets its package path, so `shop/tests/factories.py` is `shop.tests.factories`. The rest get their path from the nearest directory on `sys.path`: with `tests/` there, as pytest's default import mode puts it for `tests/conftest.py`, `tests/factories.py` is `factories` and `tests/factories/users.py` is `factories.users`. Two modules that would get one name are an error. A factory called by name while collecting, in `parametrize` or a class body for example, works when its module is in a package Python can already import, such as `shop/tests/factories.py`, and no `sys.path` entry lies inside that package: its name is settled, so it is imported on the spot. Any other module waits for collection to finish, since a directory pytest adds to `sys.path` later could change its name, so import it in conftest.py under the name your tests use, such as `import factories` in `tests/conftest.py`, or call the factory inside a test or fixture.
+It runs once the tests are collected, and gives each module the name your tests would import it by: a module a test already imported keeps its name, and any other in a package gets its package path. A factory looked up while collecting is imported on the spot when its module is in a package Python can already import, and no `sys.path` entry lies inside that package.
 
-Discovery never changes `sys.path`, so a module no `sys.path` entry reaches is left out. A test that asks for one of its factories by name gets an error naming the file and the `pythonpath` line to add, such as `pythonpath = ["tests"]` under `--import-mode=importlib`. For a subset of tests to reach the same modules as the whole suite, keep `tests/` on `sys.path` either way: set `pythonpath = ["tests"]`, or under the default import mode keep a `tests/conftest.py`, rather than count on a test module directly in `tests/` being collected.
-
-Outside pytest, in a seed script, a management command or a shell, a factory called by name needs no setup. The first lookup of a name that isn't registered reads the source of the `factories.py` and `factories/*.py` files under the project's directory, the nearest one at or above the working directory that holds `.git`, `pyproject.toml` or `manage.py`, without importing them, and imports only those with a top-level `def` of that name, under the name the script's `sys.path` gives them. Its associations and parent load the same way when used. If no file defines it at the top level, every one is imported, and a factory still missing is an error naming what was searched and any module no `sys.path` entry reaches. To import them all up front, or modules matching other globs, call `discover(root=BASE_DIR)`, or `discover("shop/tests/factories.py", root=BASE_DIR)`; it returns their names, and importing them again does nothing.
-
-Define factories at module level, not in tests or fixtures: names are global, and defining one twice is an error. To redefine one in a REPL, call `clear_factories()` first. Reloading a module, with `importlib.reload()` or IPython's autoreload, redefines its factories, and a child in a module that wasn't reloaded uses the reloaded parent. A reload also restarts the module's sequences at 1, so a `create` in a shell after autoreload can hit a unique constraint on a row saved before the reload.
+Other layouts work, with limits. A module outside a package, such as `tests/factories.py` with no `tests/__init__.py`, is named by its path from the nearest directory on `sys.path`: with `tests/` there, as pytest's default import mode puts it for `tests/conftest.py`, it is `factories`, and `tests/factories/users.py` is `factories.users`. Its name isn't settled until collection finishes, since a directory pytest adds later could change it, so a lookup while collecting fails with an error naming the fix: the `__init__.py` files to create, or a conftest.py line importing the module under the name your tests use, such as `import factories`. Calling the factory inside a test or fixture also works. Discovery never changes `sys.path`, so a module no `sys.path` entry reaches is left out, and a lookup of one of its factories is an error naming the `pythonpath` line to add, such as `pythonpath = ["tests"]` under `--import-mode=importlib`. For a subset of tests to reach the same modules as the whole suite, keep `tests/` on `sys.path` either way: set `pythonpath = ["tests"]`, or under the default import mode keep a `tests/conftest.py`. Two modules that would get one name, such as two apps' `tests/factories.py`, fail the run, listing the `__init__.py` files that give each a name of its own.
 
 `pytest --factories` lists every factory registered once the tests are collected, then exits without running them. Each line gives a factory, its parent if it has one, and where it's defined, relative to the rootdir. With `-v`, each factory's own attributes, traits and callbacks are indented under it: attributes on one line in declaration order, marked `name (transient)`, `name (association to factory)` or `name (association.create to factory)`. A child shows only what it adds to its parent. For the layout above, `pytest --factories -v` prints:
 
 <!-- doctest: factories-listing -->
 ```text
-user  tests/factories.py:6
+post  tests/factories/posts.py:6
+    title, author (association to user)
+user  tests/factories/users.py:6
     name, email
-    trait admin  tests/factories.py:11
+    trait admin  tests/factories/users.py:11
         is_admin
 ```
 
 A factory defined inside a fixture or test registers only when that code runs, so it isn't listed. The listing is for reading and grepping; its format may change.
+
+### In scripts and commands
+
+Outside pytest, in a seed script, a Django management command, a shell or `manage.py test`, `create("user")` needs no setup. The first lookup of a name that isn't registered reads the factory modules' source under the project's directory, without importing them, and imports only the module with a top-level `def user`. The factory's associations and parent load the same way when they're used. If no file defines the name at the top level, every one is imported, and a factory still missing is an error naming what was searched, any module skipped, and the fix.
+
+The project's directory is the nearest one at or above the working directory that holds `.git`, `pyproject.toml` or `manage.py`, and it must be on `sys.path` for the package names to resolve. `python manage.py` and `python -m` put it there. `python scripts/seed.py` doesn't: it puts `scripts/` there instead, and every lookup fails with `no sys.path entry reaches it: put /path/to/project on sys.path`. Run the script as a module from the project's directory, or set `PYTHONPATH=.`.
+
+A seed script:
+
+<!-- skip-doctest -->
+```python
+# scripts/seed.py: from the project's directory, python -m scripts.seed
+from factory_bot import create, create_list
+
+ann = create("user", name="Ann")
+create_list("post", 3, author=ann)
+print(f"Created {ann.name} and 3 posts")
+```
+
+A Django management command, in the multi-app layout:
+
+<!-- skip-doctest -->
+```python
+# blog/management/commands/seed.py: python manage.py seed
+from django.core.management.base import BaseCommand
+
+from blog.models import Author
+from factory_bot import create_list
+
+
+class Command(BaseCommand):
+    help = "Fill the dev database with sample posts."
+
+    def handle(self, *args, **options):
+        Author.objects.all().delete()  # and their posts; sequences restart at 1 each run
+        posts = create_list("post", 5)
+        self.stdout.write(f"Created {len(posts)} posts")
+```
+
+Sequences restart at 1 in every process, so rerunning a seed against a database that kept the last run's rows collides on any unique column a `sequence()` fills: `author1@example.com` again. Delete those rows first, as the command does, or fill unique columns with fake values, `f.email = fake.unique.email`, which outside pytest differ from run to run. With SQLAlchemy, call `persist_with(session)` first and commit at the end, since `create` only flushes.
+
+A factory module that a lookup or `discover()` imports draws its import-time `fake` values, at module level or in a class body, from a stream seeded by its path, as under pytest.
+
+To import every factory module at once, as `lint()` and other checks over the whole registry need, or modules outside the default globs, call `discover(root=BASE_DIR)`, or `discover("shop/tests/factories.py", root=BASE_DIR)`. It returns their names, and importing them again does nothing.
+
+### Defining and reloading
+
+Define factories at module level, not in tests or fixtures: names are global, and defining one twice is an error. To redefine one in a REPL, call `clear_factories()` first. Reloading a module, with `importlib.reload()` or IPython's autoreload, redefines its factories, and a child in a module that wasn't reloaded uses the reloaded parent. A reload also restarts the module's sequences at 1, so a `create` in a shell after autoreload can hit a unique constraint on a row saved before the reload.
 
 
 ## Test isolation
@@ -507,7 +593,7 @@ Database rows are your test framework's job: Django's `TestCase` and the SQLAlch
 `pytest -p no:factory_bot` turns the plugin off, and all three go with it: `fake` isn't reseeded, and a fixture's `persist_with` outlives the fixture, so later tests save through it. Without the plugin, undo it in the fixture's teardown with `persist_with(None)`.
 
 
-## Without pytest
+## unittest and Django test runners
 
 Under `python -m unittest` or Django's `manage.py test`, list `FactoryBotMixin` before `TestCase` among a test case's bases. It gives the plugin's guarantees: each test reseeds `fake` from its id, so it gets the same data alone, in the suite and in any order; `setUpClass`, and with it Django's `setUpTestData`, gets a seed of its own; and a `persist_with` ends with the test, or the class, that set it.
 
@@ -558,7 +644,7 @@ class AuthorTests(FactoryBotMixin, TestCase):
 
 Listing it after `TestCase` is an error, since `TestCase` would run the tests without it. Under pytest it does the same, so a test gets the same data under either runner; its seed is the test's id, so `--randomly-seed` doesn't change it. Sequences keep counting across tests, as under pytest.
 
-A factory called by name is imported the first time a test uses it, as in any script (see [Organizing factories](#organizing-factories)), and its module's import-time fake values come from a stream seeded by its path, so they don't depend on which test was first.
+A factory called by name is imported the first time a test uses it, as in a script (see [In scripts and commands](#in-scripts-and-commands)), and its module's import-time fake values come from a stream seeded by its path, so they don't depend on which test was first.
 
 
 ## Type checkers
@@ -579,8 +665,8 @@ def typed_member():
 m: Member = build(typed_member)
 ```
 
-- Use a name where no handle is in reach: a factory defined later in the file.
-- A pytest fixture named `user` shadows an imported `user` factory. Import the module and write `build(factories.user)`.
+- Use a name where no handle is in reach: a factory in another factory module, or defined later in the file.
+- A pytest fixture named `user` shadows an imported `user` factory. Import the module, `from tests.factories import users`, and write `build(users.user)`.
 - Overrides and injected parameters aren't type-checked: `build(typed_member, name=3)` and a lambda returning the wrong type pass the checker, and the model gets what it's given.
 - mypy `--strict` wants annotations on bodies, traits and callbacks: `def user() -> None:`, and each callback parameter typed.
 - pyright strict reports a lambda's injected parameters as untyped. Where that matters, use an annotated `def`, injected the same way:

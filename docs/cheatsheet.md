@@ -204,11 +204,14 @@ assert ShelfFactory.build(book__title="Emma")["book"]["title"] == "Emma"
 `build`, `create`, `association` and the list forms also take a factory_boy class. Details: [Migrating gradually](migrating-from-factory-boy.md#migrating-gradually).
 
 
+## Where factories live
+
+Put factory modules in packages, one per model: `tests/factories/users.py`, with an `__init__.py` in `tests/` and `tests/factories/` (per app: `blog/tests/factories/`). Factories refer to each other by name, `association("user")` or `@factory(parent="user")`, so the modules never import each other. Under pytest, the plugin imports every `factories.py` and `factories/*.py` under the rootdir once the tests are collected (`factory_bot_modules` sets other globs); in a script, management command or shell, the first lookup of a name imports the module that defines it from the project's directory, the nearest one up holding `.git`, `pyproject.toml` or `manage.py`, which must be on `sys.path`: `python -m scripts.seed`, not `python scripts/seed.py`. `discover(root=...)` imports them all at once, as `lint()` needs outside pytest. Details: [Organizing factories](guide.md#organizing-factories).
+
+
 ## The pytest plugin
 
 It's on once factory_bot is installed. It reseeds `fake` for every test and fixture, so a test gets the same data alone, in the suite, in any order, and under pytest-xdist; with pytest-randomly, `--randomly-seed=N` replays a run. It ends each `persist_with` with the test or fixture that set it. Sequences keep counting across tests unless you set `factory_bot_reset_sequences = true` in `[tool.pytest.ini_options]`, so don't assert on a sequence value. `reset_sequences()` restarts them by hand. `pytest -p no:factory_bot` turns the plugin off. Details: [Test isolation](guide.md#test-isolation).
-
-Once the tests are collected, it imports every `factories.py` and `factories/*.py` under the rootdir, under the name your tests would import it by, so tests call factories by name without importing them (while collecting, in `parametrize` or a class body, only factories in a module inside a package; import any other in conftest.py); set `factory_bot_modules` to other globs, or to nothing to turn it off. It never changes `sys.path`: a module no `sys.path` entry reaches is left out, and the error for a missing factory names the `pythonpath` line to add. Two modules that would import under one name, such as each app's `tests/factories.py`, fail the run, listing the `__init__.py` files that give each a package path of its own. Outside pytest, in a script or a shell, a factory called by name needs no setup: a lookup that misses imports only the modules among those, under the nearest directory above that holds `.git`, `pyproject.toml` or `manage.py`, whose source has a top-level `def` of that name, or all of them if none has; `discover(root=...)` imports them all up front. Details: [Organizing factories](guide.md#organizing-factories).
 
 `pytest --factories` lists every registered factory, with its file:line; `-v` adds attributes, traits and callbacks. Details: [Organizing factories](guide.md#organizing-factories).
 
@@ -233,7 +236,7 @@ class MemberTests(FactoryBotMixin, unittest.TestCase):  # or django.test.TestCas
         self.assertTrue(build(member)["name"])
 ```
 
-Under `python -m unittest` or `manage.py test`, list `FactoryBotMixin` before `TestCase` among a test case's bases, for what the plugin does: each test reseeds `fake` from its id, `setUpClass` and `setUpTestData` get a seed of their own, and each `persist_with` ends with the test or class that set it. A factory called by name is imported when first used, as in any script. Details: [Without pytest](guide.md#without-pytest).
+Under `python -m unittest` or `manage.py test`, list `FactoryBotMixin` before `TestCase` among a test case's bases, for what the plugin does: each test reseeds `fake` from its id, `setUpClass` and `setUpTestData` get a seed of their own, and each `persist_with` ends with the test or class that set it. A factory called by name is imported when first used, as in a script. Details: [unittest and Django test runners](guide.md#unittest-and-django-test-runners).
 
 
 ## Mistakes it refuses

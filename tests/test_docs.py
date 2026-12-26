@@ -97,7 +97,8 @@ def test_blocks_finds_fences_and_markers():
 # pytest blocks: each runs as a file in a fresh project, as a reader would paste it.
 
 MYAPP_MODELS = """
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlalchemy import ForeignKey
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
 class Base(DeclarativeBase):
@@ -111,12 +112,34 @@ class User(Base):
     name: Mapped[str]
     email: Mapped[str]
     is_admin: Mapped[bool] = mapped_column(default=False)
+
+
+class Post(Base):
+    __tablename__ = "posts"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    title: Mapped[str]
+    author_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    author: Mapped[User] = relationship()
 """
 
 
+def factories_package(guide):
+    """The guide's tests/factories package: tests/factories/users.py and posts.py."""
+    return {
+        "tests/__init__": "",
+        "tests/factories/__init__": "",
+        "tests/factories/users": code_of(guide, "factories-module"),
+        "tests/factories/posts": code_of(guide, "factories-posts"),
+    }
+
+
 @pytest.fixture
-def project(pytester):
+def project(pytester, monkeypatch):
     """A pytester project with myapp.models, the docs' stand-in for your models."""
+    # This suite's importlib mode registers its own `tests` modules, which shadow the project's.
+    for name in [n for n in sys.modules if n.partition(".")[0] == "tests"]:
+        monkeypatch.delitem(sys.modules, name)
     pytester.makepyfile(**{"myapp/__init__": "", "myapp/models": MYAPP_MODELS})
     pytester.syspathinsert()
     return pytester
@@ -126,20 +149,28 @@ def test_the_guide_s_factories_layout_lint_tests_and_sqlalchemy_fixtures(project
     guide = "docs/guide.md"
     project.makepyfile(
         **{
-            "tests/factories": code_of(guide, "factories-module"),
+            **factories_package(guide),
             "tests/conftest": code_of(guide, "sqlalchemy-fixtures"),
             "tests/test_factories": code_of(guide, "lint-tests"),
             "tests/test_users": """
-                from factories import user
-                from myapp.models import User
+                import pytest
+                from myapp.models import Post, User
 
                 from factory_bot import build, create
+                from tests.factories.users import user
+
+
+                @pytest.mark.parametrize("email", [build("user").email])
+                def test_by_name_while_collecting(email):
+                    assert email.endswith("@example.com")
 
 
                 def test_by_name_or_by_factory(session):
                     assert build("user").name
                     assert create(user, "admin").is_admin
-                    assert session.query(User).count() == 1
+                    assert create("post").author.id
+                    assert session.query(User).count() == 2
+                    assert session.query(Post).count() == 1
 
 
                 def test_each_test_rolls_back(session):
@@ -147,16 +178,12 @@ def test_the_guide_s_factories_layout_lint_tests_and_sqlalchemy_fixtures(project
             """,
         }
     )
-    project.runpytest("-p", "no:randomly").assert_outcomes(passed=3)
+    project.runpytest("-p", "no:randomly").assert_outcomes(passed=4)
 
 
 def test_the_guide_s_factories_listing(project):
     guide = "docs/guide.md"
-    project.makepyfile(
-        **{
-            "tests/factories": code_of(guide, "factories-module"),
-        }
-    )
+    project.makepyfile(**factories_package(guide))
     result = project.runpytest("--factories", "-v", "tests")
     assert result.ret == 0
     result.stdout.fnmatch_lines(
