@@ -2377,6 +2377,12 @@ def _caller_site(depth=1):
 def _path(filename):
     """A file as messages show it: relative to the project root when inside it."""
     root = os.path.join(_root or os.getcwd(), "")
+    if not filename.startswith(root):
+        # Either side may be reached through a symlink, as /tmp is /private/tmp on macOS.
+        real = os.path.realpath(filename)
+        real_root = os.path.join(os.path.realpath(root), "")
+        if real.startswith(real_root):
+            return real.removeprefix(real_root)
     return filename.removeprefix(root)
 
 

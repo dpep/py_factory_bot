@@ -395,6 +395,18 @@ def test_a_miss_while_its_module_imports_doesnt_import_it_again(project, tree, c
     )
 
 
+@pytest.mark.parametrize(("root", "file"), [("real", "link"), ("link", "real")])
+def test_a_path_through_a_symlink_is_shown_relative_to_the_root(
+    tree, monkeypatch, root, file
+):
+    # As /tmp is /private/tmp on macOS.
+    (tree / "real").mkdir()
+    (tree / "link").symlink_to(tree / "real")
+    monkeypatch.setattr(_core, "_root", str(tree / root))
+    assert _core._path(str(tree / file / "factories.py")) == "factories.py"
+    assert _core._path("/elsewhere/factories.py") == "/elsewhere/factories.py"
+
+
 def test_looking_for_a_models_factory_imports_no_module(project, tree):
     @factory(parent="no_such_parent_r13")
     def stray_r13():
