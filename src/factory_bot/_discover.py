@@ -534,7 +534,8 @@ def _unreached_package(error, files):
     if not isinstance(error, ModuleNotFoundError) or not error.name:
         return None
     top = error.name.partition(".")[0]
-    if importlib.util.find_spec(top) is not None:
+    # sys.modules first: find_spec raises for a module made by hand, its __spec__ None.
+    if top in sys.modules or importlib.util.find_spec(top) is not None:
         return None
     for file in files:
         package = file.parent

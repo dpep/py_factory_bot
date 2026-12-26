@@ -4,6 +4,7 @@ import os
 import re
 import subprocess
 import sys
+import types
 
 import pytest
 
@@ -507,6 +508,21 @@ def test_a_package_no_sys_path_entry_reaches_names_the_entry_to_add(tree):
     assert str(excinfo.value).endswith(
         f" No sys.path entry reaches src/srcapp: put {tree.resolve()}/src on sys.path."
     )
+
+
+def test_a_missing_submodule_of_a_module_made_by_hand_is_an_import_error(
+    tree, monkeypatch
+):
+    # A stub for an optional dependency: its __spec__ is None.
+    monkeypatch.setitem(sys.modules, "stub_r13c", types.ModuleType("stub_r13c"))
+    ewer = "from stub_r13c.sub import thing\n" + COMPANY.replace("company", "ewer")
+    write(tree, {"pyproject.toml": "", "tests/factories.py": ewer})
+    with pytest.raises(FactoryError) as excinfo:
+        build("ewer")
+    assert (
+        "importing tests/factories.py failed: ModuleNotFoundError: No module named"
+        " 'stub_r13c.sub'; 'stub_r13c' is not a package (tests/factories.py:1)."
+    ) in str(excinfo.value)
 
 
 def test_a_name_two_modules_define_is_an_error_as_under_pytest(tree):
