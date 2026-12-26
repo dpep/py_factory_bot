@@ -39,6 +39,14 @@ def import_defining(name):
     defines a factory in any other way, such as inside a function, is found by importing all.
     """
     root = _project_root()
+    if root is None:
+        cwd = Path.cwd().resolve()
+        _core._import_hint = (
+            f"no directory at or above {cwd} holds {', '.join(_MARKERS[:-1])} or {_MARKERS[-1]}, so factory_bot can't"
+            f" tell where your factory modules are: call `factory_bot.discover(root={str(cwd)!r})`"
+            " first, with your project's directory, or import the module that defines it."
+        )
+        return
     paths, left_out = _factory_modules(root)
     if defining := [p for p in paths if name in _defines(p)]:
         _import_lazily(root, defining, left_out)
@@ -48,6 +56,14 @@ def import_defining(name):
     paths, left_out = _factory_modules(root)
     _import_lazily(root, paths, left_out, searched=True)
     _release()  # every module is imported: nothing left to look for
+    # Imported, or still importing: the miss came from inside it, above its def.
+    if imported := _already_imported(defining):
+        files = _and(sorted(_relative(Path(p), root) for p in imported))
+        _core._import_hint = (
+            f"{files} {'has' if len(imported) == 1 else 'have'} a top-level `def {name}`, but"
+            " importing it didn't define that factory: decorate it with @factory, and look the"
+            " factory up only below it."
+        )
 
 
 def _import_lazily(root, paths, left_out, *, searched=False):
@@ -68,19 +84,19 @@ def _put_on_sys_path(directory):
     return f"put {directory} on sys.path"
 
 
+# What marks a project's top: a git work tree, a packaged project, or a Django project, which
+# a deployed container often holds without the other two.
+_MARKERS = (".git", "pyproject.toml", "manage.py")
+
+
 @functools.cache
 def _project_root():
-    """The top of the git work tree holding the working directory, or else the directory."""
-    try:
-        top = subprocess.run(
-            ["git", "rev-parse", "--show-toplevel"],
-            capture_output=True,
-            check=True,
-            text=True,
-        ).stdout.strip()
-    except (OSError, subprocess.CalledProcessError):  # no git, or not a repo
-        return Path.cwd().resolve()
-    return Path(top).resolve()
+    """The nearest directory at or above the working directory holding a marker, or None."""
+    cwd = Path.cwd().resolve()
+    for directory in (cwd, *cwd.parents):
+        if any((directory / marker).exists() for marker in _MARKERS):
+            return directory
+    return None
 
 
 @functools.cache

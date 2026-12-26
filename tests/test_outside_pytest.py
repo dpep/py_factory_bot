@@ -61,6 +61,7 @@ def project(tmp_path):
     write(
         tmp_path,
         {
+            "pyproject.toml": "",
             "company/__init__.py": "",
             "company/factories.py": COMPANY,
             "app/__init__.py": "",
@@ -149,9 +150,14 @@ def test_an_unknown_name_with_nothing_skipped_says_to_import_its_module(project)
     ), result.stderr
 
 
-def test_the_root_is_the_top_of_the_git_work_tree(project):
+@pytest.mark.parametrize("marker", [".git", "pyproject.toml", "manage.py"])
+def test_the_root_is_the_nearest_directory_above_that_marks_a_project(project, marker):
     (project / "unrelated/factories.py").write_text(UNRELATED)
-    subprocess.run(["git", "init", "-q"], cwd=project, check=True)
+    (project / "pyproject.toml").unlink()
+    if marker == ".git":
+        subprocess.run(["git", "init", "-q"], cwd=project, check=True)
+    else:
+        (project / marker).write_text("")
     (project / "sub").mkdir()
     result = run(
         project,
@@ -160,6 +166,22 @@ def test_the_root_is_the_top_of_the_git_work_tree(project):
         env={"PYTHONPATH": str(project)},
     )
     assert result.stdout.splitlines() == ["{'name': 'Acme'}"], result.stderr
+
+
+def test_with_no_project_above_the_working_directory_a_miss_says_to_discover(project):
+    (project / "pyproject.toml").unlink()
+    result = run(
+        project,
+        f"try:\n    build('company')\nexcept FactoryError as e:\n    print(e)\n{FACTORY_MODULES}\n",
+    )
+    root = project.resolve()
+    message = (
+        "No factory named 'company', and none are registered: no directory at or above"
+        f" {root} holds .git, pyproject.toml or manage.py, so factory_bot can't tell where"
+        f" your factory modules are: call `factory_bot.discover(root={str(root)!r})` first,"
+        " with your project's directory, or import the module that defines it."
+    )
+    assert result.stdout.splitlines() == [message, "[]"], result.stderr
 
 
 def test_a_module_imported_lazily_draws_no_fake_values_from_the_caller(project):
@@ -186,9 +208,11 @@ def test_a_miss_while_its_module_imports_doesnt_import_it_again(project):
     result = run(project, "build('office')\n")
     assert result.stdout.splitlines() == ["importing"]
     assert (
-        "factory_bot: importing app/factories.py failed: FactoryError: No factory named 'desk'"
-        in result.stderr
-    )
+        "factory_bot: importing app/factories.py failed: FactoryError: No factory named"
+        " 'desk': app/factories.py has a top-level `def desk`, but importing it didn't define"
+        " that factory: decorate it with @factory, and look the factory up only below it."
+        " Factories: company, hq, widget (app/factories.py:4)."
+    ) in result.stderr, result.stderr
 
 
 @pytest.fixture

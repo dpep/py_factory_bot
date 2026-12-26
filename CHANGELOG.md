@@ -9,7 +9,7 @@
 
 ### Added
 
-- Outside pytest, in a seed script, a Django management command or shell, or `manage.py test`, a factory called by name needs no setup. A lookup that misses reads the source of each `factories.py` and `factories/*.py` under the top of the git work tree holding the working directory (outside git, the working directory itself) and imports only the modules with a top-level `def` of that name, under the name `discover()` gives them; the factory's associations and parent load the same way when used. If none defines it, it imports them all, and if the factory is still missing, the error names the globs and directory it searched and any module it skipped, with the fix.
+- Outside pytest, in a seed script, a Django management command or shell, or `manage.py test`, a factory called by name needs no setup. A lookup that misses reads the source of each `factories.py` and `factories/*.py` under the project's directory, the nearest one at or above the working directory that holds `.git`, `pyproject.toml` or `manage.py`, and imports only the modules with a top-level `def` of that name, under the name `discover()` gives them; the factory's associations and parent load the same way when used. If none defines it, it imports them all, and if the factory is still missing, the error names the globs and directory it searched and any module it skipped, with the fix. With no such directory, it imports nothing, and the error says to call `factory_bot.discover(root=...)`.
 
 ### Changed
 
