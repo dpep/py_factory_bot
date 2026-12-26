@@ -347,3 +347,117 @@ def test_a_package_no_sys_path_entry_reaches_names_the_entry_to_add(tree):
     assert str(excinfo.value).endswith(
         f" No sys.path entry reaches src/srcapp: put {tree.resolve()}/src on sys.path."
     )
+
+
+def test_the_lookup_stops_at_the_first_module_that_defines_the_name(tree):
+    stool = COMPANY.replace("company", "stool")
+    write(
+        tree,
+        {
+            "pyproject.toml": "",
+            "a/factories.py": stool,
+            "b/factories.py": "raise SystemExit('imported')\n" + stool,
+        },
+    )
+    assert build("stool") == {"name": "Acme"}
+
+
+def test_a_def_with_no_decorator_above_it_isnt_a_factory(tree):
+    write(
+        tree,
+        {
+            "pyproject.toml": "",
+            # A helper named like a factory, needing what isn't installed.
+            "scripts/factories.py": "import no_such_module_r13\n\ndef bench(name):\n    return name\n",
+            "tests/factories.py": COMPANY.replace("company", "bench"),
+        },
+    )
+    assert build("bench") == {"name": "Acme"}
+
+
+def test_a_module_that_fails_to_import_is_skipped_when_importing_every_one(tree):
+    write(
+        tree,
+        {
+            "pyproject.toml": "",
+            "legacy/factories.py": "raise RuntimeError('needs settings')\n",
+            "tests/factories.py": COMPANY.replace("company", "sofa"),
+        },
+    )
+    with pytest.raises(FactoryError) as excinfo:
+        build("sofs")
+    assert str(excinfo.value) == (
+        "No factory named 'sofs'. Did you mean 'sofa'? factory_bot searched **/factories.py"
+        f" and **/factories/*.py under {tree.resolve()}, outside virtualenvs, and skipped"
+        " legacy/factories.py (importing it failed: RuntimeError: needs settings"
+        " (legacy/factories.py:1))."
+    )
+
+
+GLOBS = '["tests/factories.py", "lib/factories.py"]'
+CONFIGS = {
+    "pytest.toml": f"[pytest]\nfactory_bot_modules = {GLOBS}\n",
+    "pytest.ini": "[pytest]\nfactory_bot_modules =\n    tests/factories.py\n    lib/factories.py\n",
+    "pyproject.toml": f"[tool.pytest.ini_options]\nfactory_bot_modules = {GLOBS}\n",
+    "tox.ini": "[pytest]\nfactory_bot_modules = tests/factories.py\n  lib/factories.py\n",
+    "setup.cfg": "[tool:pytest]\nfactory_bot_modules = tests/factories.py\n  lib/factories.py\n",
+}
+
+
+@pytest.mark.parametrize(("config", "text"), CONFIGS.items(), ids=CONFIGS)
+def test_the_lookup_takes_the_globs_from_the_pytest_config(tree, config, text):
+    write(
+        tree,
+        {
+            ".git/HEAD": "",
+            config: text,
+            "other/factories.py": COMPANY.replace("company", "ottoman"),
+        },
+    )
+    with pytest.raises(FactoryError) as excinfo:
+        build("ottoman")
+    assert " factory_bot searched tests/factories.py and lib/factories.py under" in str(
+        excinfo.value
+    )
+
+
+def test_the_pytest_table_in_pyproject_sets_the_globs(tree):
+    write(
+        tree,
+        {
+            "pyproject.toml": '[tool.pytest]\nfactory_bot_modules = ["lib/*.py"]\n',
+            "lib/furniture.py": COMPANY.replace("company", "divan"),
+        },
+    )
+    assert build("divan") == {"name": "Acme"}
+
+
+def test_a_pytest_config_that_doesnt_set_the_globs_leaves_the_defaults(tree):
+    write(
+        tree,
+        {
+            "pyproject.toml": "",
+            "tox.ini": "[tox]\nenvlist = py\n",  # no [pytest]: not pytest's config
+            "setup.cfg": "[tool:pytest]\naddopts = -q\n",
+            "tests/factories.py": COMPANY.replace("company", "pouf"),
+        },
+    )
+    assert build("pouf") == {"name": "Acme"}
+
+
+def test_an_empty_factory_bot_modules_turns_the_lookup_off(tree):
+    write(
+        tree,
+        {
+            "pytest.ini": "[pytest]\nfactory_bot_modules =\n",
+            "pyproject.toml": "",
+            "tests/factories.py": COMPANY.replace("company", "futon"),
+        },
+    )
+    with pytest.raises(FactoryError) as excinfo:
+        build("futon")
+    assert str(excinfo.value) == (
+        "No factory named 'futon', and none are registered: factory_bot_modules in"
+        " pytest.ini is empty, which turns off importing factory modules by name: import"
+        " the module that defines it."
+    )

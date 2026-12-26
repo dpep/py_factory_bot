@@ -1,5 +1,6 @@
 """discover(): import the modules that define factories, found by glob."""
 
+import configparser
 import functools
 import importlib
 import importlib.util
@@ -7,6 +8,7 @@ import os
 import re
 import subprocess
 import sys
+import tomllib
 import traceback
 from pathlib import Path
 
@@ -31,11 +33,13 @@ def discover(*patterns: str, root: str | os.PathLike[str]) -> list[str]:
 
 
 def import_defining(name):
-    """Outside pytest, on a miss: import the factory modules under the project root whose
-    source defines name, read without importing them; if that doesn't register it, every one.
+    """Outside pytest, on a miss: import, one at a time until it's registered, the factory
+    modules under the project root whose source defines name, read without importing them; if
+    none does, every one, skipping those that fail.
 
-    Read, a module defines the names of its top-level defs, whatever decorates them; one that
-    defines a factory in any other way, such as inside a function, is found by importing all.
+    Read, a module defines the names of its top-level defs with a decorator line directly above;
+    one that defines a factory in any other way, such as inside a function, is found by
+    importing all. The globs are factory_bot_modules from the project's pytest config, if set.
     """
     root = _project_root()
     if root is None:
@@ -46,15 +50,23 @@ def import_defining(name):
             " first, with your project's directory, or import the module that defines it."
         )
         return
-    paths, listing = _factory_modules(root)
-    if defining := [p for p in paths if name in _defines(p)]:
+    globs, config = _globs(root)
+    if not globs:
+        _core._import_hint = (
+            f"factory_bot_modules in {config} is empty, which turns off importing factory"
+            " modules by name: import the module that defines it."
+        )
+        return
+    paths, listing = _factory_modules(root, globs)
+    defining = [p for p in paths if name in _defines(p)]
+    for path in defining:
         # A file's own path is a glob matching just it.
-        _import_lazily(root, [_relative(p, root) for p in defining], listing)
+        _import_lazily(root, [_relative(path, root)], listing)
         if name in _core._registry:
             return
     _release()  # listed afresh, for a module created since
-    _, listing = _factory_modules(root)
-    _import_lazily(root, PATTERNS, listing, searched=True)
+    _, listing = _factory_modules(root, globs)
+    _import_lazily(root, globs, listing, searched=True)
     _release()  # every module is imported: nothing left to look for
     # Imported, or still importing: the miss came from inside it, above its def.
     if imported := _already_imported(defining):
@@ -97,10 +109,54 @@ def _project_root():
 
 
 @functools.cache
-def _factory_modules(root):
-    """(the files under root matching the default globs, _files(root))."""
+def _factory_modules(root, globs):
+    """(the files under root matching globs, _files(root))."""
     listing = _files(root)
-    return _matching(listing[0], PATTERNS, root), listing
+    return _matching(listing[0], globs, root), listing
+
+
+def _globs(root):
+    """(factory_bot_modules from the pytest config file in root, or the default globs; the
+    config file's name). Read as pytest reads it, never importing pytest."""
+    for name, section in _PYTEST_CONFIGS:
+        path = root / name
+        if path.is_file() and (config := section(path)) is not None:
+            value = config.get("factory_bot_modules")
+            if value is None:
+                break
+            lines = value if isinstance(value, list) else str(value).splitlines()
+            return tuple(filter(None, (line.strip() for line in lines))), name
+    return PATTERNS, None
+
+
+def _toml(path):
+    return tomllib.loads(path.read_text(encoding="utf-8"))
+
+
+def _ini(path, section, *, always=False):
+    parser = configparser.ConfigParser(interpolation=None, strict=False)
+    parser.read(path, encoding="utf-8")
+    if parser.has_section(section):
+        return dict(parser[section])
+    return {} if always else None
+
+
+def _tool_pytest(path):
+    table = _toml(path).get("tool", {}).get("pytest")
+    return None if table is None else table.get("ini_options", table)
+
+
+# pytest's config files in the order it picks one, mirroring _pytest/config/findpaths.py:
+# (name, its pytest section, or None when the file holds none and isn't pytest's own).
+_PYTEST_CONFIGS = (
+    ("pytest.toml", lambda p: _toml(p).get("pytest", {})),
+    (".pytest.toml", lambda p: _toml(p).get("pytest", {})),
+    ("pytest.ini", lambda p: _ini(p, "pytest", always=True)),
+    (".pytest.ini", lambda p: _ini(p, "pytest", always=True)),
+    ("pyproject.toml", _tool_pytest),
+    ("tox.ini", lambda p: _ini(p, "pytest")),
+    ("setup.cfg", lambda p: _ini(p, "tool:pytest")),
+)
 
 
 # {real path: ((mtime, size), the names it defines)}, so each version of a file is read once.
@@ -126,12 +182,13 @@ def _defines(path):
     return cached[1]
 
 
-# A def at the start of a line: a regex reads a module many times faster than ast.parse.
-_TOP_LEVEL_DEF = re.compile(rb"^def[ \t]+(\w+)", re.MULTILINE)
+# A def at the start of a line, a decorator line directly above it: a regex reads a module many
+# times faster than ast.parse.
+_TOP_LEVEL_DEF = re.compile(rb"^@[^\n]*\ndef[ \t]+(\w+)", re.MULTILINE)
 
 
 def _names_defined(path):
-    """The names of its top-level defs."""
+    """The names of its decorated top-level defs."""
     return frozenset(m.decode() for m in _TOP_LEVEL_DEF.findall(path.read_bytes()))
 
 
@@ -150,7 +207,7 @@ def import_matching(
     Each module draws its import-time fake values from a stream seeded by its path.
     settled_only leaves out each module whose name a later sys.path entry could still change.
     files(root) lists the files under root, as _files does. searched: a miss's hint says
-    what was searched.
+    what was searched, and a module that fails to import is skipped, saying why.
     """
     root = Path(root).resolve()
     found, left_out = (files or _files)(root)
@@ -178,8 +235,15 @@ def import_matching(
                 why = f"no sys.path entry reaches it: {reach(directory)}"
                 skipped.setdefault(why, []).append(relative)
                 continue
-            with _fake.importing(relative):
-                why = _import(name, path, root, caller, reach, found)
+            try:
+                with _fake.importing(relative):
+                    why = _import(name, path, root, caller, reach, found)
+            except FactoryError as e:
+                if not searched:
+                    raise
+                # Each message starts with the caller and names the file once: "it" here.
+                why = str(e).removeprefix(f"{caller}: ").replace(relative, "it", 1)
+                why = why.removesuffix(".")
             if why:
                 skipped.setdefault(why, []).append(relative)
                 continue
