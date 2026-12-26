@@ -462,6 +462,11 @@ def _import(name, path, root, caller, reach, files):
     except BaseException as e:  # SystemExit too: a script named factories.py
         if _skipped(e):
             return f"it called pytest.skip: {e}"
+        if not package and (taken := _taken(e, name, path)):
+            top, mine, other = taken
+            raise _one_name(
+                caller, relative, name, top, mine, other, root, reach
+            ) from e
         fix = ""
         if unreached := _unreached_package(e, files):
             fix = (
@@ -483,11 +488,27 @@ def _import(name, path, root, caller, reach, files):
     return None
 
 
+def _taken(error, name, path):
+    """For a module outside a package whose import found no module of its name, when its top
+    name imports from another package directory, as another app's tests/ does: (the top name,
+    its directory in path, the other), else None."""
+    missing = isinstance(error, ModuleNotFoundError) and error.name
+    if not missing or "." not in name or not f"{name}.".startswith(f"{missing}."):
+        return None
+    top = name.partition(".")[0]
+    mine = Path(os.path.realpath(path.parents[name.count(".") - 1]))
+    other = _top_package(top)
+    return (top, mine, other) if other is not None and other != mine else None
+
+
 def _unreached_package(error, files):
-    """The top-level package directory among files that a ModuleNotFoundError names."""
+    """The top-level package directory among files that a ModuleNotFoundError names, when no
+    sys.path entry reaches one by that name."""
     if not isinstance(error, ModuleNotFoundError) or not error.name:
         return None
     top = error.name.partition(".")[0]
+    if importlib.util.find_spec(top) is not None:
+        return None
     for file in files:
         package = file.parent
         if (
