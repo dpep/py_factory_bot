@@ -5,6 +5,7 @@
 ### What you must do
 
 - Create the `__init__.py` files the error lists, so each factory module has a package path of its own, such as `blog.tests.factories` and `shop.tests.factories`, and add the `pythonpath` line it names. Applies if two factory modules under the rootdir would import under one name, such as `apps/blog/tests/factories.py` and `apps/shop/tests/factories.py` with `__init__.py` in each `tests/` under `--import-mode=importlib`: discovery imported one and silently left out the other's factories, and now fails the run. Also applies if a copy of a package sits under the rootdir outside git, such as a `build/lib/` copy: delete it, or set `factory_bot_modules` to globs that leave it out.
+- Run a script that calls `discover(root=...)` from the project's directory, or put the directory that names your factory modules on `sys.path`. Applies if the working directory, or another `sys.path` entry, sits above `root` and is the only one that reaches a factory module outside a package: the module was named by its path from there, such as `home.me.proj.tests.factories`, and is now left out, as the "No factory named" error reports.
 
 ### Changed
 

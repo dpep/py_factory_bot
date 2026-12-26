@@ -21,7 +21,7 @@ def discover(*patterns: str, root: str | os.PathLike[str]) -> list[str]:
 
     With no globs, **/factories.py and **/factories/*.py. Skips what git ignores, or outside a
     git repo, virtualenvs. A module already imported keeps its name; any other is named by its
-    package path, or else its path from the nearest sys.path entry, and one no sys.path entry
+    package path, or else its path from the nearest sys.path entry within root, and one none
     reaches is left out, which a 'No factory named' error then reports. Never changes sys.path.
     Returns the module names.
     """
@@ -184,10 +184,10 @@ def _unsettled(path, root, reach):
         top = (base / parts[0]).resolve()
         # Another package with its name is an installed copy, or an error _import raises now.
         if _top_package(parts[0]) != top or not any(
-            e.is_relative_to(top) for e in _entries_above(path)
+            e.is_relative_to(top) for e in _entries_above(path, root)
         ):
             return None
-    name = _path_name(path)
+    name = _path_name(path, root)
     if name is None:
         return reach(_module_name(path, root)[1])
     # Directories between its sys.path entry and it, namespace packages until made packages.
@@ -207,15 +207,15 @@ def _module_name(path, root):
         if importlib.util.find_spec(parts[0]) is None:
             return None, base
         return ".".join(parts), None
-    if name := _path_name(path):
+    if name := _path_name(path, root):
         return name, None
     top = _relative(path, root).split("/")[0]
     return None, root / top if top != path.name else root
 
 
-def _path_name(path):
-    """Its name from the deepest sys.path entry above it, or None if none is."""
-    entries = _entries_above(path)
+def _path_name(path, root):
+    """Its name from the deepest sys.path entry above it within root, or None if none is."""
+    entries = _entries_above(path, root)
     if not entries:
         return None
     base = max(entries, key=lambda e: len(e.parts))
@@ -225,12 +225,15 @@ def _path_name(path):
     return ".".join(parts) or None
 
 
-def _entries_above(path):
-    """The sys.path entries its directory is in, resolved."""
+def _entries_above(path, root):
+    """The sys.path entries at or inside root its directory is in, resolved: one above root,
+    such as the working directory of a script run from elsewhere, names nothing under it."""
     directory = path.parent.resolve()
     # Imports skip an entry that isn't a str; '' is the working directory.
     entries = [Path(e or ".").resolve() for e in sys.path if isinstance(e, str)]
-    return [e for e in entries if directory.is_relative_to(e)]
+    return [
+        e for e in entries if directory.is_relative_to(e) and e.is_relative_to(root)
+    ]
 
 
 def _import(name, path, root, caller, reach):

@@ -827,6 +827,16 @@ def test_a_package_module_is_its_package_path(tree):
     assert discover(root=tree) == ["shop.factories"]
 
 
+def test_a_sys_path_entry_above_root_doesnt_name_a_module(tree):
+    # As the working directory does, for a script run from above the project.
+    (tree / "proj/tests").mkdir(parents=True)
+    (tree / "proj/tests/factories.py").write_text(ORDER)
+    sys.path.insert(0, str(tree))
+    assert discover(root=tree / "proj") == []
+    with pytest.raises(FactoryError, match=r"put .*proj/tests on sys\.path"):
+        build("order")
+
+
 @pytest.mark.parametrize("module", ["factories.py", "shop/factories.py"])
 def test_discover_skips_a_module_no_import_reaches(tree, module):
     (tree / "shop").mkdir()
