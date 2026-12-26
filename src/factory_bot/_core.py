@@ -2268,11 +2268,17 @@ def _shown(target):
 
 
 def _model_if_resolved(definition):
-    """Its model, or None while its parent is missing: that error is its own build's to raise."""
-    try:
-        return definition.resolved_model()
-    except FactoryError:
-        return None
+    """Its model, or None while a parent isn't registered: that error is its own build's to
+    raise. Never imports a factory module, so a scan of the registry can't change it."""
+    seen = []  # parents that loop
+    while (
+        definition.parent_name and definition.model is None and definition not in seen
+    ):
+        seen.append(definition)
+        if (parent := _registry.get(definition.parent_name)) is None:
+            return None
+        definition = parent
+    return definition.model
 
 
 def _name_of(factory, *, call="build"):

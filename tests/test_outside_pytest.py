@@ -7,7 +7,7 @@ import sys
 
 import pytest
 
-from factory_bot import FactoryError, _core, _discover, build, discover
+from factory_bot import FactoryError, _core, _discover, build, discover, f, factory
 
 COMPANY = """
 from factory_bot import f, factory
@@ -393,6 +393,20 @@ def test_a_miss_while_its_module_imports_doesnt_import_it_again(project, tree, c
         " that factory: decorate it with @factory, and look the factory up only below it."
         " Factories: company, hq, widget (app/factories.py:4)."
     )
+
+
+def test_looking_for_a_models_factory_imports_no_module(project, tree):
+    @factory(parent="no_such_parent_r13")
+    def stray_r13():
+        f.x = 1
+
+    class Lamp:
+        pass
+
+    before = set(sys.modules)
+    with pytest.raises(FactoryError, match="Lamp is a model, not a factory"):
+        build(Lamp)  # pyright: ignore[reportArgumentType]
+    assert set(sys.modules) == before
 
 
 def test_a_package_no_sys_path_entry_reaches_names_the_entry_to_add(tree):
