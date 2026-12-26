@@ -201,6 +201,31 @@ def test_a_second_copy_of_a_package_inside_the_rootdir_is_an_error(pytester):
     )
 
 
+def test_a_lookup_in_the_root_conftest_imports_nothing_as_a_script_would(pytester):
+    # Imported before pytest_configure: still under pytest, before sys.path settles.
+    write(
+        pytester,
+        {
+            "pyproject.toml": "",
+            "conftest.py": "from factory_bot import build\n\nbuild('patron')\n",
+            "shop/__init__.py": "",
+            "shop/factories.py": "print('IMPORTED')\n" + USER,
+            "test_users.py": BY_NAME,
+        },
+    )
+    # A subprocess: in this one, the outer run's plugin has set the root already.
+    result = pytester.runpytest_subprocess("-s")
+    assert "IMPORTED" not in result.stdout.str()
+    result.stderr.fnmatch_lines(
+        [
+            (
+                "*No factory named 'patron', and none are registered: import the module"
+                " that defines it."
+            )
+        ]
+    )
+
+
 def test_a_namespace_package_shadowing_a_package_is_an_error(pytester):
     # src isn't on sys.path, so `import myapp` finds tests/myapp, which has no __init__.py.
     write(

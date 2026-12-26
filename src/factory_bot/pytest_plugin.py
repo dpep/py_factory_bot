@@ -48,7 +48,9 @@ def pytest_cmdline_main(config):
 # django.setup() does.
 @pytest.hookimpl(tryfirst=True)
 def pytest_load_initial_conftests(early_config):
-    # Before conftest.py files load, since they may import modules that make fake values.
+    # Before conftest.py files load, since they may import modules that make fake values, or
+    # look a factory up: under pytest, a miss never imports factory modules as a script's does.
+    _core._root = str(early_config.rootpath)
     finder = _SeededImports(early_config.rootpath)
     sys.meta_path.insert(0, finder)
     early_config.add_cleanup(lambda: sys.meta_path.remove(finder))
