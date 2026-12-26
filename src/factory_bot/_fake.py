@@ -215,6 +215,7 @@ def scoped(key: str, *, outlives_test: bool = False):
 
 
 def importing(relative):
-    """The scope for importing the module at relative, its path from the project root: its
-    import-time fake values are the same whoever imports it, under pytest or not."""
+    """The scope for importing the module at relative, its path from the root (pytest's rootdir,
+    or the root a lookup or discover() searched): its import-time fake values, and those of the
+    modules it imports first, are the same whoever imports it from that root."""
     return scoped(f"import:{relative}", outlives_test=True)
