@@ -219,6 +219,22 @@ def test_a_deep_key_into_a_factory_boy_association_passes_through(user):
     assert (author.first_name, author.last_name) == ("Bea", "Lee")
 
 
+def test_an_id_association_to_a_factory_boy_class_looks_up_no_factory(monkeypatch):
+    monkeypatch.setattr(factory_bot._core, "_on_miss", lambda: pytest.fail("looked"))
+
+    class WriterFactory(factory.Factory):
+        class Meta:
+            model = dict
+
+        name = "Boy"
+
+    @bot_factory(dict)
+    def essay_r13c():
+        f.writer_id = association(WriterFactory)
+
+    assert build(essay_r13c) == {"writer_id": {"name": "Boy"}}
+
+
 @pytest.fixture
 def office():
     @bot_factory(dict)

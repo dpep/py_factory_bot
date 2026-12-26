@@ -454,6 +454,21 @@ def test_an_id_declared_as_an_association_is_refused_with_the_recipe():
     )
 
 
+def test_an_id_refusal_waits_for_a_target_not_yet_known():
+    @factory(dict)
+    def cart_r13c():
+        f.owner_id = association("owner_r13c")
+
+    assert attributes_for(cart_r13c) == {}  # can't tell yet what owner_r13c makes
+
+    @factory(Member)
+    def owner_r13c():
+        f.id = 1
+
+    with pytest.raises(FactoryError, match=r"stores the Member itself"):
+        build(cart_r13c)
+
+
 def test_an_id_refusal_takes_the_pk_of_a_model_with_no_id():
     class Row:
         pk = None

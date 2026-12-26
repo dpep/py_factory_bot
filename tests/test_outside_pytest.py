@@ -7,7 +7,16 @@ import sys
 
 import pytest
 
-from factory_bot import FactoryError, _core, _discover, build, discover, f, factory
+from factory_bot import (
+    FactoryError,
+    _core,
+    _discover,
+    association,
+    build,
+    discover,
+    f,
+    factory,
+)
 
 COMPANY = """
 from factory_bot import f, factory
@@ -490,6 +499,36 @@ def test_a_name_two_modules_define_is_an_error_as_under_pytest(tree):
     )
     with pytest.raises(FactoryError, match=r"'stool'.*b/factories\.py"):
         build("stool")
+
+
+KEEPER = """
+from dataclasses import dataclass
+
+from factory_bot import factory
+
+@dataclass
+class Owner:
+    id: int = 7
+
+@factory(Owner)
+def keeper_r13c():
+    pass
+"""
+
+
+def test_an_id_refusal_imports_the_parent_of_its_target(tree):
+    write(tree, {"pyproject.toml": "", "tests/factories.py": KEEPER})
+
+    @factory(parent="keeper_r13c")
+    def warden_r13c():
+        pass
+
+    @factory(dict)
+    def ledger_r13c():
+        f.warden_id = association("warden_r13c")
+
+    with pytest.raises(FactoryError, match=r"stores the Owner itself"):
+        build(ledger_r13c)
 
 
 def test_a_def_with_no_decorator_above_it_isnt_a_factory(tree):
