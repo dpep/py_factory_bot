@@ -328,3 +328,22 @@ def test_a_miss_while_its_module_imports_doesnt_import_it_again(project, tree, c
         " that factory: decorate it with @factory, and look the factory up only below it."
         " Factories: company, hq, widget (app/factories.py:4)."
     )
+
+
+def test_a_package_no_sys_path_entry_reaches_names_the_entry_to_add(tree):
+    # A src layout run from the project's directory: src isn't on sys.path.
+    write(
+        tree,
+        {
+            "pyproject.toml": "",
+            "src/srcapp/__init__.py": "",
+            "src/srcapp/models.py": "Shelf = dict\n",
+            "tests/factories.py": "from srcapp.models import Shelf\n"
+            + COMPANY.replace("company", "shelf"),
+        },
+    )
+    with pytest.raises(FactoryError) as excinfo:
+        build("shelf")
+    assert str(excinfo.value).endswith(
+        f" No sys.path entry reaches src/srcapp: put {tree.resolve()}/src on sys.path."
+    )

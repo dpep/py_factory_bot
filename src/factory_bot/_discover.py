@@ -46,14 +46,15 @@ def import_defining(name):
             " first, with your project's directory, or import the module that defines it."
         )
         return
-    paths, left_out = _factory_modules(root)
+    paths, listing = _factory_modules(root)
     if defining := [p for p in paths if name in _defines(p)]:
-        _import_lazily(root, defining, left_out)
+        # A file's own path is a glob matching just it.
+        _import_lazily(root, [_relative(p, root) for p in defining], listing)
         if name in _core._registry:
             return
     _release()  # listed afresh, for a module created since
-    paths, left_out = _factory_modules(root)
-    _import_lazily(root, paths, left_out, searched=True)
+    _, listing = _factory_modules(root)
+    _import_lazily(root, PATTERNS, listing, searched=True)
     _release()  # every module is imported: nothing left to look for
     # Imported, or still importing: the miss came from inside it, above its def.
     if imported := _already_imported(defining):
@@ -65,13 +66,13 @@ def import_defining(name):
         )
 
 
-def _import_lazily(root, paths, left_out, *, searched=False):
+def _import_lazily(root, patterns, listing, *, searched=False):
     import_matching(
-        PATTERNS,
+        patterns,
         root,
         "factory_bot",
         _put_on_sys_path,
-        files=lambda _: (paths, left_out),
+        files=lambda _: listing,
         searched=searched,
     )
 
@@ -97,9 +98,9 @@ def _project_root():
 
 @functools.cache
 def _factory_modules(root):
-    """(the files under root matching the default globs, what was left out)."""
-    found, left_out = _files(root)
-    return _matching(found, PATTERNS, root), left_out
+    """(the files under root matching the default globs, _files(root))."""
+    listing = _files(root)
+    return _matching(listing[0], PATTERNS, root), listing
 
 
 # {real path: ((mtime, size), the names it defines)}, so each version of a file is read once.
