@@ -49,16 +49,21 @@ def import_matching(
     paths = list(by_file.values())
     imported = _already_imported(paths)
     names, skipped, unsettled = [], {}, {}  # {why, or its fix: the files}
+    imports = []  # for conftest.py, one line for all
     for path in paths:
-        if (
-            not path.read_bytes().strip()
-        ):  # defines nothing, as a package's __init__.py often
+        # Defines nothing, as a package's __init__.py often.
+        if not path.read_bytes().strip():
             continue
         relative = _relative(path, root)
         name = imported.get(os.path.realpath(path))
-        if name is None and settled_only and (fix := _unsettled(path, root, reach)):
-            unsettled.setdefault(fix, []).append(relative)
-            continue
+        if name is None and settled_only:
+            fix, module = _unsettled(path, root, reach)
+            if module:
+                imports.append(module)
+                fix = _CONFTEST
+            if fix:
+                unsettled.setdefault(fix, []).append(relative)
+                continue
         if name is None:
             name, directory = _module_name(path, root)
             if name is None:
@@ -81,6 +86,8 @@ def import_matching(
     if skipped:
         hints.append(f"{caller} skipped {_each(skipped)}.")
     if unsettled:
+        conftest = f"add `import {', '.join(imports)}` to conftest.py"
+        unsettled = {conftest if k is _CONFTEST else k: v for k, v in unsettled.items()}
         if len(unsettled) == 1:
             [(fix, files)] = unsettled.items()
             what = _and(files)
@@ -168,9 +175,12 @@ def _package(path):
     return parts, base
 
 
+_CONFTEST = object()  # an unsettled module's fix: import it in conftest.py
+
+
 def _unsettled(path, root, reach):
-    """If a directory added to sys.path later could change its name: what settles it, or why
-    nothing can yet.
+    """If a directory added to sys.path later could change its name: (what settles it, None),
+    or (None, the name to import in conftest.py); else (None, None).
 
     A module in a package whose top package imports from this tree now is settled when no
     sys.path entry lies inside the package: a name below the top resolves through the top
@@ -181,21 +191,22 @@ def _unsettled(path, root, reach):
         # Checks sys.modules first, so this counts pytest's importlib mode importing the package.
         spec = importlib.util.find_spec(parts[0])
         if spec is None:
-            return reach(base)
+            return reach(base), None
         top = (base / parts[0]).resolve()
         # Another package with its name is an installed copy, or an error _import raises now.
         if _top_package(parts[0]) != top or not any(
             e.is_relative_to(top) for e in _entries_above(path, root)
         ):
-            return None
+            return None, None
     name = _path_name(path, root)
     if name is None:
-        return reach(_module_name(path, root)[1])
+        return reach(_module_name(path, root)[1]), None
     # Directories between its sys.path entry and it, namespace packages until made packages.
     namespaces = list(path.parents)[: name.count(".")]
     if missing := [d for d in namespaces if not (d / "__init__.py").is_file()]:
-        return f"create {_and([f'{_relative(d, root)}/__init__.py' for d in sorted(missing)])}"
-    return f"add `import {name}` to conftest.py"
+        paths = [f"{_relative(d, root)}/__init__.py" for d in sorted(missing)]
+        return f"create {_and(paths)}", None
+    return None, name
 
 
 def _module_name(path, root):

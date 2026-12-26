@@ -582,6 +582,7 @@ def test_a_package_init_waiting_for_collection_is_imported_by_its_package_name(
         {
             "spec/__init__.py": "",
             "spec/factories/__init__.py": USER,
+            "spec/factories/orders.py": ORDER,
             "spec/test_a.py": "import pytest\nfrom factory_bot import build\n\n"
             + WHILE_COLLECTING["parametrize"],
         },
@@ -589,8 +590,8 @@ def test_a_package_init_waiting_for_collection_is_imported_by_its_package_name(
     result = pytester.runpytest("-p", "no:randomly", "--import-mode=importlib")
     tracebacks = [x for x in result.stdout.lines if x.startswith("E ")]
     assert any(
-        "import spec/factories/__init__.py while" in x
-        and "add `import factories` to" in x
+        "import spec/factories/__init__.py and spec/factories/orders.py while" in x
+        and "add `import factories, factories.orders` to conftest.py" in x
         for x in tracebacks
     ), tracebacks
 
