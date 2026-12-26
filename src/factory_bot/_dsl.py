@@ -24,7 +24,6 @@ from ._core import (
     _defining_factory,
     _Definition,
     _is_factory_boy,
-    _lookup,
     _name_of,
     _path,
     _refuse_factory_boy_declaration,
@@ -75,14 +74,11 @@ def _define(body, model, parent):
             f" after its parent, at the top level: @factory({args}) def {name}"
         )
     if parent is not None:
-        parent_name = _name_of(parent)
-        try:
-            parent = _lookup(parent_name, defining=True)
-        except FactoryError as e:
+        parent = _name_of(parent)  # looked up when used, so its module may load later
+        if parent == name:
             raise FactoryError(
-                f"{e} @factory(parent={parent_name!r}) def {name}:"
-                " a parent must be defined or imported before its child."
-            ) from None
+                f"@factory(parent={name!r}) def {name}: a factory can't be its own parent."
+            )
     elif model is None:
         # @factory(make_thing) with a zero-argument make_thing lands here too: same call.
         raise FactoryError(

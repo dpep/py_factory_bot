@@ -157,7 +157,7 @@ Callbacks run parent first, then the child, then each trait in the order listed.
 
 ## Child factories
 
-A child inherits its parent's model, attributes, traits, sequences and callbacks, and changes what it needs; it shares the sequences' counters, so building either one advances them. Declare it with `parent=`, after the parent:
+A child inherits its parent's model, attributes, traits, sequences and callbacks, and changes what it needs; it shares the sequences' counters, so building either one advances them. Declare it with `parent=`:
 
 ```python
 @factory(dict)
@@ -175,6 +175,8 @@ assert build(moderator) == {"name": "Ann", "role": "moderator"}
 ```
 
 `@factory(OtherModel, parent=member)` switches model too.
+
+`parent=` also takes a name, `@factory(parent="member")`, so a child in another module needn't import its parent's: the parent is looked up when the child is first used, so its module can load before or after the child's, and a missing one is an error then, naming the child.
 
 
 ## Associations
@@ -470,7 +472,7 @@ Discovery never changes `sys.path`, so a module no `sys.path` entry reaches is l
 
 Outside pytest, in a seed script or a management command, `discover(root=BASE_DIR)` does the same for the default globs, or `discover("shop/tests/factories.py", root=BASE_DIR)` for others. It names modules from the `sys.path` the script runs with, returns their names, and importing them again does nothing.
 
-Define factories at module level, not in tests or fixtures: names are global, and defining one twice is an error. To redefine one in a REPL, call `clear_factories()` first. Reloading a module, with `importlib.reload()` or IPython's autoreload, redefines its factories; as with a reloaded class, a child in a module that wasn't reloaded keeps the parent it was defined with. A reload also restarts the module's sequences at 1, so a `create` in a shell after autoreload can hit a unique constraint on a row saved before the reload.
+Define factories at module level, not in tests or fixtures: names are global, and defining one twice is an error. To redefine one in a REPL, call `clear_factories()` first. Reloading a module, with `importlib.reload()` or IPython's autoreload, redefines its factories, and a child in a module that wasn't reloaded uses the reloaded parent. A reload also restarts the module's sequences at 1, so a `create` in a shell after autoreload can hit a unique constraint on a row saved before the reload.
 
 `pytest --factories` lists every factory registered once the tests are collected, then exits without running them. Each line gives a factory, its parent if it has one, and where it's defined, relative to the rootdir. With `-v`, each factory's own attributes, traits and callbacks are indented under it: attributes on one line in declaration order, marked `name (transient)`, `name (association to factory)` or `name (association.create to factory)`. A child shows only what it adds to its parent. For the layout above, `pytest --factories -v` prints:
 

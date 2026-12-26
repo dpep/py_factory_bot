@@ -274,15 +274,21 @@ def lint(
 
     def strategy_for(d):
         # A model class nothing saves is built by every real call, so build it once here.
-        model = d.resolved_model()
+        model = _model_if_resolved(d)
         if isinstance(model, type) and _nothing_saves(model, _savers()):
             return "build"
         return strategy
 
+    def cases(d):
+        try:
+            return [(), *((t,) for t in d.visible_traits())]
+        except FactoryError:  # a missing parent: its call reports it
+            return [()]
+
     calls = {
         label(strategy_for(d), d.name, case): (strategy_for(d), d.name, case)
         for d in definitions
-        for case in [(), *((t,) for t in d.visible_traits())]
+        for case in cases(d)
     }
     failures, checked = [], []
     for call, (run, name, case) in calls.items():
@@ -462,7 +468,7 @@ class _Definition:
 
     def __init__(self, name, model, body, kind="factory", parent=None):
         self.name, self.model, self.body, self.kind = name, model, body, kind
-        self.parent = parent
+        self.parent_name = parent
         self.attributes = {}
         self.traits: dict[str, _Definition] = {}
         self.callbacks = {"after_build": [], "after_create": []}
@@ -470,11 +476,35 @@ class _Definition:
         self.import_run = None  # set by _register
         self.ids_checked = False  # by _refuse_objects_as_ids
 
+    @property
+    def parent(self):
+        """The parent factory, looked up by name when used: its module may load after this one's."""
+        if self.parent_name is None:
+            return None
+        try:
+            return _lookup(self.parent_name)
+        except FactoryError as e:
+            raise FactoryError(
+                f"@factory(parent={self.parent_name!r}) def {self.name}: {e}"
+            ) from None
+
     def lineage(self):
-        return [*(self.parent.lineage() if self.parent else []), self]
+        """The parents, outermost first, then this factory."""
+        chain: list[_Definition] = [self]
+        while (parent := chain[0].parent) is not None:
+            if parent in chain:
+                loop = " -> ".join(d.name for d in [*reversed(chain), parent])
+                raise FactoryError(
+                    f"its parents loop: {loop}. Give one of them a model instead of a parent.",
+                    factory=self.name,
+                )
+            chain.insert(0, parent)
+        return chain
 
     def resolved_model(self):
         """The model this factory builds: its own, else the nearest parent's."""
+        if self.model is not None:
+            return self.model
         return next(d.model for d in reversed(self.lineage()) if d.model is not None)
 
     @functools.cached_property
@@ -1943,7 +1973,7 @@ def _refuse_object_as_id(name, value):
     if head in ("", name) or not isinstance(value, _Association):
         return
     target = _registry.get(value.factory) if isinstance(value.factory, str) else None
-    model = target.resolved_model() if target else None
+    model = _model_if_resolved(target) if target else None
     if not isinstance(model, type) or (key := _id_key(model)) is None:
         return
     args = ", ".join(
@@ -2240,6 +2270,14 @@ def _shown(target):
     return repr(target) if isinstance(target, str) else target.__name__
 
 
+def _model_if_resolved(definition):
+    """Its model, or None while its parent is missing: that error is its own build's to raise."""
+    try:
+        return definition.resolved_model()
+    except FactoryError:
+        return None
+
+
 def _name_of(factory, *, call="build"):
     if isinstance(factory, Factory):
         return factory.name
@@ -2251,7 +2289,9 @@ def _name_of(factory, *, call="build"):
             " build_list() and create_list(); here, pass a factory_bot factory."
         )
     if isinstance(factory, type):
-        made_by = [d.name for d in _registry.values() if d.resolved_model() is factory]
+        made_by = [
+            d.name for d in _registry.values() if _model_if_resolved(d) is factory
+        ]
         if not made_by:
             fix = "pass its factory"
         elif call == "lint":  # lint takes them all at once
