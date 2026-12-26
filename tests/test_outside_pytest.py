@@ -177,6 +177,32 @@ def test_a_module_imported_lazily_draws_no_fake_values_from_the_caller(project):
     assert result.stdout.splitlines() == ["True"], result.stderr
 
 
+def test_a_modules_import_time_values_are_the_same_under_pytest_and_in_a_script(
+    tmp_path,
+):
+    show = "import company.factories\nprint(f'WORD={company.factories.WORD}')\n"
+    write(
+        tmp_path,
+        {
+            "pyproject.toml": "",
+            "company/__init__.py": "",
+            "company/factories.py": f"from factory_bot import fake\nWORD = fake.word()\n{COMPANY}",
+            "test_word.py": f"def test_word():\n    {show.replace(chr(10), chr(10) + '    ')}",
+        },
+    )
+    lazily = run(tmp_path, f"build('company')\n{show}")
+    discovered = run(tmp_path, f"discover(root={str(tmp_path)!r})\n{show}")
+    under_pytest = run(
+        tmp_path,
+        "import pytest\n\npytest.main(['-s', '-p', 'no:randomly', 'test_word.py'])\n",
+        path="run_pytest.py",
+    )
+    words = [
+        re.findall(r"WORD=(\w+)", r.stdout) for r in (lazily, discovered, under_pytest)
+    ]
+    assert words[0] == words[1] == words[2] != [], words
+
+
 @pytest.fixture
 def tree(tmp_path, monkeypatch):
     """In this process, as a script run from tmp_path: no plugin root, nothing scanned yet."""

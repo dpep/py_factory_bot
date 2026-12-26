@@ -196,7 +196,9 @@ def scoped(key: str, *, outlives_test: bool = False):
     scope called fake.seed(), which is the stream it chose for the test. A scope that outlives
     the test setting it up keeps its fake.unique values and any fake.seed() to itself, so that
     test's data doesn't depend on whether it was first."""
-    state, generation = fake.random.getstate(), _instance._generation
+    # Faker's random, unguarded: a factory body may import a module, which opens a scope.
+    stream = Faker.random.__get__(_instance)  # pyright: ignore[reportAttributeAccessIssue]
+    state, generation = stream.getstate(), _instance._generation
     seen = fake.unique._seen
     outer = dict(seen)
     if outlives_test:
@@ -209,4 +211,10 @@ def scoped(key: str, *, outlives_test: bool = False):
             seen.clear()
             seen.update(outer)
         if outlives_test or _instance._generation == generation:
-            fake.random.setstate(state)
+            stream.setstate(state)
+
+
+def importing(relative):
+    """The scope for importing the module at relative, its path from the project root: its
+    import-time fake values are the same whoever imports it, under pytest or not."""
+    return scoped(f"import:{relative}", outlives_test=True)

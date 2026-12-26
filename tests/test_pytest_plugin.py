@@ -335,6 +335,69 @@ def test_name(name):
     assert collected() == collected()
 
 
+STAMP = "from factory_bot import fake\n\nSTAMP = fake.name()\n"
+LAYOUTS = {
+    "module": {"tests/factories.py": STAMP},
+    "package": {
+        "tests/factories/__init__.py": "from .stamp import STAMP\n",
+        "tests/factories/stamp.py": STAMP,
+    },
+}
+IMPORTERS = {
+    "discovery": {},
+    "conftest": {"tests/conftest.py": "import factories\n"},
+    "a test module": {
+        "tests/test_a.py": "import factories\n\ndef test_a():\n    pass\n"
+    },
+}
+
+
+def stamps(pytester, files, *args, tests="b"):
+    """The STAMP each test in tests read from the factory module, run with args."""
+    pytester.makeini("[pytest]\n")  # pins the rootdir, which paths are relative to
+    for path, text in files.items():
+        (pytester.path / path).parent.mkdir(parents=True, exist_ok=True)
+        (pytester.path / path).write_text(text)
+    for n in tests:
+        (pytester.path / f"tests/test_{n}.py").write_text(
+            "from pathlib import Path\n\n"
+            f"def test_{n}():\n    import factories\n"
+            f"    Path('{n}').write_text(factories.STAMP)\n"
+        )
+    assert pytester.runpytest("-p", "no:randomly", *args).ret == pytest.ExitCode.OK
+    return {(pytester.path / n).read_text() for n in tests}
+
+
+@pytest.mark.parametrize("layout", LAYOUTS)
+def test_a_modules_import_time_values_are_the_same_whoever_imports_it(pytester, layout):
+    seen = set()
+    for files in IMPORTERS.values():
+        for path in pytester.path.glob("tests/*.py"):
+            path.unlink()
+        seen |= stamps(pytester, {**LAYOUTS[layout], **files})
+        seen |= stamps(pytester, {}, "tests/test_b.py")
+    assert len(seen) == 1
+
+
+def test_a_factory_body_can_import_a_module(pytester):
+    pytester.makepyfile(
+        models="class Thing:\n    pass\n",
+        test_body=(
+            "from factory_bot import build, factory\n\n"
+            "@factory(dict)\ndef thing():\n    from models import Thing  # noqa: F401\n\n"
+            "def test_it():\n    assert build(thing) == {}\n"
+        ),
+    )
+    pytester.runpytest("-p", "no:randomly").assert_outcomes(passed=1)
+
+
+def test_a_modules_import_time_values_are_the_same_in_every_xdist_worker(pytester):
+    pytest.importorskip("xdist")
+    files = {**LAYOUTS["module"], **IMPORTERS["conftest"]}
+    alone = stamps(pytester, files, "tests/test_b.py")
+    assert stamps(pytester, files, "-n", "2", tests="bc") == alone
+
+
 # A fixture's fake.seed() is the fixture's own change: the plugin's restore must not undo it.
 
 SEEDED = """
