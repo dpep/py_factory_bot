@@ -138,7 +138,8 @@ def test_an_unknown_name_says_what_was_searched_and_what_was_skipped(project):
         r" searched \*\*/factories\.py and \*\*/factories/\*\.py under"
         rf" {root}, outside virtualenvs, and skipped app/factories\.py,"
         r" company/factories\.py, hq/factories\.py and unrelated/factories\.py"
-        rf" \(no sys\.path entry reaches it: put {root} on sys\.path\); tools/factories\.py"
+        r" \(no sys\.path entry reaches it: run `python -m scripts\.seed` from"
+        rf" {root}, or put {root} on sys\.path\); tools/factories\.py"
         rf" \(no sys\.path entry reaches it: put {root}/tools on sys\.path\)\.\n$",
         result.stderr,
     ), result.stderr
@@ -405,6 +406,41 @@ def test_a_path_through_a_symlink_is_shown_relative_to_the_root(
     monkeypatch.setattr(_core, "_root", str(tree / root))
     assert _core._path(str(tree / file / "factories.py")) == "factories.py"
     assert _core._path("/elsewhere/factories.py") == "/elsewhere/factories.py"
+
+
+def test_a_script_run_by_its_path_is_told_to_run_as_a_module(tree, monkeypatch):
+    write(
+        tree,
+        {
+            "pyproject.toml": "",
+            "kiosks/__init__.py": "",
+            "kiosks/factories.py": COMPANY.replace("company", "kiosk"),
+            "scripts/seed.py": "from factory_bot import build\n\nprint(build('kiosk'))\n",
+        },
+    )
+    monkeypatch.setattr(sys, "path", [p for p in sys.path if p != str(tree)])
+    monkeypatch.setattr(
+        sys.modules["__main__"],
+        "__file__",
+        str(tree / "scripts/seed.py"),
+        raising=False,
+    )
+    with pytest.raises(FactoryError) as excinfo:
+        build("kiosk")
+    root = tree.resolve()
+    assert str(excinfo.value).endswith(
+        f"(no sys.path entry reaches it: run `python -m scripts.seed` from {root}, or put"
+        f" {root} on sys.path)."
+    )
+    pasted = subprocess.run(
+        [sys.executable, "-m", "scripts.seed"],
+        cwd=root,
+        env={k: v for k, v in os.environ.items() if k != "PYTHONPATH"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert pasted.stdout == "{'name': 'Acme'}\n", pasted.stderr
 
 
 def test_looking_for_a_models_factory_imports_no_module(project, tree):

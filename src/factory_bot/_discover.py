@@ -92,7 +92,28 @@ def _import_lazily(root, patterns, listing, *, searched=False):
 
 
 def _put_on_sys_path(directory):
-    return f"put {directory} on sys.path"
+    fix = f"put {directory} on sys.path"
+    if module := _script_module(directory):
+        return f"run `python -m {module}` from {directory}, or {fix}"
+    return fix
+
+
+def _script_module(directory):
+    """The running script's module name from directory, if the script lives under it: run so,
+    from directory, it has directory on sys.path."""
+    if not (script := _script()):
+        return None
+    try:
+        parts = script.with_suffix("").relative_to(directory).parts
+    except ValueError:
+        return None
+    return ".".join(parts) if all(p.isidentifier() for p in parts) else None
+
+
+def _script():
+    """The file __main__ ran from, resolved, or None: a shell, `python -c`."""
+    file = getattr(sys.modules.get("__main__"), "__file__", None)
+    return Path(file).resolve() if file and os.path.isfile(file) else None
 
 
 # What marks a project's top: a git work tree, a packaged project, or a Django project, which
@@ -103,8 +124,7 @@ _MARKERS = (".git", "pyproject.toml", "manage.py")
 def _starts():
     """Where the project's directory is looked for: the running script's directory, if
     __main__ ran from a file, then the working directory. Not cached: a notebook's %cd moves it."""
-    file = getattr(sys.modules.get("__main__"), "__file__", None)
-    script = [Path(file).resolve().parent] if file and os.path.isfile(file) else []
+    script = [s.parent] if (s := _script()) else []
     return list(dict.fromkeys([*script, Path.cwd().resolve()]))
 
 
