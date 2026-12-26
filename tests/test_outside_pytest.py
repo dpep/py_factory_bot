@@ -47,7 +47,11 @@ def office_label():
     return "office"
 """
 
-FACTORY_MODULES = "print(sorted(m for m in sys.modules if m.endswith('factories')))"
+# The project's own factory modules: a dependency may have one too (dateutil.tz._factories).
+FACTORY_MODULES = (
+    "print(sorted(m for m, module in sys.modules.items() if m.endswith('factories')"
+    " and 'site-packages' not in (getattr(module, '__file__', None) or '')))"
+)
 
 
 def write(root, files):
