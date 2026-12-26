@@ -35,7 +35,8 @@ if sys.version_info >= (3, 14):
     import annotationlib
 
 _registry: dict[str, "_Definition"] = {}
-# Set by discovery: why a factory module may be missing, as the fix 'No factory named' suggests.
+# Set by discovery: why a factory module may be missing, as the fix 'No factory named' suggests;
+# '' when nothing is, and None until discovery runs.
 _import_hint: str | None = None
 # Set by the pytest plugin while collecting: imports what factory modules it can, before a
 # lookup by name gives up.
@@ -2352,9 +2353,12 @@ def _unknown_factory_hint(name, exclude=None, otherwise=None):
         return f".{hint} {_import_hint}" if _import_hint else f".{hint}"
     if otherwise:
         return otherwise
-    fix = _import_hint or (
-        "import the module that defines it, e.g. `import factories` in tests/conftest.py."
-    )
+    fix = _import_hint or "import the module that defines it."
+    if _import_hint is None and _root is None:  # no discovery, and no plugin to run it
+        fix = (
+            "call `factory_bot.discover(root=...)` first, with your project's directory,"
+            f" or {fix}"
+        )
     if not _registry:
         return f", and none are registered: {fix}"
     return f": {fix} Factories: {', '.join(_registry)}"

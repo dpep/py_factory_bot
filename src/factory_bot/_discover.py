@@ -87,7 +87,7 @@ def import_matching(
             f"{caller} found no module matching {' or '.join(patterns)} under {root},"
             f" outside {left_out}: import the module that defines it, or change the globs."
         )
-    _core._import_hint = " ".join(hints) or None
+    _core._import_hint = " ".join(hints)
     return names
 
 

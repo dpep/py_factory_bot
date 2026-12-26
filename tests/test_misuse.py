@@ -48,7 +48,20 @@ def test_an_empty_registry_says_to_import_the_factories():
         build("invoice_line")
     assert str(excinfo.value) == (
         "No factory named 'invoice_line', and none are registered:"
-        " import the module that defines it, e.g. `import factories` in tests/conftest.py."
+        " import the module that defines it."
+    )
+
+
+def test_outside_pytest_a_miss_says_to_discover_the_factories(monkeypatch):
+    monkeypatch.setattr(
+        factory_bot._core, "_root", None
+    )  # as when the plugin isn't running
+    with pytest.raises(FactoryError) as excinfo:
+        build("invoice_line")
+    assert str(excinfo.value) == (
+        "No factory named 'invoice_line', and none are registered: call"
+        " `factory_bot.discover(root=...)` first, with your project's directory, or import"
+        " the module that defines it."
     )
 
 
@@ -64,8 +77,8 @@ def test_an_unknown_name_with_no_near_match_says_to_import_it_and_lists_the_fact
     with pytest.raises(FactoryError) as excinfo:
         build("ledger_row")
     assert str(excinfo.value) == (
-        "No factory named 'ledger_row': import the module that defines it,"
-        " e.g. `import factories` in tests/conftest.py. Factories: user, post"
+        "No factory named 'ledger_row': import the module that defines it."
+        " Factories: user, post"
     )
 
 
