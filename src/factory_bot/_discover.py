@@ -205,8 +205,10 @@ def _path_name(path):
     if not entries:
         return None
     base = max(entries, key=lambda e: len(e.parts))
-    directory = path.parent.resolve()
-    return ".".join((*directory.relative_to(base).parts, path.stem))
+    parts = path.parent.resolve().relative_to(base).parts
+    if path.name != "__init__.py":
+        parts = (*parts, path.stem)
+    return ".".join(parts) or None
 
 
 def _entries_above(path):

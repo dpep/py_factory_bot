@@ -479,6 +479,27 @@ def test_a_package_module_a_sys_path_entry_inside_its_package_reaches_waits(pyte
     assert any("can't import spec/factories.py" in x for x in tracebacks), tracebacks
 
 
+def test_a_package_init_waiting_for_collection_is_imported_by_its_package_name(
+    pytester,
+):
+    pytester.makeini("[pytest]\npythonpath = spec\n")
+    write(
+        pytester,
+        {
+            "spec/__init__.py": "",
+            "spec/factories/__init__.py": USER,
+            "spec/test_a.py": "import pytest\nfrom factory_bot import build\n\n"
+            + WHILE_COLLECTING["parametrize"],
+        },
+    )
+    result = pytester.runpytest("-p", "no:randomly", "--import-mode=importlib")
+    tracebacks = [x for x in result.stdout.lines if x.startswith("E ")]
+    assert any(
+        "spec/factories/__init__.py (`import factories` in conftest.py)" in x
+        for x in tracebacks
+    ), tracebacks
+
+
 def test_a_later_miss_looks_again_once_sys_path_has_changed(pytester):
     # Until shop/test_shop.py is collected, nothing puts the rootdir on sys.path.
     write(
