@@ -48,8 +48,12 @@ def import_matching(
             by_file.setdefault(os.path.realpath(path), path)
     paths = list(by_file.values())
     imported = _already_imported(paths)
-    names, skipped, unsettled = [], [], {}  # unsettled: {its fix: the files}
+    names, skipped, unsettled = [], {}, {}  # {why, or its fix: the files}
     for path in paths:
+        if (
+            not path.read_bytes().strip()
+        ):  # defines nothing, as a package's __init__.py often
+            continue
         relative = _relative(path, root)
         name = imported.get(os.path.realpath(path))
         if name is None and settled_only and (fix := _unsettled(path, root, reach)):
@@ -58,8 +62,8 @@ def import_matching(
         if name is None:
             name, directory = _module_name(path, root)
             if name is None:
-                reason = f"no sys.path entry reaches it: {reach(directory)}"
-                skipped.append(f"{relative} ({reason})")
+                why = f"no sys.path entry reaches it: {reach(directory)}"
+                skipped.setdefault(why, []).append(relative)
                 continue
             scope = (
                 contextlib.nullcontext()
@@ -69,22 +73,19 @@ def import_matching(
             with scope:
                 why = _import(name, path, root, caller, reach)
             if why:
-                skipped.append(f"{relative} ({why})")
+                skipped.setdefault(why, []).append(relative)
                 continue
         if name not in names:
             names.append(name)
     hints = []
     if skipped:
-        hints.append(f"{caller} skipped {'; '.join(skipped)}.")
+        hints.append(f"{caller} skipped {_each(skipped)}.")
     if unsettled:
         if len(unsettled) == 1:
             [(fix, files)] = unsettled.items()
             what = _and(files)
         else:
-            what = "; ".join(
-                f"{_and(files)} ({fix})" for fix, files in unsettled.items()
-            )
-            fix = "do as each says"
+            what, fix = _each(unsettled), "do as each says"
         hints.append(
             f"{caller} can't import {what} while collecting, since a factory module's name"
             f" isn't settled until collection finishes: {fix}, or look the factory up inside"
@@ -314,6 +315,11 @@ def _parting(mine, other, root):
 
 def _and(items):
     return " and ".join(filter(None, [", ".join(items[:-1]), items[-1]]))
+
+
+def _each(files_by_note):
+    """'a.py and b.py (note); c.py (other note)'."""
+    return "; ".join(f"{_and(files)} ({note})" for note, files in files_by_note.items())
 
 
 def _skipped(error):

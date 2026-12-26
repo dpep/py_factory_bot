@@ -226,8 +226,9 @@ ONE_NAME = {
         "--import-mode=prepend",
         {"tests/factories/__init__.py": "", "tests/factories/{app}_user.py": USER},
         (
-            "apps/blog/tests/factories/__init__.py would be the module 'factories', but"
-            " 'factories' is apps/shop/tests/factories/. Give each its own package path:"
+            "apps/blog/tests/factories/blog_user.py would be the module"
+            " 'factories.blog_user', but 'factories' is apps/shop/tests/factories/. Give each"
+            " its own package path:"
             " create apps/blog/__init__.py, apps/blog/tests/__init__.py,"
             " apps/shop/__init__.py and apps/shop/tests/__init__.py"
         ),
@@ -827,6 +828,20 @@ def test_a_package_module_is_its_package_path(tree):
     assert discover(root=tree) == ["shop.factories"]
 
 
+def test_an_empty_module_is_left_alone_and_skipped_ones_share_their_reason(tree):
+    (tree / "tests/factories").mkdir(parents=True)
+    (tree / "tests/factories/__init__.py").write_text("\n")
+    (tree / "tests/factories/orders.py").write_text(ORDER)
+    (tree / "tests/factories/users.py").write_text(USER)
+    assert discover(root=tree) == []
+    with pytest.raises(
+        FactoryError,
+        match=r"discover\(\) skipped tests/factories/orders\.py and tests/factories/users\.py"
+        r" \(no sys\.path entry reaches it: put \S+/tests on sys\.path\)\.$",
+    ):
+        build("order")
+
+
 def test_a_sys_path_entry_above_root_doesnt_name_a_module(tree):
     # As the working directory does, for a script run from above the project.
     (tree / "proj/tests").mkdir(parents=True)
@@ -893,7 +908,7 @@ def test_a_syntax_error_names_its_line(tree):
 def test_two_modules_with_one_name_are_an_error(tree):
     for app in ("billing", "orders"):
         (tree / app / "tests").mkdir(parents=True)
-        (tree / app / "tests/factories.py").write_text("")
+        (tree / app / "tests/factories.py").write_text("X = 1\n")
         sys.path.insert(0, str(tree / app / "tests"))
     clash = (
         r"^discover\(\): billing/tests/factories\.py would be the module 'factories', but"
@@ -916,7 +931,7 @@ def test_two_modules_with_one_name_are_an_error(tree):
 
 def test_a_module_named_like_one_already_imported_is_an_error(tree):
     (tree / "factories").mkdir()
-    (tree / "factories/json.py").write_text("")
+    (tree / "factories/json.py").write_text("X = 1\n")
     sys.path.insert(0, str(tree / "factories"))
     with pytest.raises(
         FactoryError,
