@@ -1,6 +1,7 @@
 """discover(): import the modules that define factories, found by glob."""
 
 import contextlib
+import functools
 import importlib
 import importlib.util
 import os
@@ -25,28 +26,139 @@ def discover(*patterns: str, root: str | os.PathLike[str]) -> list[str]:
     reaches is left out, which a 'No factory named' error then reports. Never changes sys.path.
     Returns the module names.
     """
-    return import_matching(
-        patterns or PATTERNS, root, "discover()", lambda d: f"put {d} on sys.path"
+    names = import_matching(patterns or PATTERNS, root, "discover()", _put_on_sys_path)
+    _release()  # nothing left to look for
+    return names
+
+
+def import_defining(name):
+    """Outside pytest, on a miss: import the factory modules under the project root whose
+    source defines name, read without importing them; if that doesn't register it, every one.
+
+    Read, a module defines the names of its top-level defs, whatever decorates them; one that
+    defines a factory in any other way, such as inside a function, is found by importing all.
+    """
+    root = _project_root()
+    if root is None:
+        cwd = Path.cwd().resolve()
+        _core._import_hint = (
+            f"no directory at or above {cwd} holds {', '.join(_MARKERS[:-1])} or {_MARKERS[-1]}, so factory_bot can't"
+            f" tell where your factory modules are: call `factory_bot.discover(root={str(cwd)!r})`"
+            " first, with your project's directory, or import the module that defines it."
+        )
+        return
+    paths, left_out = _factory_modules(root)
+    if defining := [p for p in paths if name in _defines(p)]:
+        _import_lazily(root, defining, left_out)
+        if name in _core._registry:
+            return
+    _release()  # listed afresh, for a module created since
+    paths, left_out = _factory_modules(root)
+    _import_lazily(root, paths, left_out, searched=True)
+    _release()  # every module is imported: nothing left to look for
+    # Imported, or still importing: the miss came from inside it, above its def.
+    if imported := _already_imported(defining):
+        files = _and(sorted(_relative(Path(p), root) for p in imported))
+        _core._import_hint = (
+            f"{files} {'has' if len(imported) == 1 else 'have'} a top-level `def {name}`, but"
+            " importing it didn't define that factory: decorate it with @factory, and look the"
+            " factory up only below it."
+        )
+
+
+def _import_lazily(root, paths, left_out, *, searched=False):
+    # Seeded as the plugin's default run seeds them, so an import in the middle of a test,
+    # under unittest, draws nothing from the test's stream.
+    import_matching(
+        PATTERNS,
+        root,
+        "factory_bot",
+        _put_on_sys_path,
+        seed=0,
+        files=lambda _: (paths, left_out),
+        searched=searched,
     )
 
 
+def _put_on_sys_path(directory):
+    return f"put {directory} on sys.path"
+
+
+# What marks a project's top: a git work tree, a packaged project, or a Django project, which
+# a deployed container often holds without the other two.
+_MARKERS = (".git", "pyproject.toml", "manage.py")
+
+
+@functools.cache
+def _project_root():
+    """The nearest directory at or above the working directory holding a marker, or None."""
+    cwd = Path.cwd().resolve()
+    for directory in (cwd, *cwd.parents):
+        if any((directory / marker).exists() for marker in _MARKERS):
+            return directory
+    return None
+
+
+@functools.cache
+def _factory_modules(root):
+    """(the files under root matching the default globs, what was left out)."""
+    found, left_out = _files(root)
+    return _matching(found, PATTERNS, root), left_out
+
+
+# {real path: ((mtime, size), the names it defines)}, so each version of a file is read once.
+# Only set and got by key, never iterated: threads sharing it can't corrupt it.
+_scanned: dict[str, tuple[tuple[int, int], frozenset[str]]] = {}
+
+
+def _release():
+    _factory_modules.cache_clear()
+    _scanned.clear()
+
+
+def _defines(path):
+    real = os.path.realpath(path)
+    try:
+        stat = os.stat(real)
+    except FileNotFoundError:  # deleted since it was listed
+        return frozenset()
+    version = (stat.st_mtime_ns, stat.st_size)
+    cached = _scanned.get(real)
+    if cached is None or cached[0] != version:
+        cached = _scanned[real] = (version, _names_defined(path))
+    return cached[1]
+
+
+# A def at the start of a line: a regex reads a module many times faster than ast.parse.
+_TOP_LEVEL_DEF = re.compile(rb"^def[ \t]+(\w+)", re.MULTILINE)
+
+
+def _names_defined(path):
+    """The names of its top-level defs."""
+    return frozenset(m.decode() for m in _TOP_LEVEL_DEF.findall(path.read_bytes()))
+
+
 def import_matching(
-    patterns, root, caller, reach, *, seed=None, settled_only=False, files=None
+    patterns,
+    root,
+    caller,
+    reach,
+    *,
+    seed=None,
+    settled_only=False,
+    files=None,
+    searched=False,
 ):
     """Import the matching modules; reach(directory) says how to put a directory on sys.path.
 
     With a seed, each module draws its import-time fake values from a stream of its own.
     settled_only leaves out each module whose name a later sys.path entry could still change.
-    files(root) lists the files under root, as _files does.
+    files(root) lists the files under root, as _files does. searched: a miss's hint says
+    what was searched.
     """
     root = Path(root).resolve()
-    matchers = [re.compile(_regex(p)) for p in patterns]
     found, left_out = (files or _files)(root)
-    by_file = {}  # one file reached through a symlink too is one module
-    for path in found:
-        if any(m.fullmatch(_relative(path, root)) for m in matchers):
-            by_file.setdefault(os.path.realpath(path), path)
-    paths = list(by_file.values())
+    paths = _matching(found, patterns, root)
     imported = _already_imported(paths)
     names, skipped, unsettled = [], {}, {}  # {why, or its fix: the files}
     imports = []  # for conftest.py, one line for all
@@ -83,7 +195,13 @@ def import_matching(
         if name not in names:
             names.append(name)
     hints = []
-    if skipped:
+    if searched:
+        where = f"{caller} searched {' and '.join(patterns)} under {root}, outside {left_out}"
+        if skipped:
+            hints.append(f"{where}, and skipped {_each(skipped)}.")
+        else:
+            hints.append(f"{where}: import the module that defines it.")
+    elif skipped:
         hints.append(f"{caller} skipped {_each(skipped)}.")
     if unsettled:
         conftest = f"add `import {', '.join(imports)}` to conftest.py"
@@ -98,13 +216,23 @@ def import_matching(
             f" isn't settled until collection finishes: {fix}, or look the factory up inside"
             " a test or fixture."
         )
-    if not paths:
+    if not paths and not searched:
         hints.append(
             f"{caller} found no module matching {' or '.join(patterns)} under {root},"
             f" outside {left_out}: import the module that defines it, or change the globs."
         )
     _core._import_hint = " ".join(hints)
     return names
+
+
+def _matching(found, patterns, root):
+    """The files among found that match a glob, each once."""
+    matcher = re.compile("|".join(f"(?:{_regex(p)})" for p in patterns))
+    by_file = {}  # one file reached through a symlink too is one module
+    for path in found:
+        if matcher.fullmatch(_relative(path, root)):
+            by_file.setdefault(os.path.realpath(path), path)
+    return list(by_file.values())
 
 
 def _already_imported(paths):

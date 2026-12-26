@@ -35,13 +35,13 @@ if sys.version_info >= (3, 14):
     import annotationlib
 
 _registry: dict[str, "_Definition"] = {}
-# Set by discovery: why a factory module may be missing, as the fix 'No factory named' suggests;
-# '' when nothing is, and None until discovery runs.
+# Set by discovery: why a factory module may be missing, as the fix 'No factory named' suggests.
 _import_hint: str | None = None
 # Set by the pytest plugin while collecting: imports what factory modules it can, before a
 # lookup by name gives up.
 _on_miss: Callable[[], None] | None = None
 # Set by the pytest plugin to its rootdir: messages show paths relative to it, else to the cwd.
+# None, outside pytest: a lookup by name that misses imports the module that defines it.
 _root: str | None = None
 _sequences: weakref.WeakSet["_Sequence"] = weakref.WeakSet()
 # What is running right now, innermost last: factory and trait bodies (definition time), and
@@ -2322,8 +2322,13 @@ def _takes_leading_argument(fn):
 def _registered(name, *, defining=False):
     """Whether a factory has this name. defining: the lookup a definition needs, of a factory
     defined or imported before it, which never imports more."""
-    if name not in _registry and _on_miss is not None and not defining:
-        _on_miss()
+    if name not in _registry and not defining:
+        if _on_miss is not None:
+            _on_miss()
+        elif _root is None:  # no plugin
+            from ._discover import import_defining  # it imports this module
+
+            import_defining(name)
     return name in _registry
 
 
@@ -2347,11 +2352,6 @@ def _unknown_factory_hint(name, exclude=None):
     if hint := _suggest(name, candidates):
         return f".{hint} {_import_hint}" if _import_hint else f".{hint}"
     fix = _import_hint or "import the module that defines it."
-    if _import_hint is None and _root is None:  # no discovery, and no plugin to run it
-        fix = (
-            "call `factory_bot.discover(root=...)` first, with your project's directory,"
-            f" or {fix}"
-        )
     if not _registry:
         return f", and none are registered: {fix}"
     return f": {fix} Factories: {', '.join(_registry)}"

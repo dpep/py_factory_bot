@@ -911,18 +911,6 @@ def test_a_close_name_doesnt_hide_a_skipped_module(tree):
         build("order")
 
 
-def test_once_discover_has_run_a_miss_says_only_to_import_it(tree, monkeypatch):
-    monkeypatch.setattr(_core, "_root", None)  # as when the plugin isn't running
-    (tree / "factories.py").write_text(ORDER)
-    sys.path.insert(0, str(tree))
-    discover(root=tree)
-    with pytest.raises(
-        FactoryError,
-        match=r"^No factory named 'invoice': import the module that defines it\. Factories:",
-    ):
-        build("invoice")
-
-
 def test_a_syntax_error_names_its_line(tree):
     (tree / "factories.py").write_text("x = 1\ndef (:\n")
     sys.path.insert(0, str(tree))

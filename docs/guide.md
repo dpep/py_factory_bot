@@ -470,7 +470,7 @@ It runs once the tests are collected, and gives each module the name your tests 
 
 Discovery never changes `sys.path`, so a module no `sys.path` entry reaches is left out. A test that asks for one of its factories by name gets an error naming the file and the `pythonpath` line to add, such as `pythonpath = ["tests"]` under `--import-mode=importlib`. For a subset of tests to reach the same modules as the whole suite, keep `tests/` on `sys.path` either way: set `pythonpath = ["tests"]`, or under the default import mode keep a `tests/conftest.py`, rather than count on a test module directly in `tests/` being collected.
 
-Outside pytest, in a seed script or a management command, `discover(root=BASE_DIR)` does the same for the default globs, or `discover("shop/tests/factories.py", root=BASE_DIR)` for others. It names modules from the `sys.path` the script runs with, returns their names, and importing them again does nothing.
+Outside pytest, in a seed script, a management command or a shell, a factory called by name needs no setup. The first lookup of a name that isn't registered reads the source of the `factories.py` and `factories/*.py` files under the project's directory, the nearest one at or above the working directory that holds `.git`, `pyproject.toml` or `manage.py`, without importing them, and imports only those with a top-level `def` of that name, under the name the script's `sys.path` gives them. Its associations and parent load the same way when used. If no file defines it at the top level, every one is imported, and a factory still missing is an error naming what was searched and any module no `sys.path` entry reaches. To import them all up front, or modules matching other globs, call `discover(root=BASE_DIR)`, or `discover("shop/tests/factories.py", root=BASE_DIR)`; it returns their names, and importing them again does nothing.
 
 Define factories at module level, not in tests or fixtures: names are global, and defining one twice is an error. To redefine one in a REPL, call `clear_factories()` first. Reloading a module, with `importlib.reload()` or IPython's autoreload, redefines its factories, and a child in a module that wasn't reloaded uses the reloaded parent. A reload also restarts the module's sequences at 1, so a `create` in a shell after autoreload can hit a unique constraint on a row saved before the reload.
 
@@ -558,7 +558,7 @@ class AuthorTests(FactoryBotMixin, TestCase):
 
 Listing it after `TestCase` is an error, since `TestCase` would run the tests without it. Under pytest it does the same, so a test gets the same data under either runner; its seed is the test's id, so `--randomly-seed` doesn't change it. Sequences keep counting across tests, as under pytest.
 
-These runners don't import your factory modules for you: import them in each test module, or call `discover(root=Path(__file__).parent)` once before the tests load, such as in the tests package's `__init__.py`.
+A factory called by name is imported the first time a test uses it, as in any script (see [Organizing factories](#organizing-factories)), and its module's import-time fake values come from a stream of its own, so they don't depend on which test was first.
 
 
 ## Type checkers

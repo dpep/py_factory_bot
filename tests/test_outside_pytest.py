@@ -1,0 +1,304 @@
+"""Outside pytest, a lookup by name that misses imports the factory module that defines it."""
+
+import os
+import re
+import subprocess
+import sys
+
+import pytest
+
+from factory_bot import FactoryError, _core, _discover, build, discover
+
+COMPANY = """
+from factory_bot import f, factory
+
+@factory(dict)
+def company():
+    f.name = "Acme"
+"""
+
+OFFICE = """
+from factory_bot import association, f, factory
+
+@factory(dict)
+def office():
+    f.floor = 1
+    f.company = association("company")
+"""
+
+HQ = """
+import factory_bot as fb
+from factory_bot import f
+
+@fb.factory(parent="office")
+def hq():
+    f.floor = 9
+"""
+
+# Mentions office, defines none.
+UNRELATED = """
+from factory_bot import f, factory
+
+@factory(dict)
+def widget():
+    f.label = "office"
+
+def office_label():
+    return "office"
+"""
+
+# The project's own factory modules: a dependency may have one too (dateutil.tz._factories).
+FACTORY_MODULES = (
+    "print(sorted(m for m, module in sys.modules.items() if m.endswith('factories')"
+    " and 'site-packages' not in (getattr(module, '__file__', None) or '')))"
+)
+
+
+def write(root, files):
+    for path, text in files.items():
+        (root / path).parent.mkdir(parents=True, exist_ok=True)
+        (root / path).write_text(text)
+
+
+@pytest.fixture
+def project(tmp_path):
+    write(
+        tmp_path,
+        {
+            "pyproject.toml": "",
+            "company/__init__.py": "",
+            "company/factories.py": COMPANY,
+            "app/__init__.py": "",
+            "app/factories.py": OFFICE,
+            "hq/__init__.py": "",
+            "hq/factories.py": HQ,
+            "unrelated/__init__.py": "",
+            "unrelated/factories.py": UNRELATED + "raise SystemExit('imported')\n",
+        },
+    )
+    return tmp_path
+
+
+def run(project, script, *, path="seed.py", cwd=None, env=None):
+    """Run a script as `python path` from cwd, in a fresh process."""
+    write(project, {path: f"import sys\n\nfrom factory_bot import *\n\n{script}"})
+    clean = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+    return subprocess.run(
+        [sys.executable, str(project / path)],
+        cwd=cwd or project,
+        env={**clean, **(env or {})},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_a_script_builds_by_name_importing_only_the_modules_it_needs(project):
+    result = run(project, f"print(build('hq'))\n{FACTORY_MODULES}\n")
+    assert result.stderr == ""
+    assert result.stdout.splitlines() == [
+        "{'floor': 9, 'company': {'name': 'Acme'}}",
+        "['app.factories', 'company.factories', 'hq.factories']",
+    ]
+
+
+def test_nothing_is_imported_when_nothing_misses(project):
+    script = f"@factory(dict)\ndef desk():\n    f.legs = 4\n\nbuild('desk')\n{FACTORY_MODULES}\n"
+    result = run(project, script)
+    assert result.stdout.splitlines() == ["[]"]
+
+
+def test_a_factory_the_scan_cant_see_falls_back_to_importing_every_module(project):
+    write(
+        project,
+        {
+            "unrelated/factories.py": UNRELATED,
+            # Defined inside a function, so no top-level def names it.
+            "app/factories.py": "def define():\n"
+            + OFFICE.replace("\n", "\n    ")
+            + "\ndefine()\n",
+        },
+    )
+    result = run(project, f"print(build('office'))\n{FACTORY_MODULES}\n")
+    assert result.stderr == ""
+    assert result.stdout.splitlines() == [
+        "{'floor': 1, 'company': {'name': 'Acme'}}",
+        "['app.factories', 'company.factories', 'hq.factories', 'unrelated.factories']",
+    ]
+
+
+def test_an_unknown_name_says_what_was_searched_and_what_was_skipped(project):
+    (project / "unrelated/factories.py").write_text(UNRELATED)
+    write(project, {"tools/factories.py": COMPANY.replace("company", "tool")})
+    # From scripts/, sys.path reaches tools/factories.py only as a top-level 'factories'.
+    result = run(project, "build('ofice')\n", path="scripts/seed.py")
+    root = re.escape(str(project.resolve()))
+    assert re.search(
+        r"FactoryError: No factory named 'ofice', and none are registered: factory_bot"
+        r" searched \*\*/factories\.py and \*\*/factories/\*\.py under"
+        rf" {root}, outside virtualenvs, and skipped app/factories\.py,"
+        r" company/factories\.py, hq/factories\.py and unrelated/factories\.py"
+        rf" \(no sys\.path entry reaches it: put {root} on sys\.path\); tools/factories\.py"
+        rf" \(no sys\.path entry reaches it: put {root}/tools on sys\.path\)\.\n$",
+        result.stderr,
+    ), result.stderr
+
+
+@pytest.mark.parametrize("marker", [".git", "pyproject.toml", "manage.py"])
+def test_the_root_is_the_nearest_directory_above_that_marks_a_project(project, marker):
+    (project / "unrelated/factories.py").write_text(UNRELATED)
+    (project / "pyproject.toml").unlink()
+    if marker == ".git":
+        subprocess.run(["git", "init", "-q"], cwd=project, check=True)
+    else:
+        (project / marker).write_text("")
+    (project / "sub").mkdir()
+    result = run(
+        project,
+        "print(build('company'))\n",
+        cwd=project / "sub",
+        env={"PYTHONPATH": str(project)},
+    )
+    assert result.stdout.splitlines() == ["{'name': 'Acme'}"], result.stderr
+
+
+def test_a_module_imported_lazily_draws_no_fake_values_from_the_caller(project):
+    write(
+        project,
+        {
+            "company/factories.py": f"from factory_bot import fake\nWORD = fake.word()\n{COMPANY}"
+        },
+    )
+    script = (
+        "fake.seed(1)\nbuild('company')\nafter = fake.word()\n"
+        "fake.seed(1)\nprint(after == fake.word())\n"
+    )
+    result = run(project, script)
+    assert result.stdout.splitlines() == ["True"], result.stderr
+
+
+@pytest.fixture
+def tree(tmp_path, monkeypatch):
+    """In this process, as a script run from tmp_path: no plugin root, nothing scanned yet."""
+    monkeypatch.setattr(_core, "_root", None)
+    monkeypatch.setattr(_discover, "_scanned", {})
+    monkeypatch.setattr(sys, "path", [str(tmp_path), *sys.path])
+    monkeypatch.chdir(tmp_path)
+    _discover._project_root.cache_clear()
+    _discover._factory_modules.cache_clear()
+    before = set(sys.modules)
+    yield tmp_path
+    _discover._project_root.cache_clear()
+    _discover._factory_modules.cache_clear()
+    for name in set(sys.modules) - before:
+        del sys.modules[name]
+
+
+@pytest.fixture
+def reads(monkeypatch):
+    """The files the scan reads, in order."""
+    read, paths = _discover._names_defined, []
+
+    def counting(path):
+        paths.append(path.relative_to(path.parents[1]).as_posix())
+        return read(path)
+
+    monkeypatch.setattr(_discover, "_names_defined", counting)
+    return paths
+
+
+def test_a_second_miss_reads_no_file_again_and_discover_releases_the_cache(
+    project, tree, reads
+):
+    (project / "unrelated/factories.py").write_text(UNRELATED)
+    build("office")
+    assert reads == [
+        "app/factories.py",
+        "company/factories.py",
+        "hq/factories.py",
+        "unrelated/factories.py",
+    ]
+    build("widget")
+    assert len(reads) == 4
+    assert _discover._scanned
+    discover(root=project)
+    assert _discover._scanned == {}
+
+
+def test_a_file_edited_between_misses_is_read_again(project, tree, reads):
+    (project / "unrelated/factories.py").write_text(UNRELATED)
+    build("office")
+    with (project / "unrelated/factories.py").open("a") as file:
+        file.write("\n@factory(dict)\ndef desk():\n    pass\n")
+    reads.clear()
+    assert build("desk") == {}
+    assert reads == ["unrelated/factories.py"]
+
+
+def test_modules_created_or_deleted_between_misses_are_seen(project, tree):
+    (project / "unrelated/factories.py").write_text(UNRELATED)
+    build("office")
+    (project / "unrelated/factories.py").unlink()
+    write(
+        project,
+        {
+            "desks/__init__.py": "",
+            "desks/factories.py": COMPANY.replace("company", "desk"),
+        },
+    )
+    assert build("desk") == {"name": "Acme"}
+
+
+def test_the_fallback_releases_the_cache(project, tree):
+    (project / "unrelated/factories.py").write_text(UNRELATED)
+    with pytest.raises(FactoryError, match="factory_bot searched"):
+        build("nothing")
+    assert _discover._scanned == {}
+
+
+# In this process, so coverage sees the lookup: the rest run as scripts.
+
+
+def test_an_unknown_name_with_nothing_skipped_says_to_import_its_module(project, tree):
+    (project / "unrelated/factories.py").write_text(UNRELATED)
+    with pytest.raises(FactoryError) as excinfo:
+        build("ofice")
+    assert str(excinfo.value) == (
+        "No factory named 'ofice'. Did you mean 'office'? factory_bot searched"
+        f" **/factories.py and **/factories/*.py under {project.resolve()}, outside"
+        " virtualenvs: import the module that defines it."
+    )
+
+
+def test_with_no_project_above_the_working_directory_a_miss_says_to_discover(
+    project, tree
+):
+    (project / "pyproject.toml").unlink()
+    before = set(sys.modules)
+    with pytest.raises(FactoryError) as excinfo:
+        build("plant")
+    root = project.resolve()
+    assert str(excinfo.value) == (
+        "No factory named 'plant', and none are registered: no directory at or above"
+        f" {root} holds .git, pyproject.toml or manage.py, so factory_bot can't tell where"
+        f" your factory modules are: call `factory_bot.discover(root={str(root)!r})` first,"
+        " with your project's directory, or import the module that defines it."
+    )
+    assert set(sys.modules) == before
+
+
+def test_a_miss_while_its_module_imports_doesnt_import_it_again(project, tree, capsys):
+    (project / "unrelated/factories.py").write_text(UNRELATED)
+    # Builds a factory it defines further down, so reading it finds this module mid-import.
+    early = "from factory_bot import build\n\nprint('importing')\nbuild('lamp')\n"
+    lamp = "\n@factory(dict)\ndef lamp():\n    pass\n"
+    write(project, {"app/factories.py": early + OFFICE + lamp})
+    with pytest.raises(FactoryError) as excinfo:
+        build("office")
+    assert capsys.readouterr().out == "importing\n"
+    assert str(excinfo.value) == (
+        "factory_bot: importing app/factories.py failed: FactoryError: No factory named"
+        " 'lamp': app/factories.py has a top-level `def lamp`, but importing it didn't define"
+        " that factory: decorate it with @factory, and look the factory up only below it."
+        " Factories: company, hq, widget (app/factories.py:4)."
+    )
