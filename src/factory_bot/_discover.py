@@ -41,12 +41,12 @@ def import_defining(name):
     one that defines a factory in any other way, such as inside a function, is found by
     importing all. The globs are factory_bot_modules from the project's pytest config, if set.
     """
-    starts = _starts()
-    root = next(filter(None, map(_marked_above, starts)), None)
+    cwd = Path.cwd().resolve()  # not cached: a notebook's %cd moves it
+    root = _project_root(cwd)
     if root is None:
         if not _core._import_hint:  # discover()'s says more
             _core._import_hint = (
-                f"no directory at or above {' or '.join(map(str, starts))} holds"
+                f"no directory at or above {cwd} holds a pytest config file,"
                 f" {', '.join(_MARKERS[:-1])} or {_MARKERS[-1]}, so factory_bot can't tell"
                 " where your factory modules are: import the module that defines it, or call"
                 " `factory_bot.discover(root=...)` first, with your project's directory."
@@ -102,7 +102,8 @@ def _put_on_sys_path(directory):
 def _script_module(directory):
     """The running script's module name from directory, if the script lives under it: run so,
     from directory, it has directory on sys.path."""
-    if not (script := _script()):
+    # Only a .py file runs with -m: not a console script.
+    if not (script := _script()) or script.suffix != ".py":
         return None
     try:
         parts = script.with_suffix("").relative_to(directory).parts
@@ -122,16 +123,14 @@ def _script():
 _MARKERS = (".git", "pyproject.toml", "manage.py")
 
 
-def _starts():
-    """Where the project's directory is looked for: the running script's directory, if
-    __main__ ran from a file, then the working directory. Not cached: a notebook's %cd moves it."""
-    script = [s.parent] if (s := _script()) else []
-    return list(dict.fromkeys([*script, Path.cwd().resolve()]))
-
-
-def _marked_above(directory):
-    """The nearest directory at or above directory holding a marker, or None."""
-    for each in (directory, *directory.parents):
+def _project_root(directory):
+    """As pytest picks its rootdir: the nearest directory at or above directory holding a
+    pytest config file, else the nearest holding a marker, else None."""
+    above = (directory, *directory.parents)
+    for each in above:
+        if _pytest_config(each):
+            return each
+    for each in above:
         if any((each / marker).exists() for marker in _MARKERS):
             return each
     return None
@@ -146,16 +145,23 @@ def _factory_modules(root, globs):
 
 def _globs(root):
     """(factory_bot_modules from the pytest config file in root, or the default globs; the
-    config file's name). Read as pytest reads it, never importing pytest."""
+    config file's name)."""
+    name, config = _pytest_config(root) or (None, {})
+    value = config.get("factory_bot_modules")
+    if value is None:
+        return PATTERNS, None
+    lines = value if isinstance(value, list) else str(value).splitlines()
+    return tuple(filter(None, (line.strip() for line in lines))), name
+
+
+def _pytest_config(directory):
+    """(the name of the pytest config file in directory, its pytest section), or None: the
+    first with a pytest section, as pytest picks one, read without importing pytest."""
     for name, section in _PYTEST_CONFIGS:
-        path = root / name
+        path = directory / name
         if path.is_file() and (config := section(path)) is not None:
-            value = config.get("factory_bot_modules")
-            if value is None:
-                break
-            lines = value if isinstance(value, list) else str(value).splitlines()
-            return tuple(filter(None, (line.strip() for line in lines))), name
-    return PATTERNS, None
+            return name, config
+    return None
 
 
 def _toml(path):

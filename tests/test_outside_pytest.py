@@ -306,7 +306,7 @@ def test_an_unknown_name_with_nothing_skipped_says_to_import_its_module(project,
 
 
 NO_PROJECT = (
-    "holds .git, pyproject.toml or manage.py, so factory_bot can't tell where your factory"
+    "holds a pytest config file, .git, pyproject.toml or manage.py, so factory_bot can't tell where your factory"
     " modules are: import the module that defines it, or call"
     " `factory_bot.discover(root=...)` first, with your project's directory."
 )
@@ -333,34 +333,40 @@ def run_from(monkeypatch, script):
     monkeypatch.setattr(sys.modules["__main__"], "__file__", str(script), raising=False)
 
 
-def test_the_project_is_found_above_the_running_script(tree, monkeypatch):
-    # python proj/manage.py shell, run from a directory outside the project.
+def test_the_project_is_found_from_the_working_directory_not_the_script(
+    tree, monkeypatch
+):
+    # A console script, in a virtualenv inside a git clone such as ~/.pyenv.
     write(
         tree,
         {
+            "pyenv/.git/HEAD": "",
             "proj/pyproject.toml": "",
             "proj/rugs/__init__.py": "",
             "proj/rugs/factories.py": COMPANY.replace("company", "rug"),
         },
     )
-    run_from(monkeypatch, tree / "proj/manage.py")
+    run_from(monkeypatch, tree / "pyenv/versions/env/bin/seed")
     sys.path.insert(0, str(tree / "proj"))
-    (tree / "elsewhere").mkdir()
-    monkeypatch.chdir(tree / "elsewhere")
+    monkeypatch.chdir(tree / "proj")
     assert build("rug") == {"name": "Acme"}
 
 
-def test_with_no_project_above_the_script_or_the_working_directory_a_miss_says_so(
-    tree, monkeypatch
-):
-    run_from(monkeypatch, tree / "scripts/seed.py")
-    with pytest.raises(FactoryError) as excinfo:
-        build("cactus")
-    root = tree.resolve()
-    assert str(excinfo.value) == (
-        "No factory named 'cactus', and none are registered: no directory at or above"
-        f" {root}/scripts or {root} {NO_PROJECT}"
+@pytest.mark.parametrize("marker", ["manage.py", "pyproject.toml"])
+def test_a_pytest_config_above_a_marker_makes_the_project(tree, monkeypatch, marker):
+    write(
+        tree,
+        {
+            "pytest.ini": "[pytest]\nfactory_bot_modules = services/api/specs/factories.py\n",
+            f"services/api/{marker}": "",  # no pytest section
+            "services/api/specs/factories.py": COMPANY.replace("company", "kettle"),
+            "services/api/legacy/factories.py": "raise SystemExit('imported')\n"
+            + COMPANY.replace("company", "kettle"),
+        },
     )
+    sys.path.insert(0, str(tree / "services/api"))
+    monkeypatch.chdir(tree / "services/api")
+    assert build("kettle") == {"name": "Acme"}
 
 
 def test_a_miss_with_no_project_keeps_what_discover_said(tree):
@@ -450,6 +456,24 @@ def test_a_script_run_by_its_path_is_told_to_run_as_a_module(tree, monkeypatch):
         check=False,
     )
     assert pasted.stdout == "{'name': 'Acme'}\n", pasted.stderr
+
+
+def test_a_console_script_is_told_only_to_fix_sys_path(tree, monkeypatch):
+    write(
+        tree,
+        {
+            "pyproject.toml": "",
+            "kiosks/__init__.py": "",
+            "kiosks/factories.py": COMPANY.replace("company", "booth"),
+        },
+    )
+    monkeypatch.setattr(sys, "path", [p for p in sys.path if p != str(tree)])
+    run_from(monkeypatch, tree / "venv/bin/seed")  # not runnable with python -m
+    with pytest.raises(FactoryError) as excinfo:
+        build("booth")
+    assert str(excinfo.value).endswith(
+        f"(no sys.path entry reaches it: put {tree.resolve()} on sys.path)."
+    )
 
 
 def test_looking_for_a_models_factory_imports_no_module(project, tree):
