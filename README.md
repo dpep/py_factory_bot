@@ -59,7 +59,7 @@ A factory is a plain function that assigns attributes to `f`. A function value, 
 
 `@factory` returns the factory, so `build(user)` is typed as a `User`. Its name works too: `build("user")`.
 
-Put factories in `tests/factories.py`, or in modules under `tests/factories/`: the pytest plugin imports them before any test, so a test calls `build("user")` without importing anything. Details: [Organizing factories](https://github.com/dpep/py_factory_bot/blob/main/docs/guide.md#organizing-factories).
+Put factories in a package, one module per model: `tests/factories/users.py`, with an `__init__.py` in `tests/` and `tests/factories/`. Then tests, seed scripts and Django management commands call `build("user")` without importing anything: under pytest the plugin imports every factory module before any test runs, and elsewhere the first lookup of a name imports the module that defines it. The `__init__.py` files give each module one name, so a lookup works even while pytest collects, as in `parametrize`. Details: [Organizing factories](https://github.com/dpep/py_factory_bot/blob/main/docs/guide.md#organizing-factories).
 
 
 ## Associations
