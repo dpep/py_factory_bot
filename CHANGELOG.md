@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Outside pytest, a lookup by name for a script run from outside its project, such as `python ../proj/manage.py`, fails with the directory to run it from.
+- A pytest config file that can't be parsed, at or above the working directory, is a `FactoryError` naming the file.
+
 ## 0.4.2 - 2026-12-25
 
 ### What you must do

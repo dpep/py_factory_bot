@@ -43,8 +43,11 @@ def import_defining(name):
     """
     cwd = Path.cwd().resolve()  # not cached: a notebook's %cd moves it
     root = _project_root(cwd)
+    elsewhere = _run_elsewhere(root, cwd)
     if root is None:
-        if not _core._import_hint:  # discover()'s says more
+        if elsewhere:
+            _core._import_hint = elsewhere
+        elif not _core._import_hint:  # discover()'s says more
             _core._import_hint = (
                 f"no directory at or above {cwd} holds a pytest config file,"
                 f" {', '.join(_MARKERS[:-1])} or {_MARKERS[-1]}, so factory_bot can't tell"
@@ -52,6 +55,42 @@ def import_defining(name):
                 " `factory_bot.discover(root=...)` first, with your project's directory."
             )
         return
+    try:
+        _import_defining(name, root)
+    except FactoryError as e:
+        if not elsewhere:
+            raise
+        raise FactoryError(f"{e.args[0]} Or {elsewhere}", factory=e.factory) from e
+    if elsewhere and name not in _core._registry:
+        _core._import_hint = f"{_core._import_hint} Or {elsewhere}"
+
+
+def _run_elsewhere(root, cwd):
+    """How to run the script so the lookup finds its project, when that isn't root."""
+    script = _script()
+    # A console script, or an installed module run with -m, lives in a virtualenv.
+    if not script or script.suffix != ".py" or _installed(script):
+        return None
+    if (project := _project_root(script.parent)) in (None, root):
+        return None
+    where = (
+        f"the working directory's project, {root}"
+        if root
+        else f"the working directory, {cwd}, which is in no project"
+    )
+    return (
+        f"run {script.name} from {project}, its project: factory_bot looks for factory"
+        f" modules in {where}."
+    )
+
+
+def _installed(path):
+    return any(
+        path.is_relative_to(Path(p).resolve()) for p in {sys.prefix, sys.base_prefix}
+    )
+
+
+def _import_defining(name, root):
     globs, config = _globs(root)
     if not globs:
         _core._import_hint = (
@@ -159,7 +198,16 @@ def _pytest_config(directory):
     first with a pytest section, as pytest picks one, read without importing pytest."""
     for name, section in _PYTEST_CONFIGS:
         path = directory / name
-        if path.is_file() and (config := section(path)) is not None:
+        if not path.is_file():
+            continue
+        try:
+            config = section(path)
+        except (tomllib.TOMLDecodeError, configparser.Error, UnicodeDecodeError) as e:
+            raise FactoryError(
+                f"factory_bot can't read {path}, which pytest reads for its config:"
+                f" {type(e).__name__}: {e}: fix it, as pytest refuses it too."
+            ) from None
+        if config is not None:
             return name, config
     return None
 

@@ -6,6 +6,7 @@ import subprocess
 import sys
 import types
 from dataclasses import dataclass
+from pathlib import Path
 
 import pytest
 
@@ -352,6 +353,89 @@ def test_the_project_is_found_from_the_working_directory_not_the_script(
     sys.path.insert(0, str(tree / "proj"))
     monkeypatch.chdir(tree / "proj")
     assert build("rug") == {"name": "Acme"}
+
+
+def test_a_script_run_from_outside_any_project_is_told_where_to_run(tree, monkeypatch):
+    write(tree, {"proj/pyproject.toml": "", "proj/tests/factories.py": COMPANY})
+    run_from(monkeypatch, tree / "proj/seed.py")
+    (tree / "elsewhere").mkdir()
+    monkeypatch.chdir(tree / "elsewhere")
+    with pytest.raises(FactoryError) as excinfo:
+        build("kiln")
+    proj, cwd = (tree / "proj").resolve(), (tree / "elsewhere").resolve()
+    assert str(excinfo.value) == (
+        f"No factory named 'kiln', and none are registered: run seed.py from {proj}, its"
+        f" project: factory_bot looks for factory modules in the working directory, {cwd},"
+        " which is in no project."
+    )
+
+
+@pytest.mark.parametrize(
+    "factories",
+    [
+        {"other/factories.py": ""},  # a miss
+        {  # two definitions
+            "other/a/__init__.py": "",
+            "other/b/__init__.py": "",
+            "other/a/factories.py": COMPANY.replace("company", "anvil"),
+            "other/b/factories.py": COMPANY.replace("company", "anvil"),
+        },
+    ],
+)
+def test_a_script_run_from_another_project_is_told_where_to_run(
+    tree, monkeypatch, factories
+):
+    write(
+        tree,
+        {
+            "proj/pyproject.toml": "",
+            "proj/tests/factories.py": COMPANY,
+            "other/pyproject.toml": "",
+            **factories,
+        },
+    )
+    run_from(monkeypatch, tree / "proj/seed.py")
+    monkeypatch.chdir(tree / "other")
+    sys.path.insert(0, str(tree / "other"))  # as `python -m` from there
+    with pytest.raises(FactoryError) as excinfo:
+        build("anvil")
+    proj, other = (tree / "proj").resolve(), (tree / "other").resolve()
+    assert str(excinfo.value).endswith(
+        f". Or run seed.py from {proj}, its project: factory_bot looks for factory modules in"
+        f" the working directory's project, {other}."
+    )
+
+
+def test_a_console_script_isnt_told_to_run_from_its_virtualenv(tree, monkeypatch):
+    write(tree, {"pyenv/.git/HEAD": "", "proj/pyproject.toml": ""})
+    run_from(monkeypatch, tree / "pyenv/versions/env/bin/seed")
+    monkeypatch.chdir(tree / "proj")
+    with pytest.raises(FactoryError, match="factory_bot searched") as excinfo:
+        build("trowel")
+    assert "run seed" not in str(excinfo.value)
+
+
+def test_a_module_installed_in_the_virtualenv_isnt_told_where_to_run(tree, monkeypatch):
+    # python -m tool: __main__ is a .py file under sys.prefix, in some other project.
+    write(tree, {"proj/pyproject.toml": ""})
+    tool = Path(sys.prefix).resolve() / "tool.py"
+    monkeypatch.setattr(_discover, "_script", lambda: tool)
+    monkeypatch.chdir(tree / "proj")
+    with pytest.raises(FactoryError, match="factory_bot searched") as excinfo:
+        build("ladle")
+    assert "run tool.py" not in str(excinfo.value)
+
+
+def test_a_config_file_that_cant_be_parsed_is_named(tree, monkeypatch):
+    write(tree, {"pyproject.toml": "[tool.black\n", "proj/.git/HEAD": ""})
+    monkeypatch.chdir(tree / "proj")
+    with pytest.raises(FactoryError) as excinfo:
+        build("spindle")
+    assert str(excinfo.value).startswith(
+        f"factory_bot can't read {(tree / 'pyproject.toml').resolve()}, which pytest reads"
+        " for its config: TOMLDecodeError: Expected ']'"
+    )
+    assert str(excinfo.value).endswith(": fix it, as pytest refuses it too.")
 
 
 @pytest.mark.parametrize("marker", ["manage.py", "pyproject.toml"])
