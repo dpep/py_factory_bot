@@ -33,20 +33,20 @@ def discover(*patterns: str, root: str | os.PathLike[str]) -> list[str]:
 
 
 def import_defining(name):
-    """Outside pytest, on a miss: import, one at a time until it's registered, the factory
-    modules under the project root whose source defines name, read without importing them; if
-    none does, every one, skipping those that fail.
+    """Outside pytest, on a miss: import the factory modules under the project root whose
+    source defines name, read without importing them; if none does, or importing them didn't
+    register it, every one, skipping those that fail.
 
-    Read, a module defines the names of its top-level defs with a decorator line directly above;
+    Read, a module defines the names of its top-level defs under a decorator;
     one that defines a factory in any other way, such as inside a function, is found by
     importing all. The globs are factory_bot_modules from the project's pytest config, if set.
     """
-    starts = _starts()
-    root = next(filter(None, map(_marked_above, starts)), None)
+    cwd = Path.cwd().resolve()  # not cached: a notebook's %cd moves it
+    root = _project_root(cwd)
     if root is None:
         if not _core._import_hint:  # discover()'s says more
             _core._import_hint = (
-                f"no directory at or above {' or '.join(map(str, starts))} holds"
+                f"no directory at or above {cwd} holds a pytest config file,"
                 f" {', '.join(_MARKERS[:-1])} or {_MARKERS[-1]}, so factory_bot can't tell"
                 " where your factory modules are: import the module that defines it, or call"
                 " `factory_bot.discover(root=...)` first, with your project's directory."
@@ -61,9 +61,10 @@ def import_defining(name):
         return
     paths, listing = _factory_modules(root, globs)
     defining = [p for p in paths if name in _defines(p)]
-    for path in defining:
-        # A file's own path is a glob matching just it.
-        _import_lazily(root, [_relative(path, root)], listing)
+    if defining:
+        # Every one, so a second definition fails as it does under pytest. A file's own path
+        # is a glob matching just it.
+        _import_lazily(root, [_relative(p, root) for p in defining], listing)
         if name in _core._registry:
             return
     _release()  # listed afresh, for a module created since
@@ -101,7 +102,8 @@ def _put_on_sys_path(directory):
 def _script_module(directory):
     """The running script's module name from directory, if the script lives under it: run so,
     from directory, it has directory on sys.path."""
-    if not (script := _script()):
+    # Only a .py file runs with -m: not a console script.
+    if not (script := _script()) or script.suffix != ".py":
         return None
     try:
         parts = script.with_suffix("").relative_to(directory).parts
@@ -121,16 +123,14 @@ def _script():
 _MARKERS = (".git", "pyproject.toml", "manage.py")
 
 
-def _starts():
-    """Where the project's directory is looked for: the running script's directory, if
-    __main__ ran from a file, then the working directory. Not cached: a notebook's %cd moves it."""
-    script = [s.parent] if (s := _script()) else []
-    return list(dict.fromkeys([*script, Path.cwd().resolve()]))
-
-
-def _marked_above(directory):
-    """The nearest directory at or above directory holding a marker, or None."""
-    for each in (directory, *directory.parents):
+def _project_root(directory):
+    """As pytest picks its rootdir: the nearest directory at or above directory holding a
+    pytest config file, else the nearest holding a marker, else None."""
+    above = (directory, *directory.parents)
+    for each in above:
+        if _pytest_config(each):
+            return each
+    for each in above:
         if any((each / marker).exists() for marker in _MARKERS):
             return each
     return None
@@ -145,16 +145,23 @@ def _factory_modules(root, globs):
 
 def _globs(root):
     """(factory_bot_modules from the pytest config file in root, or the default globs; the
-    config file's name). Read as pytest reads it, never importing pytest."""
+    config file's name)."""
+    name, config = _pytest_config(root) or (None, {})
+    value = config.get("factory_bot_modules")
+    if value is None:
+        return PATTERNS, None
+    lines = value if isinstance(value, list) else str(value).splitlines()
+    return tuple(filter(None, (line.strip() for line in lines))), name
+
+
+def _pytest_config(directory):
+    """(the name of the pytest config file in directory, its pytest section), or None: the
+    first with a pytest section, as pytest picks one, read without importing pytest."""
     for name, section in _PYTEST_CONFIGS:
-        path = root / name
+        path = directory / name
         if path.is_file() and (config := section(path)) is not None:
-            value = config.get("factory_bot_modules")
-            if value is None:
-                break
-            lines = value if isinstance(value, list) else str(value).splitlines()
-            return tuple(filter(None, (line.strip() for line in lines))), name
-    return PATTERNS, None
+            return name, config
+    return None
 
 
 def _toml(path):
@@ -210,9 +217,12 @@ def _defines(path):
     return cached[1]
 
 
-# A def at the start of a line, a decorator line directly above it: a regex reads a module many
-# times faster than ast.parse.
-_TOP_LEVEL_DEF = re.compile(rb"^@[^\n]*\ndef[ \t]+(\w+)", re.MULTILINE)
+# A def at the start of a line under a decorator, with only lines that continue it between them:
+# its indented arguments, a closing parenthesis, comments, more decorators. A regex reads a
+# module many times faster than ast.parse.
+_TOP_LEVEL_DEF = re.compile(
+    rb"^@[^\n]*\n(?:[ \t)#@][^\n]*\n)*def[ \t]+(\w+)", re.MULTILINE
+)
 
 
 def _names_defined(path):
@@ -527,7 +537,8 @@ def _unreached_package(error, files):
     if not isinstance(error, ModuleNotFoundError) or not error.name:
         return None
     top = error.name.partition(".")[0]
-    if importlib.util.find_spec(top) is not None:
+    # sys.modules first: find_spec raises for a module made by hand, its __spec__ None.
+    if top in sys.modules or importlib.util.find_spec(top) is not None:
         return None
     for file in files:
         package = file.parent

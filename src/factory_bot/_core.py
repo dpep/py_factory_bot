@@ -1962,17 +1962,26 @@ def _never_evaluated(name, marker, value):
     return f"{marker!r} is inside a container, which never evaluates it: {fix}."
 
 
-def _refuse_object_as_id(name, value):
+def _refuse_object_as_id(name, value, *, importing=False):
     """f.author_id = association(user) stores the User, not its id. Only a factory known now to
     make instances with an id is refused: one whose model is a function, or an id type such as
-    UUID, might make the id."""
+    UUID, might make the id. importing: a lookup may import the target and its parents.
+
+    Returns whether it could tell: False while the target's model is unknown."""
     head = name.removesuffix("_id")
     if head in ("", name) or not isinstance(value, _Association):
-        return
-    target = _registry.get(value.factory) if isinstance(value.factory, str) else None
-    model = _model_if_resolved(target) if target else None
+        return True
+    if not isinstance(value.factory, str):  # a factory_boy class
+        return True
+    if importing:
+        model = _target_model(value.factory)
+    else:
+        target = _registry.get(value.factory)
+        model = _model_if_resolved(target) if target else None
+    if model is None:
+        return False
     if not isinstance(model, type) or (key := _id_key(model)) is None:
-        return
+        return True
     args = ", ".join(
         [
             value.factory,
@@ -2004,15 +2013,25 @@ def _refuse_objects_as_ids(definition):
     factory itself), so the outcome doesn't depend on import order."""
     if definition.ids_checked:
         return
+    told = True
     for layer in [*definition.lineage(), *definition.visible_traits().values()]:
         for name, value in layer.attributes.items():
             try:
-                _refuse_object_as_id(name, value)
+                told &= _refuse_object_as_id(name, value, importing=True)
             except FactoryError as e:
                 raise FactoryError(
                     f"{e} ({layer.sites[name]})", factory=definition.name
                 ) from None
-    definition.ids_checked = True
+    definition.ids_checked = told  # else again at the next build
+
+
+def _target_model(name):
+    """The model of the factory named name, importing its module and its parents' if need be,
+    or None when it can't be resolved: that error is the association's own build's to raise."""
+    try:
+        return _lookup(name).resolved_model()
+    except FactoryError:
+        return None
 
 
 def _pasteable(value):
@@ -2374,13 +2393,18 @@ def _caller_site(depth=1):
     return f"{_path(frame.f_code.co_filename)}:{frame.f_lineno}"
 
 
+@functools.lru_cache(maxsize=256)
+def _realpath(path):
+    """Cached: every attribute's site is a path, and a factory module has many."""
+    return os.path.realpath(path)
+
+
 def _path(filename):
     """A file as messages show it: relative to the project root when inside it."""
     root = os.path.join(_root or os.getcwd(), "")
     if not filename.startswith(root):
         # Either side may be reached through a symlink, as /tmp is /private/tmp on macOS.
-        real = os.path.realpath(filename)
-        real_root = os.path.join(os.path.realpath(root), "")
+        real, real_root = _realpath(filename), os.path.join(_realpath(root), "")
         if real.startswith(real_root):
             return real.removeprefix(real_root)
     return filename.removeprefix(root)

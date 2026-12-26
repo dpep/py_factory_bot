@@ -4,10 +4,20 @@ import os
 import re
 import subprocess
 import sys
+import types
 
 import pytest
 
-from factory_bot import FactoryError, _core, _discover, build, discover, f, factory
+from factory_bot import (
+    FactoryError,
+    _core,
+    _discover,
+    association,
+    build,
+    discover,
+    f,
+    factory,
+)
 
 COMPANY = """
 from factory_bot import f, factory
@@ -297,7 +307,7 @@ def test_an_unknown_name_with_nothing_skipped_says_to_import_its_module(project,
 
 
 NO_PROJECT = (
-    "holds .git, pyproject.toml or manage.py, so factory_bot can't tell where your factory"
+    "holds a pytest config file, .git, pyproject.toml or manage.py, so factory_bot can't tell where your factory"
     " modules are: import the module that defines it, or call"
     " `factory_bot.discover(root=...)` first, with your project's directory."
 )
@@ -324,34 +334,40 @@ def run_from(monkeypatch, script):
     monkeypatch.setattr(sys.modules["__main__"], "__file__", str(script), raising=False)
 
 
-def test_the_project_is_found_above_the_running_script(tree, monkeypatch):
-    # python proj/manage.py shell, run from a directory outside the project.
+def test_the_project_is_found_from_the_working_directory_not_the_script(
+    tree, monkeypatch
+):
+    # A console script, in a virtualenv inside a git clone such as ~/.pyenv.
     write(
         tree,
         {
+            "pyenv/.git/HEAD": "",
             "proj/pyproject.toml": "",
             "proj/rugs/__init__.py": "",
             "proj/rugs/factories.py": COMPANY.replace("company", "rug"),
         },
     )
-    run_from(monkeypatch, tree / "proj/manage.py")
+    run_from(monkeypatch, tree / "pyenv/versions/env/bin/seed")
     sys.path.insert(0, str(tree / "proj"))
-    (tree / "elsewhere").mkdir()
-    monkeypatch.chdir(tree / "elsewhere")
+    monkeypatch.chdir(tree / "proj")
     assert build("rug") == {"name": "Acme"}
 
 
-def test_with_no_project_above_the_script_or_the_working_directory_a_miss_says_so(
-    tree, monkeypatch
-):
-    run_from(monkeypatch, tree / "scripts/seed.py")
-    with pytest.raises(FactoryError) as excinfo:
-        build("cactus")
-    root = tree.resolve()
-    assert str(excinfo.value) == (
-        "No factory named 'cactus', and none are registered: no directory at or above"
-        f" {root}/scripts or {root} {NO_PROJECT}"
+@pytest.mark.parametrize("marker", ["manage.py", "pyproject.toml"])
+def test_a_pytest_config_above_a_marker_makes_the_project(tree, monkeypatch, marker):
+    write(
+        tree,
+        {
+            "pytest.ini": "[pytest]\nfactory_bot_modules = services/api/specs/factories.py\n",
+            f"services/api/{marker}": "",  # no pytest section
+            "services/api/specs/factories.py": COMPANY.replace("company", "kettle"),
+            "services/api/legacy/factories.py": "raise SystemExit('imported')\n"
+            + COMPANY.replace("company", "kettle"),
+        },
     )
+    sys.path.insert(0, str(tree / "services/api"))
+    monkeypatch.chdir(tree / "services/api")
+    assert build("kettle") == {"name": "Acme"}
 
 
 def test_a_miss_with_no_project_keeps_what_discover_said(tree):
@@ -408,6 +424,19 @@ def test_a_path_through_a_symlink_is_shown_relative_to_the_root(
     assert _core._path("/elsewhere/factories.py") == "/elsewhere/factories.py"
 
 
+def test_a_path_outside_the_root_is_resolved_once(tree, monkeypatch):
+    # A site per attribute: a factory module outside the root would resolve it per line.
+    resolved = []
+    realpath = os.path.realpath
+    monkeypatch.setattr(
+        os.path, "realpath", lambda p: resolved.append(p) or realpath(p)
+    )
+    outside = str(tree.parent / "elsewhere" / "factories.py")
+    for _ in range(3):
+        assert _core._path(outside) == outside
+    assert resolved.count(outside) == 1
+
+
 def test_a_script_run_by_its_path_is_told_to_run_as_a_module(tree, monkeypatch):
     write(
         tree,
@@ -443,6 +472,24 @@ def test_a_script_run_by_its_path_is_told_to_run_as_a_module(tree, monkeypatch):
     assert pasted.stdout == "{'name': 'Acme'}\n", pasted.stderr
 
 
+def test_a_console_script_is_told_only_to_fix_sys_path(tree, monkeypatch):
+    write(
+        tree,
+        {
+            "pyproject.toml": "",
+            "kiosks/__init__.py": "",
+            "kiosks/factories.py": COMPANY.replace("company", "booth"),
+        },
+    )
+    monkeypatch.setattr(sys, "path", [p for p in sys.path if p != str(tree)])
+    run_from(monkeypatch, tree / "venv/bin/seed")  # not runnable with python -m
+    with pytest.raises(FactoryError) as excinfo:
+        build("booth")
+    assert str(excinfo.value).endswith(
+        f"(no sys.path entry reaches it: put {tree.resolve()} on sys.path)."
+    )
+
+
 def test_looking_for_a_models_factory_imports_no_module(project, tree):
     @factory(parent="no_such_parent_r13")
     def stray_r13():
@@ -476,17 +523,65 @@ def test_a_package_no_sys_path_entry_reaches_names_the_entry_to_add(tree):
     )
 
 
-def test_the_lookup_stops_at_the_first_module_that_defines_the_name(tree):
+def test_a_missing_submodule_of_a_module_made_by_hand_is_an_import_error(
+    tree, monkeypatch
+):
+    # A stub for an optional dependency: its __spec__ is None.
+    monkeypatch.setitem(sys.modules, "stub_r13c", types.ModuleType("stub_r13c"))
+    ewer = "from stub_r13c.sub import thing\n" + COMPANY.replace("company", "ewer")
+    write(tree, {"pyproject.toml": "", "tests/factories.py": ewer})
+    with pytest.raises(FactoryError) as excinfo:
+        build("ewer")
+    assert (
+        "importing tests/factories.py failed: ModuleNotFoundError: No module named"
+        " 'stub_r13c.sub'; 'stub_r13c' is not a package (tests/factories.py:1)."
+    ) in str(excinfo.value)
+
+
+def test_a_name_two_modules_define_is_an_error_as_under_pytest(tree):
     stool = COMPANY.replace("company", "stool")
     write(
         tree,
         {
             "pyproject.toml": "",
+            "a/__init__.py": "",
             "a/factories.py": stool,
-            "b/factories.py": "raise SystemExit('imported')\n" + stool,
+            "b/__init__.py": "",
+            "b/factories.py": stool,
         },
     )
-    assert build("stool") == {"name": "Acme"}
+    with pytest.raises(FactoryError, match=r"'stool'.*b/factories\.py"):
+        build("stool")
+
+
+KEEPER = """
+from dataclasses import dataclass
+
+from factory_bot import factory
+
+@dataclass
+class Owner:
+    id: int = 7
+
+@factory(Owner)
+def keeper_r13c():
+    pass
+"""
+
+
+def test_an_id_refusal_imports_the_parent_of_its_target(tree):
+    write(tree, {"pyproject.toml": "", "tests/factories.py": KEEPER})
+
+    @factory(parent="keeper_r13c")
+    def warden_r13c():
+        pass
+
+    @factory(dict)
+    def ledger_r13c():
+        f.warden_id = association("warden_r13c")
+
+    with pytest.raises(FactoryError, match=r"stores the Owner itself"):
+        build(ledger_r13c)
 
 
 def test_a_def_with_no_decorator_above_it_isnt_a_factory(tree):
@@ -500,6 +595,53 @@ def test_a_def_with_no_decorator_above_it_isnt_a_factory(tree):
         },
     )
     assert build("bench") == {"name": "Acme"}
+
+
+DECORATED = """
+@factory(
+    dict,
+)
+def jug():
+    pass
+
+@factory(dict)
+# a comment
+def pitcher():
+    pass
+
+@dataclass
+class Row:
+    id: int
+
+def helper():
+    pass
+
+@register
+class Ewer:
+    pass
+def basin():
+    pass
+"""
+
+
+def test_the_scan_reads_decorators_as_black_formats_them(tmp_path):
+    (tmp_path / "factories.py").write_text(DECORATED)
+    assert _discover._names_defined(tmp_path / "factories.py") == {"jug", "pitcher"}
+
+
+def test_a_multi_line_decorator_imports_only_its_module(tree):
+    write(
+        tree,
+        {
+            "pyproject.toml": "",
+            "legacy/__init__.py": "",
+            "legacy/factories.py": "X = 1\n",
+            "tests/factories.py": "from factory_bot import f, factory\n\n"
+            "@factory(\n    dict,\n)\ndef carafe():\n    f.name = 'Acme'\n",
+        },
+    )
+    assert build("carafe") == {"name": "Acme"}
+    assert "legacy.factories" not in sys.modules
 
 
 def test_a_module_that_fails_to_import_is_skipped_when_importing_every_one(tree):
