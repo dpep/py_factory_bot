@@ -424,6 +424,19 @@ def test_a_path_through_a_symlink_is_shown_relative_to_the_root(
     assert _core._path("/elsewhere/factories.py") == "/elsewhere/factories.py"
 
 
+def test_a_path_outside_the_root_is_resolved_once(tree, monkeypatch):
+    # A site per attribute: a factory module outside the root would resolve it per line.
+    resolved = []
+    realpath = os.path.realpath
+    monkeypatch.setattr(
+        os.path, "realpath", lambda p: resolved.append(p) or realpath(p)
+    )
+    outside = str(tree.parent / "elsewhere" / "factories.py")
+    for _ in range(3):
+        assert _core._path(outside) == outside
+    assert resolved.count(outside) == 1
+
+
 def test_a_script_run_by_its_path_is_told_to_run_as_a_module(tree, monkeypatch):
     write(
         tree,
