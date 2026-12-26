@@ -1,6 +1,5 @@
 """discover(): import the modules that define factories, found by glob."""
 
-import contextlib
 import functools
 import importlib
 import importlib.util
@@ -67,14 +66,11 @@ def import_defining(name):
 
 
 def _import_lazily(root, paths, left_out, *, searched=False):
-    # Seeded as the plugin's default run seeds them, so an import in the middle of a test,
-    # under unittest, draws nothing from the test's stream.
     import_matching(
         PATTERNS,
         root,
         "factory_bot",
         _put_on_sys_path,
-        seed=0,
         files=lambda _: (paths, left_out),
         searched=searched,
     )
@@ -144,14 +140,13 @@ def import_matching(
     caller,
     reach,
     *,
-    seed=None,
     settled_only=False,
     files=None,
     searched=False,
 ):
     """Import the matching modules; reach(directory) says how to put a directory on sys.path.
 
-    With a seed, each module draws its import-time fake values from a stream of its own.
+    Each module draws its import-time fake values from a stream seeded by its path.
     settled_only leaves out each module whose name a later sys.path entry could still change.
     files(root) lists the files under root, as _files does. searched: a miss's hint says
     what was searched.
@@ -182,12 +177,7 @@ def import_matching(
                 why = f"no sys.path entry reaches it: {reach(directory)}"
                 skipped.setdefault(why, []).append(relative)
                 continue
-            scope = (
-                contextlib.nullcontext()
-                if seed is None
-                else _fake.scoped(f"{seed}:import:{relative}", outlives_test=True)
-            )
-            with scope:
+            with _fake.importing(relative):
                 why = _import(name, path, root, caller, reach, found)
             if why:
                 skipped.setdefault(why, []).append(relative)

@@ -72,13 +72,13 @@ class _SeededImports:
             and hasattr(spec.loader, "exec_module")
             and (relative := _discover._ours(spec.origin, self._root))
         ):
-            spec.loader = _SeededLoader(spec, f"import:{relative}")
+            spec.loader = _SeededLoader(spec, relative)
         return spec
 
 
 class _SeededLoader:
-    def __init__(self, spec, key):
-        self._spec, self._loader, self._key = spec, spec.loader, key
+    def __init__(self, spec, relative):
+        self._spec, self._loader, self._relative = spec, spec.loader, relative
 
     def __getattr__(self, attr):
         return getattr(self._loader, attr)
@@ -86,7 +86,7 @@ class _SeededLoader:
     def exec_module(self, module):
         # The module keeps the real loader, as an import without the finder leaves it.
         self._spec.loader = module.__loader__ = self._loader
-        with _fake.scoped(self._key, outlives_test=True):
+        with _fake.importing(self._relative):
             self._loader.exec_module(module)
 
 
@@ -149,7 +149,6 @@ def _import_factory_modules(config, *, settled_only=False):
             root,
             "factory_bot_modules",
             reach,
-            seed=_seed(config),
             settled_only=settled_only,
             files=config.stash[_FILES],
         )

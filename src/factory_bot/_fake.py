@@ -212,3 +212,9 @@ def scoped(key: str, *, outlives_test: bool = False):
             seen.update(outer)
         if outlives_test or _instance._generation == generation:
             stream.setstate(state)
+
+
+def importing(relative):
+    """The scope for importing the module at relative, its path from the project root: its
+    import-time fake values are the same whoever imports it, under pytest or not."""
+    return scoped(f"import:{relative}", outlives_test=True)

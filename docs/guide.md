@@ -491,7 +491,7 @@ A factory defined inside a fixture or test registers only when that code runs, s
 
 The pytest plugin:
 
-- **Reseeds `fake`** for every test and every fixture, at any scope, from the run's seed and its id (which depends on pytest's rootdir: with no `pyproject.toml` or `pytest.ini`, it moves with the directory you run from). Each gets the same fake data alone, in the suite, in any order or under pytest-xdist, except sequence numbers, which keep counting. With pytest-randomly, each run picks a new seed, and `--randomly-seed=N` replays it. Values a module of your project makes while it's imported, at module level, in a class body or in `parametrize`, come from a stream seeded by its path relative to the rootdir, whoever imports it first: discovery, a conftest.py, a test module or an xdist worker. They don't change with the seed, since conftest.py files are imported before pytest-randomly picks it.
+- **Reseeds `fake`** for every test and every fixture, at any scope, from the run's seed and its id (which depends on pytest's rootdir: with no `pyproject.toml` or `pytest.ini`, it moves with the directory you run from). Each gets the same fake data alone, in the suite, in any order or under pytest-xdist, except sequence numbers, which keep counting. With pytest-randomly, each run picks a new seed, and `--randomly-seed=N` replays it. Values a module of your project makes while it's imported, at module level, in a class body or in `parametrize`, come from a stream seeded by its path relative to the rootdir, whoever imports it first: discovery, a conftest.py, a test module or an xdist worker, and the same in a script that looks a factory up by name or calls `discover()`. They don't change with the seed, since conftest.py files are imported before pytest-randomly picks it.
 - **Leaves sequences counting** across tests, unless you ask. Restarting them makes two tests both create `user1`, which collides when rows survive between tests. If every test rolls back, and no module or session fixture creates rows, turn it on:
 
   ```toml
@@ -558,7 +558,7 @@ class AuthorTests(FactoryBotMixin, TestCase):
 
 Listing it after `TestCase` is an error, since `TestCase` would run the tests without it. Under pytest it does the same, so a test gets the same data under either runner; its seed is the test's id, so `--randomly-seed` doesn't change it. Sequences keep counting across tests, as under pytest.
 
-A factory called by name is imported the first time a test uses it, as in any script (see [Organizing factories](#organizing-factories)), and its module's import-time fake values come from a stream of its own, so they don't depend on which test was first.
+A factory called by name is imported the first time a test uses it, as in any script (see [Organizing factories](#organizing-factories)), and its module's import-time fake values come from a stream seeded by its path, so they don't depend on which test was first.
 
 
 ## Type checkers
