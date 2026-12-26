@@ -696,6 +696,33 @@ def test_a_child_can_load_before_its_parent(pytester, args):
     pytester.runpytest("-p", "no:randomly", *args).assert_outcomes(passed=1)
 
 
+def test_a_package_under_the_rootdir_no_import_reaches_names_the_pythonpath(pytester):
+    # A src layout whose package isn't installed.
+    write(
+        pytester,
+        {
+            "src/shopapp/__init__.py": "",
+            "src/shopapp/models.py": "Patron = dict\n",
+            "tests/factories.py": "from shopapp.models import Patron\n" + USER,
+            "tests/test_users.py": BY_NAME,
+        },
+    )
+    result = pytester.runpytest()
+    assert result.ret == pytest.ExitCode.USAGE_ERROR
+    result.stderr.fnmatch_lines(
+        [
+            (
+                "ERROR: factory_bot_modules: importing tests/factories.py failed:"
+                " ModuleNotFoundError: No module named 'shopapp' (tests/factories.py:1)."
+                " No sys.path entry reaches src/shopapp: add pythonpath = src to the pytest"
+                " config. To leave it out, *"
+            )
+        ]
+    )
+    pytester.makeini("[pytest]\npythonpath = src\n")  # the fix, pasted
+    pytester.runpytest().assert_outcomes(passed=1)
+
+
 def test_an_import_failure_names_the_line_in_your_code(pytester):
     write(
         pytester,

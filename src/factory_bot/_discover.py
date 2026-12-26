@@ -71,7 +71,7 @@ def import_matching(
                 else _fake.scoped(f"{seed}:import:{relative}", outlives_test=True)
             )
             with scope:
-                why = _import(name, path, root, caller, reach)
+                why = _import(name, path, root, caller, reach, found)
             if why:
                 skipped.setdefault(why, []).append(relative)
                 continue
@@ -237,8 +237,10 @@ def _entries_above(path, root):
     ]
 
 
-def _import(name, path, root, caller, reach):
-    """Import it, checking an import gave this file; why it's left out, if it skipped itself."""
+def _import(name, path, root, caller, reach, files):
+    """Import it, checking an import gave this file; why it's left out, if it skipped itself.
+
+    files: the files under root, for a package under it that a failed import named."""
     relative = _relative(path, root)
     installed = False
     if package := _package(path):
@@ -256,9 +258,15 @@ def _import(name, path, root, caller, reach):
     except BaseException as e:  # SystemExit too: a script named factories.py
         if _skipped(e):
             return f"it called pytest.skip: {e}"
+        fix = ""
+        if unreached := _unreached_package(e, files):
+            fix = (
+                f" No sys.path entry reaches {_relative(unreached, root)}:"
+                f" {reach(unreached.parent)}."
+            )
         raise FactoryError(
             f"{caller}: importing {relative} failed: {type(e).__name__}: {e}"
-            f" ({_where(e, root) or relative})."
+            f" ({_where(e, root) or relative}).{fix}"
         ) from e
     if installed:
         return None
@@ -268,6 +276,22 @@ def _import(name, path, root, caller, reach):
         if other is not None and other.name == "__init__.py":
             other = other.parent
         raise _one_name(caller, relative, name, name, path, other, root, reach)
+    return None
+
+
+def _unreached_package(error, files):
+    """The top-level package directory among files that a ModuleNotFoundError names."""
+    if not isinstance(error, ModuleNotFoundError) or not error.name:
+        return None
+    top = error.name.partition(".")[0]
+    for file in files:
+        package = file.parent
+        if (
+            file.name == "__init__.py"
+            and package.name == top
+            and not (package.parent / "__init__.py").is_file()
+        ):
+            return package
     return None
 
 
